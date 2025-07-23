@@ -1,0 +1,111 @@
+From 14a44c33f35fe3ab6d15791811a303770ee0490a Mon Sep 17 00:00:00 2001
+From: John Audia <therealgraysky@proton.me>
+Date: Fri, 1 Jan 2027 13:27:41 +0000
+Subject: [PATCH] neigh: fix crash if the netlink port is already in use
+
+The rtnetlink port is derived from the PID. In a PID namespace another
+process can already use the same port, so the connect fails. The result
+was ignored and the freed socket was used on the first MAC lookup.
+
+Try other ports until one is free, and exit with an error if the connect
+still fails.
+
+Not sent upstream yet.
+---
+ neigh.c   | 20 ++++++++++++++++----
+ neigh.h   |  1 +
+ nlbwmon.c | 10 ++++++++++
+ 3 files changed, 27 insertions(+), 4 deletions(-)
+
+--- a/neigh.c
++++ b/neigh.c
+@@ -22,6 +22,7 @@
+ #include <stdbool.h>
+ #include <string.h>
+ #include <errno.h>
++#include <unistd.h>
+ 
+ #include <endian.h>
+ 
+@@ -53,10 +54,11 @@ cb_error(struct sockaddr_nl *nla, struct
+ 	return NL_STOP;
+ }
+ 
+-static int
+-rt_connect(void)
++int
++neigh_connect(void)
+ {
+-	int err = -ENOMEM;
++	uint32_t i, pid = getpid() & 0x3FFFFF;
++	int err = -NLE_NOMEM;
+ 
+ 	rt_sock = nl_socket_alloc();
+ 	if (!rt_sock)
+@@ -67,6 +69,14 @@ rt_connect(void)
+ 		goto out;
+ 
+ 	err = nl_connect(rt_sock, NETLINK_ROUTE);
++
++	/* The default port is derived from the PID, which is not unique if
++	 * we run in a PID namespace. Try others until one is free. */
++	for (i = 1; err == -NLE_EXIST && i < 1024; i++) {
++		nl_socket_set_local_port(rt_sock, pid + (i << 22));
++		err = nl_connect(rt_sock, NETLINK_ROUTE);
++	}
++
+ 	if (err < 0)
+ 		goto out;
+ 
+@@ -82,6 +92,9 @@ out:
+ 	if (rt_sock)
+ 		nl_socket_free(rt_sock);
+ 
++	rt_cb = NULL;
++	rt_sock = NULL;
++
+ 	return err;
+ }
+ 
+@@ -378,6 +391,5 @@ avl_cmp_neigh(const void *k1, const void
+ 
+ __attribute__((constructor)) static void init_neighbors(void)
+ {
+-	rt_connect();
+ 	avl_init(&neighbors, avl_cmp_neigh, false, NULL);
+ }
+--- a/neigh.h
++++ b/neigh.h
+@@ -36,5 +36,6 @@ struct neigh_entry {
+ 	struct avl_node node;
+ };
+ 
++int neigh_connect(void);
+ int update_macaddr(int family, const void *addr);
+ int lookup_macaddr(int family, const void *addr, struct ether_addr *mac);
+--- a/nlbwmon.c
++++ b/nlbwmon.c
+@@ -42,6 +42,8 @@
+ 
+ #include <endian.h>
+ 
++#include <netlink/netlink.h>
++
+ #include "nlbwmon.h"
+ #include "neigh.h"
+ #include "database.h"
+@@ -342,6 +344,14 @@ server_main(int argc, char **argv)
+ 		exit(1);
+ 	}
+ 
++	err = neigh_connect();
++
++	if (err) {
++		fprintf(stderr, "Unable to connect rtnetlink: %s\n",
++		        nl_geterror(err));
++		exit(1);
++	}
++
+ 	err = nfnetlink_connect(opt.netlink_buffer_size);
+ 
+ 	if (err) {
