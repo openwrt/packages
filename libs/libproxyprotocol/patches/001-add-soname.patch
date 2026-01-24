@@ -1,0 +1,26 @@
+From 8015df73a9cee6875dab1f5e30cd2a72ec6063f7 Mon Sep 17 00:00:00 2001
+From: Peter Meiser <peter.meiser@gmx.com>
+Date: Sat, 19 Dec 2026 07:55:04 +0100
+Subject: [PATCH] Makefile: set SONAME for shared library
+
+The shared library is linked without a SONAME, so consumers record the
+unversioned libproxyprotocol.so as NEEDED and an ABI change of the
+library cannot be detected. Link it with SONAME libproxyprotocol.so.1
+and honour LDFLAGS.
+
+Signed-off-by: Peter Meiser <peter.meiser@gmx.com>
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -29,7 +29,7 @@ build: libs/libproxyprotocol.so
+ 
+ libs/libproxyprotocol.so: src/proxy_protocol.o
+ 	mkdir -p libs
+-	$(CC) -shared -o $@ src/proxy_protocol.o
++	$(CC) $(LDFLAGS) -shared -Wl,-soname,libproxyprotocol.so.1 -o $@ src/proxy_protocol.o
+ 
+ src/proxy_protocol.o: src/proxy_protocol.c src/proxy_protocol.h
+ 	$(CC) ${CFLAGS} -c -o $@ src/proxy_protocol.c
