@@ -1,0 +1,69 @@
+From 43859c5b6ffa715b3a906561f52080961b768814 Mon Sep 17 00:00:00 2001
+From: Peter Meiser <peter.meiser@gmx.com>
+Date: Sat, 19 Dec 2026 08:06:27 +0100
+Subject: [PATCH] Add an install target
+
+There was no way to install the library and its header, so everybody
+packaging it had to copy the files by hand and create the symlinks of
+the versioned library themselves.
+
+Add an install target which installs the library with its symlinks and
+the header. PREFIX defaults to /usr/local, LIBDIR and INCLUDEDIR can be
+overridden, and DESTDIR is supported for staged installs. Document it
+in the README.
+
+Submitted upstream: https://github.com/kosmas-valianos/libproxyprotocol/pull/39
+---
+ Makefile  | 13 ++++++++++++-
+ README.md |  7 +++++++
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -27,11 +27,15 @@ SOVERSION = 1
+ LIB = libproxyprotocol.so
+ SONAME = $(LIB).$(SOVERSION)
+ REALNAME = $(LIB).$(VERSION)
++
++PREFIX ?= /usr/local
++LIBDIR ?= $(PREFIX)/lib
++INCLUDEDIR ?= $(PREFIX)/include
+ # BSD make does not predefine RM
+ RM = rm -f
+ 
+ # Without .PHONY the tests/ directory makes the tests target look up to date
+-.PHONY: all build tests example clean
++.PHONY: all build tests example install clean
+ 
+ all: build tests example
+ 
+@@ -45,6 +49,13 @@ libs/$(LIB): libs/$(REALNAME)
+ 	ln -sf $(REALNAME) libs/$(SONAME)
+ 	ln -sf $(REALNAME) libs/$(LIB)
+ 
++install: build
++	mkdir -p $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCLUDEDIR)
++	cp libs/$(REALNAME) $(DESTDIR)$(LIBDIR)/
++	ln -sf $(REALNAME) $(DESTDIR)$(LIBDIR)/$(SONAME)
++	ln -sf $(REALNAME) $(DESTDIR)$(LIBDIR)/$(LIB)
++	cp src/proxy_protocol.h $(DESTDIR)$(INCLUDEDIR)/
++
+ src/proxy_protocol.o: src/proxy_protocol.c src/proxy_protocol.h
+ 	$(CC) $(ALL_CFLAGS) -c -o $@ src/proxy_protocol.c
+ 
+--- a/README.md
++++ b/README.md
+@@ -11,6 +11,13 @@ An ANSI C library to **parse** and **cre
+ ## Installation
+ The library should be compilable to any platform as it is written in ANSI C. It comes with a Makefile which can create the shared library `libproxyprotocol.so` which can then be linked to your application. Dynamic linking is the suggested way as it applies at all cases! You can link statically using the `.o` directly but keep in mind that in case of a commercial product you **must** use the shared library `.so`due to the LGPL restrictions. Special care has been taken to make it work with Windows as well. In that case you have to compile it to a .dll/.lib yourself. In case of Windows remember that you have to link with the `ws2_32.lib`. An example of this is shown in tests.
+ 
++On Unix systems the library can be built and installed with
++```
++make
++make install PREFIX=/usr
++```
++`DESTDIR`, `PREFIX`, `LIBDIR` and `INCLUDEDIR` can be set to change the installation directories.
++
+ ## API/Usage
+ All the API details are in the proxy_protocol.h. The complete example for creating/parsing v1 and v2 PROXY protocol headers can be found at `examples/client_server.c`
+ 

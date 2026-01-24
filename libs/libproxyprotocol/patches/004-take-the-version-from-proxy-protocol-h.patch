@@ -1,0 +1,52 @@
+From d687fbb3a053ed402e195dfccf4ae33efefb2f1a Mon Sep 17 00:00:00 2001
+From: Peter Meiser <peter.meiser@gmx.com>
+Date: Sat, 19 Dec 2026 08:18:14 +0100
+Subject: [PATCH] Take the version from proxy_protocol.h
+
+The version of the shared library had to be maintained in the Makefile
+in addition to the git tag. Add PP_VERSION_MAJOR, PP_VERSION_MINOR and
+PP_VERSION_PATCH to the header and let the Makefile read VERSION and
+SOVERSION from it, so the version is maintained in one place and
+applications can check it at compile time.
+
+The major version is used as SOVERSION, so it has to be increased
+whenever the ABI changes in an incompatible way. The values can still be
+overridden on the make command line.
+
+Submitted upstream: https://github.com/kosmas-valianos/libproxyprotocol/pull/39
+---
+ Makefile             | 8 +++++---
+ src/proxy_protocol.h | 5 +++++
+ 2 files changed, 10 insertions(+), 3 deletions(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -21,9 +21,11 @@
+ CFLAGS ?= -O2
+ ALL_CFLAGS = -Wall -Wextra -Wshadow -fshort-enums -fpic $(CPPFLAGS) $(CFLAGS)
+ 
+-# Increase SOVERSION whenever the ABI changes in an incompatible way
+-VERSION = 1.3.4
+-SOVERSION = 1
++# The version is taken from src/proxy_protocol.h, the major version is
++# the SOVERSION and has to be increased whenever the ABI changes in an
++# incompatible way
++VERSION != awk '/^\#define PP_VERSION_(MAJOR|MINOR|PATCH) /{ v = v s $$3; s = "." } END { print v }' src/proxy_protocol.h
++SOVERSION != awk '/^\#define PP_VERSION_MAJOR /{ print $$3 }' src/proxy_protocol.h
+ LIB = libproxyprotocol.so
+ SONAME = $(LIB).$(SOVERSION)
+ REALNAME = $(LIB).$(VERSION)
+--- a/src/proxy_protocol.h
++++ b/src/proxy_protocol.h
+@@ -21,6 +21,11 @@
+ 
+ #include <stdint.h>
+ 
++/* Version of the library. The major version is increased whenever the ABI changes in an incompatible way */
++#define PP_VERSION_MAJOR 1
++#define PP_VERSION_MINOR 3
++#define PP_VERSION_PATCH 4
++
+ enum
+ {
+     ERR_NULL,
