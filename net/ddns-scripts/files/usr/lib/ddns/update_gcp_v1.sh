@@ -40,6 +40,15 @@
 . /usr/share/libubox/jshn.sh
 
 
+# Helpers
+# ---------------------------------------------------------------------------
+
+# Returns true if $1 is a JSON error response.
+is_error() {
+	jsonfilter -s "$1" -e "@.error" > /dev/null
+}
+
+
 # Authentication
 # ---------------------------------------------------------------------------
 # The authentication flow works like this:
@@ -138,23 +147,34 @@ get_jwt() {
 	echo "${header_payload}.${signature}"
 }
 
-# Request an access token for the Google Cloud service account.
-get_access_token_raw() {
+# Request an access token for the Google Cloud service account, into
+# ACCESS_TOKEN. Returns 1 on failure, so that the update is retried.
+get_access_token() {
 	local grant_type="urn:ietf:params:oauth:grant-type:jwt-bearer"
 	local assertion=$(get_jwt)
+	local response
 
-	${CURL} -v https://oauth2.googleapis.com/token \
-		--data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer' \
-		--data-urlencode "assertion=${assertion}" \
-		| jsonfilter -e @.access_token
-}
+	response=$(
+		${CURL} -v https://oauth2.googleapis.com/token \
+			--data-urlencode "grant_type=${grant_type}" \
+			--data-urlencode "assertion=${assertion}"
+	) || {
+		write_log 3 "Access token request failed: curl error $?"
+		return 1
+	}
+	if is_error "${response}"; then
+		write_log 3 "${response}"
+		return 1
+	fi
 
-# Get the access token, stripping the trailing dots.
-get_access_token() {
 	# Since tokens may contain internal dots, we only trim the suffix if it
 	# starts with at least 8 dots. (The access token has *many* trailing dots.)
-	local access_token="$(get_access_token_raw)"
-	echo "${access_token%%........*}"
+	ACCESS_TOKEN="$(jsonfilter -s "${response}" -e @.access_token)"
+	ACCESS_TOKEN="${ACCESS_TOKEN%%........*}"
+	[ -n "${ACCESS_TOKEN}" ] || {
+		write_log 3 "No access token in the response: ${response}"
+		return 1
+	}
 }
 
 
@@ -209,11 +229,23 @@ patch_record_set() {
 	local url="https://dns.googleapis.com/dns/v1/projects/${project}/managedZones/${zone}/rrsets/${domain}./${record_type}"
 	local record_set=$(format_record_set ${domain} ${record_type} ${ttl} $@)
 
-	${CURL} -v ${url} \
-		-X PATCH \
-		-H "Content-Type: application/json" \
-		-H "Authorization: Bearer ${access_token}" \
-		-d "${record_set}"
+	local response
+
+	response=$(
+		${CURL} -v ${url} \
+			-X PATCH \
+			-H "Content-Type: application/json" \
+			-H "Authorization: Bearer ${access_token}" \
+			-d "${record_set}"
+	) || {
+		write_log 3 "Cloud DNS request failed: curl error $?"
+		return 1
+	}
+	# a reply that is not JSON, e.g. an HTML 502 page, is a failure too
+	if [ "$(jsonfilter -s "${response}" -e @.kind 2>/dev/null)" != "dns#resourceRecordSet" ]; then
+		write_log 3 "Cloud DNS update failed: ${response}"
+		return 1
+	fi
 }
 
 
@@ -244,7 +276,7 @@ parse_project_zone() {
 }
 
 main() {
-	local access_token project zone ttl record_type
+	local project zone ttl record_type
 
 	# Dependency checking
 	[ -z "${CURL_SSL}" ] && write_log 14 "Google Cloud DNS requires cURL with SSL support"
@@ -265,8 +297,8 @@ main() {
 	[ -z "${record_type}" ] && write_log 14 "Could not determine the record type"
 
 	# Push the record!
-	access_token="$(get_access_token)"
-	patch_record_set "${access_token}" "${project}" "${zone}" "${domain}" "${record_type}" "${ttl}" "${__IP}"
+	get_access_token || return 1
+	patch_record_set "${ACCESS_TOKEN}" "${project}" "${zone}" "${domain}" "${record_type}" "${ttl}" "${__IP}"
 }
 
 main $@
