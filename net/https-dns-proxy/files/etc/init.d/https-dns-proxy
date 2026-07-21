@@ -11,9 +11,10 @@ USE_PROCD=1
 
 if type extra_command 1>/dev/null 2>&1; then
 	extra_command 'version' 'Show version information'
+	extra_command 'reset' 'Reset connections on network change'
 else
 # shellcheck disable=SC2034
-	EXTRA_COMMANDS='version'
+	EXTRA_COMMANDS='version reset'
 fi
 
 readonly PKG_VERSION='dev-test'
@@ -353,7 +354,9 @@ start_instance() {
 	procd_set_param command $PROG $PROG_param
 	procd_set_param stderr 1
 	procd_set_param stdout 1
-	procd_set_param respawn
+	# Unlimited retries (threshold 3600s, delay 5s, retries 0): dnsmasq keeps
+	# pointing at this port, so giving up on a crash loop leaves DNS dead.
+	procd_set_param respawn 3600 5 0
 	procd_open_data
 	json_add_object mdns
 		procd_add_mdns_service "$packageName" 'udp' "$listen_port" "DNS over HTTPS proxy"
@@ -482,7 +485,7 @@ service_triggers() {
 		fi
 		output "Setting trigger${wan6:+s} for $wan ${wan6:+${wan6} }"
 		for i in $wan $wan6; do
-			procd_add_interface_trigger "interface.*" "$i" "/etc/init.d/${packageName}" reload 'on_interface_trigger' && output_ok || output_fail
+			procd_add_interface_trigger "interface.*" "$i" "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_ok || output_fail
 		done
 		output '\n'
 		procd_add_config_trigger "config.change" "$packageName" "/etc/init.d/${packageName}" reload 'on_config_change'
@@ -496,6 +499,23 @@ service_triggers() {
 service_started() { { [ -n "$force_dns" ] || [ -n "$notrack_dns" ]; } && procd_set_config_changed firewall; return 0; }
 service_stopped() { { [ -n "$force_dns" ] || [ -n "$notrack_dns" ]; } && procd_set_config_changed firewall; return 0; }
 restart() { reload "$@"; }
+
+# Network-change handler (wan/wan6 interface trigger): reload the service.
+# The SIGUSR1 reset below needs the mossdef-org/https_dns_proxy fork; upstream
+# declined SIGUSR1 (issue #207) and its binary has no handler, so the signal
+# would kill the instances and count toward procd's respawn limit. Kept for
+# reference until the daemon supports it.
+# reset() {
+# 	local param="$1"
+# 	output "Resetting $serviceName ${param:+${param} }"
+# 	if procd_send_signal "$packageName" '*' 'USR1'; then
+# 		output_okn
+# 	else
+# 		output_failn
+# 		reload "$param"
+# 	fi
+# }
+reset() { reload "$@"; }
 
 dnsmasq_instance_append_force_dns_port() {
 	local cfg="$1" instance_port
