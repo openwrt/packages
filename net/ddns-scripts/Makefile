@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ddns-scripts
 PKG_VERSION:=2.8.7
-PKG_RELEASE:=9
+PKG_RELEASE:=10
 
 PKG_LICENSE:=GPL-2.0
 
@@ -385,11 +385,12 @@ define Package/ddns-scripts-porkbun
 endef
 
 define Package/ddns-scripts-porkbun/description
-	Dynamic DNS Client scripts extension for porkbun.com API v3 (require curl)
-	It requires:
-	'option username' to be a Porkbun API key
-	'option password' to be the corresponding Porkbun API secret key
-	'option domain' to be the FQDN for which to configure DDNS
+  Dynamic DNS Client scripts extension for porkbun.com API v3 (require curl)
+  It requires:
+  'option username' to be a Porkbun API key
+  'option password' to be the corresponding Porkbun API secret key
+  'option domain' to be the FQDN for which to configure DDNS, or
+  'host.sub@example.co.uk' to split host and domain explicitly
 endef
 
 define Package/ddns-scripts-dnsimple
