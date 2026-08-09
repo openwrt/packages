@@ -1,6 +1,15 @@
+From 964303c580c7b7630058fadd5897e7f35aadb69d Mon Sep 17 00:00:00 2001
+From: Florian Fainelli <florian@openwrt.org>
+Date: Sat, 1 Aug 2009 23:40:40 +0000
+Subject: [PATCH] [package] do not run ldconfig at the end of net-snmp
+ compilation
+
+SVN-Revision: 17091
+---
+
 --- a/configure
 +++ b/configure
-@@ -16860,7 +16860,7 @@ linux* | k*bsd*-gnu | kopensolaris*-gnu
+@@ -16861,7 +16861,7 @@ linux* | k*bsd*-gnu | kopensolaris*-gnu
    need_version=no
    library_names_spec='$libname$release$shared_ext$versuffix $libname$release$shared_ext$major $libname$shared_ext'
    soname_spec='$libname$release$shared_ext$major'

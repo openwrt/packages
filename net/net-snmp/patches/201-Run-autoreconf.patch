@@ -10,7 +10,7 @@ Subject: [PATCH] Run autoreconf
 
 --- a/configure
 +++ b/configure
-@@ -925,6 +925,8 @@ with_dnssec
+@@ -926,6 +926,8 @@ with_dnssec
  enable_dnssec
  with_rpm
  enable_rpm
@@ -19,7 +19,7 @@ Subject: [PATCH] Run autoreconf
  with_pcre
  enable_pcre
  with_install_prefix
-@@ -1851,6 +1853,8 @@ Compiler Options:
+@@ -1852,6 +1854,8 @@ Compiler Options:
    --without-rpm                   Don't include support for the RPM package
                                    management system when building the host MIB
                                    module.
@@ -28,7 +28,7 @@ Subject: [PATCH] Run autoreconf
    --without-pcre                  Don't include pcre process searching
                                    support in the agent.
    --with-install-prefix=PATH      Just for installing, prefix all
-@@ -5357,6 +5361,21 @@ fi
+@@ -5358,6 +5362,21 @@ fi
  
  
  
@@ -50,7 +50,7 @@ Subject: [PATCH] Run autoreconf
  
  # Check whether --with-pcre was given.
  if test ${with_pcre+y}
-@@ -27345,6 +27364,112 @@ LIBS="$netsnmp_save_LIBS"
+@@ -27346,6 +27365,112 @@ LIBS="$netsnmp_save_LIBS"
  #
  #   regex in process table
  #
@@ -163,7 +163,7 @@ Subject: [PATCH] Run autoreconf
  if test "x$with_pcre" != "xno"; then
    ac_fn_c_check_header_compile "$LINENO" "pcre.h" "ac_cv_header_pcre_h" "$ac_includes_default"
  if test "x$ac_cv_header_pcre_h" = xyes
-@@ -36354,6 +36479,7 @@ printf "%s\n" "#define HAVE_STRUCT_UDPST
+@@ -36361,6 +36486,7 @@ printf "%s\n" "#define HAVE_STRUCT_UDPST
  
  
  fi
