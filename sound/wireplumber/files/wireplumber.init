@@ -1,0 +1,32 @@
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=61
+STOP=19
+
+RUNDIR="/var/run/pipewire"
+PW_USER="pipewire"
+
+start_service() {
+	procd_open_instance
+	# main-embedded: upstream's profile for system-wide instances, without
+	# per-user session features and without restoring runtime state
+	procd_set_param command /usr/bin/wireplumber --profile main-embedded
+	# no retry limit: wireplumber exits while pipewire is not reachable, e.g.
+	# at boot or during a pipewire restart
+	procd_set_param respawn 3600 5 0
+	procd_set_param user "${PW_USER}"
+	procd_set_param group audio
+	# no WIREPLUMBER_CONFIG_DIR: it replaces the search path, which then lacks
+	# /usr/share/wireplumber; /etc/wireplumber is searched by default
+	procd_set_param env \
+		XDG_RUNTIME_DIR="${RUNDIR}" \
+		PIPEWIRE_RUNTIME_DIR="${RUNDIR}" \
+		HOME="${RUNDIR}" \
+		PW_LOG=2
+	# realtime limits as for pipewire: the bluez nodes, including the codec
+	# encoding, run in this process
+	procd_set_param limits rtprio="95 95" nice="40 40"
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
