@@ -1,0 +1,27 @@
+--- a/common/utils.h
++++ b/common/utils.h
+@@ -1,6 +1,10 @@
+ #ifndef _COMMON_UTILS_H
+ #define _COMMON_UTILS_H
+ 
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++
+ #include <stdio.h>
+ #include <stdarg.h>
+ #include <syslog.h>
+--- a/scan/sane/sclpml.c
++++ b/scan/sane/sclpml.c
+@@ -25,6 +25,11 @@
+ 
+ \************************************************************************************/
+ 
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++
++#include <sys/time.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>

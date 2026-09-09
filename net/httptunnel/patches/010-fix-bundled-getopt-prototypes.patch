@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:53:51 +0100
+Subject: [PATCH] port: fix bundled getopt prototypes on C23
+
+On musl the empty parameter lists for getopt and getenv conflict
+with calls that take arguments under C23. Declare the real getopt
+signature and use the standard header for getenv.
+
+--- a/port/getopt.c
++++ b/port/getopt.c
+@@ -45,6 +45,7 @@ USA.  */
+ #endif
+ 
+ #include <stdio_.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Comment out all this code if we are using the GNU C Library, and are not
+@@ -69,9 +70,6 @@ USA.  */
+ /* This needs to come after some library #include
+    to get __GNU_LIBRARY__ defined.  */
+ #ifdef	__GNU_LIBRARY__
+-/* Don't include stdlib.h for non-GNU C libraries because some of them
+-   contain conflicting prototypes for getopt.  */
+-#include <stdlib.h>
+ #include <unistd_.h>
+ #endif	/* GNU C library.  */
+ 
+@@ -213,8 +211,6 @@ static char *posixly_correct;
+ /* Avoid depending on library functions or files
+    whose names are inconsistent.  */
+ 
+-char *getenv ();
+-
+ static char *
+ my_index (str, chr)
+      const char *str;
+--- a/port/getopt.h
++++ b/port/getopt.h
+@@ -101,14 +101,7 @@ struct option
+ #define optional_argument	2
+ 
+ #if defined (__STDC__) && __STDC__
+-#ifdef __GNU_LIBRARY__
+-/* Many other libraries have conflicting prototypes for getopt, with
+-   differences in the consts, in stdlib.h.  To avoid compilation
+-   errors, only prototype getopt for the GNU C library.  */
+ extern int getopt (int argc, char *const *argv, const char *shortopts);
+-#else /* not __GNU_LIBRARY__ */
+-extern int getopt ();
+-#endif /* __GNU_LIBRARY__ */
+ extern int getopt_long (int argc, char *const *argv, const char *shortopts,
+ 		        const struct option *longopts, int *longind);
+ extern int getopt_long_only (int argc, char *const *argv,

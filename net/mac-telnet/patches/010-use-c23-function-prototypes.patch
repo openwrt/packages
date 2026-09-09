@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:11:33 +0100
+Subject: [PATCH] Use matching socket and signal handler prototypes
+
+All raw socket callers already use zero arguments. Remove the unused
+interface parameter and give the signal handlers an int argument.
+
+--- a/interfaces.c
++++ b/interfaces.c
+@@ -108,7 +108,7 @@ uint16_t udp_sum_calc(uint8_t *src_addr,
+ 	return (uint16_t) sum;
+ }
+ 
+-int net_init_raw_socket(struct net_interface *interface) {
++int net_init_raw_socket(void) {
+ 	int fd;
+ 
+ 	/* Transmit raw packets with this socket */
+--- a/interfaces.h
++++ b/interfaces.h
+@@ -33,7 +33,7 @@ struct net_interface {
+ };
+ 
+ 
+-extern int net_init_raw_socket();
++extern int net_init_raw_socket(void);
+ extern int net_send_udp(const int socket, struct net_interface *interface, const struct ether_addr *sourcemac, const struct ether_addr *destmac, const struct in_addr *sourceip, const int sourceport, const struct in_addr *destip, const int destport, const uint8_t *data, const int datalen);
+ extern uint16_t in_cksum(uint16_t *addr, int len);
+ 
+--- a/macping.c
++++ b/macping.c
+@@ -65,7 +65,7 @@ static long long int toddiff(struct time
+     return t1 - t2;
+ }
+ 
+-static void display_results() {
++static void display_results(void) {
+ 	int percent = (int)((100.f/ping_sent) * pong_received);
+ 	if (percent > 100) {
+ 		percent = 0;
+@@ -91,6 +91,11 @@ static void display_results() {
+ 	exit(0);
+ }
+ 
++static void sigint_handler(int signo) {
++	(void)signo;
++	display_results();
++}
++
+ int main(int argc, char **argv)  {
+ 	int optval = 1;
+ 	int print_help = 0;
+@@ -214,7 +219,7 @@ int main(int argc, char **argv)  {
+ 		ping_size = sizeof(struct timeval);
+ 	}
+ 
+-	signal(SIGINT, display_results);
++	signal(SIGINT, sigint_handler);
+ 
+ 	for (i = 0; i < send_packets || send_packets == 0; ++i) {
+ 		fd_set read_fds;
+--- a/mactelnetd.c
++++ b/mactelnetd.c
+@@ -660,12 +660,14 @@ void mndp_broadcast(struct uloop_timeout
+ 		uloop_timeout_set(utm, MT_MNDP_BROADCAST_INTERVAL * 1000);
+ }
+ 
+-void sigterm_handler() {
++void sigterm_handler(int signo) {
+ 	struct mt_connection *p;
+ 	struct mt_packet pdata;
+ 	/*_ Please include both \r and \n in translation, this is needed for the terminal emulator. */
+ 	char message[] = "\r\n\r\nDaemon shutting down.\r\n";
+ 
++	(void)signo;
++
+ 	syslog(LOG_NOTICE, "Daemon shutting down");
+ 
+ 	list_for_each_entry(p, &connections, list) {
+@@ -685,10 +687,11 @@ void sigterm_handler() {
+ 	exit(0);
+ }
+ 
+-void sighup_handler() {
++void sighup_handler(int signo) {
+ 	struct mt_connection *p, *tmp;
+ 	struct net_interface *iface;
+ 
++	(void)signo;
+ 	syslog(LOG_NOTICE, "SIGHUP: Reloading interfaces");
+ 
+ 	net_ifaces_init();

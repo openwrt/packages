@@ -1,0 +1,136 @@
+From cd86564c5a2e2df9732a75dd2c6f3d1529279657 Mon Sep 17 00:00:00 2001
+From: Joshua Covington <joshuacov@gmail.com>
+Date: Sun, 29 Nov 2026 13:57:09 +0000
+Subject: [PATCH] rlm_python3: allow overriding python3-config flags
+
+configure takes the compile and link flags for rlm_python3 only from
+python3-config. When cross-compiling, that script often belongs to the
+build host, or is a staged copy that has to be patched to point at the
+sysroot. If it reports the wrong paths or fails, the module silently
+gets empty flags and the build breaks later:
+
+  rlm_python3.c:38:10: fatal error: Python.h: No such file or directory
+
+This happened in OpenWrt after the update to Python 3.14.10, where the
+staged python3.14-config failed for every option.
+
+Add PYTHON3_CFLAGS and PYTHON3_LDFLAGS as precious variables. If set,
+they are used instead of the output of python3-config --cflags and
+--ldflags. The usual sanitizing of the flags still applies. If they are
+not set, nothing changes.
+
+Upstream-Status: Submitted [https://github.com/FreeRADIUS/freeradius-server/pull/6022]
+Signed-off-by: Joshua Covington <joshuacov@gmail.com>
+---
+ src/modules/rlm_python3/configure    | 26 +++++++++++++++++++++++---
+ src/modules/rlm_python3/configure.ac | 15 +++++++++++++--
+ 2 files changed, 36 insertions(+), 5 deletions(-)
+
+--- a/src/modules/rlm_python3/configure
++++ b/src/modules/rlm_python3/configure
+@@ -590,6 +590,8 @@ mod_ldflags
+ targetname
+ AWK
+ PYTHON3_CONFIG_BIN
++PYTHON3_LDFLAGS
++PYTHON3_CFLAGS
+ pkgpyexecdir
+ pyexecdir
+ pkgpythondir
+@@ -664,7 +666,9 @@ LDFLAGS
+ LIBS
+ CPPFLAGS
+ CPP
+-PYTHON'
++PYTHON
++PYTHON3_CFLAGS
++PYTHON3_LDFLAGS'
+ 
+ 
+ # Initialize some variables set by options.
+@@ -1301,6 +1305,11 @@ Some influential environment variables:
+               you have headers in a nonstandard directory <include dir>
+   CPP         C preprocessor
+   PYTHON      the Python interpreter
++  PYTHON3_CFLAGS
++              C compiler flags for Python 3, overriding python3-config
++              --cflags
++  PYTHON3_LDFLAGS
++              linker flags for Python 3, overriding python3-config --ldflags
+ 
+ Use these variables to override the choices made by `configure' or to help
+ it to find libraries and programs with nonstandard names/locations.
+@@ -3288,6 +3297,9 @@ if test "${with_rlm_python3_config_bin+s
+ fi
+ 
+ 
++
++
++
+ if test "x$PYTHON3_CONFIG_BIN" = x; then
+ 	for ac_prog in  python3-config
+ do
+@@ -3343,7 +3355,11 @@ else
+ 				old_CFLAGS="$CFLAGS"
+ 	unset CFLAGS
+ 
+-	python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
++	if test "x$PYTHON3_CFLAGS" != x; then
++		python3_cflags="$PYTHON3_CFLAGS"
++	else
++		python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
++	fi
+ 	{ $as_echo "$as_me:${as_lineno-$LINENO}: ${PYTHON3_CONFIG_BIN}'s cflags were \"${python3_cflags}\"" >&5
+ $as_echo "$as_me: ${PYTHON3_CONFIG_BIN}'s cflags were \"${python3_cflags}\"" >&6;}
+ 
+@@ -3441,7 +3457,11 @@ x$ax_compare_version_B" | sed 's/^ *//'
+       fi
+ 
+ 
+-	python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
++	if test "x$PYTHON3_LDFLAGS" != x; then
++		python3_ldflags="$PYTHON3_LDFLAGS"
++	else
++		python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
++	fi
+ 	{ $as_echo "$as_me:${as_lineno-$LINENO}: ${PYTHON3_CONFIG_BIN}'s ldflags were \"$python3_ldflags}\"" >&5
+ $as_echo "$as_me: ${PYTHON3_CONFIG_BIN}'s ldflags were \"$python3_ldflags}\"" >&6;}
+ 
+--- a/src/modules/rlm_python3/configure.ac
++++ b/src/modules/rlm_python3/configure.ac
+@@ -26,6 +26,9 @@ AC_ARG_WITH(rlm-python3-config-bin,
+ 		;;
+ 	esac])
+ 
++AC_ARG_VAR([PYTHON3_CFLAGS], [C compiler flags for Python 3, overriding python3-config --cflags])
++AC_ARG_VAR([PYTHON3_LDFLAGS], [linker flags for Python 3, overriding python3-config --ldflags])
++
+ if test "x$PYTHON3_CONFIG_BIN" = x; then
+ 	AC_CHECK_PROGS(PYTHON3_CONFIG_BIN, [ python3-config ], not-found, [${PATH}:/usr/bin:/usr/local/bin])
+ fi
+@@ -39,7 +42,11 @@ else
+ 	old_CFLAGS="$CFLAGS"
+ 	unset CFLAGS
+ 
+-	python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
++	if test "x$PYTHON3_CFLAGS" != x; then
++		python3_cflags="$PYTHON3_CFLAGS"
++	else
++		python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
++	fi
+ 	AC_MSG_NOTICE([${PYTHON3_CONFIG_BIN}'s cflags were \"${python3_cflags}\"])
+ 
+ 	dnl # Convert -I to -isystem to get rid of warnings about issues in Python headers
+@@ -72,7 +79,11 @@ else
+ 	dnl # https://bugs.python.org/issue36721
+ 	AX_COMPARE_VERSION(${PYTHON_VERSION}, [ge], [3.8], [EMBED="--embed"], [])
+ 
+-	python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
++	if test "x$PYTHON3_LDFLAGS" != x; then
++		python3_ldflags="$PYTHON3_LDFLAGS"
++	else
++		python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
++	fi
+ 	AC_MSG_NOTICE([${PYTHON3_CONFIG_BIN}'s ldflags were \"$python3_ldflags}\"])
+ 
+ 	dnl # Strip -Wl,-O1... Is -O even a valid linker flag??

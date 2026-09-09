@@ -1,0 +1,248 @@
+From 4ad1d070d421864c4d9fdbe7ae97d634b056deaf Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Thu, 10 Dec 2026 09:32:02 +0000
+Subject: [PATCH] feat(evohome): make the controller mode a selector switch
+
+The controller is a device type of its own, which the web interface
+has special code for and the dashboard doesn't show at all. All it
+does is choose between six modes, which is what a selector switch is
+for.
+
+Create it as one: Normal, Economy, Away, Day Off, Custom and Heating
+Off, at levels 0 to 50. Choosing a level sets the mode, permanently,
+as choosing a mode in the web interface already did.
+
+Its icon is a pair of glyphs: a house for Normal, which is the
+selector being off, and sliders for the other modes.
+
+An installation which has the old device keeps it, and gets no
+selector, so scripts and events which use it carry on working. Delete
+it and the selector is created when the controller next says what mode
+it is in.
+
+This is for the serial, TCP and web hardware. The script hardware
+creates its controller by hand and is left as it was.
+
+(cherry picked from commit 1824f9657ef138d6d2a04b827743c69a7a6c6241)
+---
+ hardware/EvohomeBase.cpp  | 82 +++++++++++++++++++++++++++++++++++++++
+ hardware/EvohomeBase.h    |  7 ++++
+ hardware/EvohomeRadio.cpp | 11 +++++-
+ hardware/EvohomeWeb.cpp   | 15 ++++++-
+ main/mainworker.cpp       |  8 +++-
+ 5 files changed, 119 insertions(+), 4 deletions(-)
+
+--- a/hardware/EvohomeBase.cpp
++++ b/hardware/EvohomeBase.cpp
+@@ -23,6 +23,7 @@
+ #include "../main/Logger.h"
+ #include "hardwaretypes.h"
+ #include "../main/SQLHelper.h"
++#include "../main/mainworker.h"
+ #include "../main/WebServer.h"
+ #include <json/json.h>
+ 
+@@ -40,6 +41,87 @@ constexpr std::array<const char *, 7> CE
+ constexpr std::array<const char *, 7> CEvohomeBase::m_szWebAPIMode{ "Auto", "AutoWithEco", "Away", "DayOff", "Custom", "HeatingOff", "Unknown" };
+ constexpr std::array<const char *, 7> CEvohomeBase::m_szZoneMode{ "Auto", "PermanentOverride", "TemporaryOverride", "OpenWindow", "LocalOverride", "RemoteOverride", "Unknown" };
+ 
++bool CEvohomeBase::HasLegacyControllerDevice()
++{
++	auto result = m_sql.safe_query("SELECT ID FROM DeviceStatus WHERE (HardwareID==%d) AND (Type==%d)", m_HwdID, (int)pTypeEvohome);
++	return !result.empty();
++}
++
++void CEvohomeBase::SendControllerMode(const _tEVOHOME1 &tsen, const char *szName)
++{
++	if (HasLegacyControllerDevice())
++	{
++		sDecodeRXMessage(this, (const unsigned char *)&tsen, szName, -1, nullptr);
++		return;
++	}
++	if (tsen.status > cmEvoHeatingOff)
++		return;
++
++	const int nID = (int)RFX_GETID3(tsen.id1, tsen.id2, tsen.id3);
++	const int nLevel = tsen.status * 10;
++
++	// The controller says what mode it is in every so often. Only a change is worth an entry in the log.
++	auto result = m_sql.safe_query("SELECT sValue FROM DeviceStatus WHERE (HardwareID==%d) AND (DeviceID=='%08X') AND (Unit==0) AND (Type==%d)",
++				       m_HwdID, nID, (int)pTypeGeneralSwitch);
++	if (!result.empty() && atoi(result[0][0].c_str()) == nLevel)
++		return;
++
++	_tGeneralSwitch xcmd;
++	xcmd.len = sizeof(_tGeneralSwitch) - 1;
++	xcmd.type = pTypeGeneralSwitch;
++	xcmd.subtype = sSwitchTypeSelector;
++	xcmd.id = nID;
++	xcmd.unitcode = 0;
++	xcmd.level = static_cast<uint8_t>(nLevel);
++	xcmd.cmnd = nLevel ? gswitch_sSetLevel : gswitch_sOff;
++
++	std::string szDevName = GetControllerName();
++	if (szDevName.empty())
++		szDevName = "Evohome";
++	m_mainworker.PushAndWaitRxMessage(this, (const unsigned char *)&xcmd, szDevName.c_str(), 255, nullptr);
++	if (!result.empty())
++		return;
++
++	// It has just been created, as a plain switch
++	std::string szLevelNames;
++	for (uint8_t nMode = cmEvoAuto; nMode <= cmEvoHeatingOff; nMode++)
++	{
++		if (nMode)
++			szLevelNames += "|";
++		szLevelNames += GetControllerModeName(nMode);
++	}
++	const std::string szOptions = m_sql.FormatDeviceOptions(
++		m_sql.BuildDeviceOptions("SelectorStyle:1;LevelNames:" + szLevelNames + ";LevelOffHidden:false;LevelActions:", false));
++	// A glyph for Normal, which is the selector being off, and another for all the other modes
++	const char *szIcon = R"({"on":"fa-solid fa-sliders","off":"fa-solid fa-house-user"})";
++	m_sql.safe_query("UPDATE DeviceStatus SET Name='%q', SwitchType=%d, Icon='%q', Options='%q' WHERE (HardwareID==%d) AND (DeviceID=='%08X') AND (Unit==0) AND (Type==%d)",
++			 szDevName.c_str(), (int)STYPE_Selector, szIcon, szOptions.c_str(), m_HwdID, nID, (int)pTypeGeneralSwitch);
++}
++
++// A command for the selector switch, as the command for the controller which the hardware knows what to do with.
++// The hardware may have other selector switches: this is the one with the ID of the controller, and unit 0.
++bool CEvohomeBase::ControllerModeFromSwitch(const char *pdata, const unsigned char length, const unsigned int nControllerID, _tEVOHOME1 &tsen)
++{
++	if (!pdata || length < sizeof(_tGeneralSwitch) || static_cast<uint8_t>(pdata[1]) != pTypeGeneralSwitch)
++		return false;
++	const _tGeneralSwitch *pSwitch = reinterpret_cast<const _tGeneralSwitch *>(pdata);
++	if (pSwitch->subtype != sSwitchTypeSelector || pSwitch->unitcode != 0 || static_cast<unsigned int>(pSwitch->id) != nControllerID)
++		return false;
++	const int nMode = (pSwitch->cmnd == gswitch_sOff) ? cmEvoAuto : pSwitch->level / 10;
++	if (nMode > cmEvoHeatingOff)
++		return false;
++
++	memset(&tsen, 0, sizeof(_tEVOHOME1));
++	tsen.len = sizeof(_tEVOHOME1) - 1;
++	tsen.type = pTypeEvohome;
++	tsen.subtype = sTypeEvohome;
++	RFX_SETID3(pSwitch->id, tsen.id1, tsen.id2, tsen.id3);
++	tsen.action = 1;
++	tsen.status = static_cast<uint8_t>(nMode);
++	tsen.mode = cmPerm;
++	return true;
++}
++
+ const char* CEvohomeBase::GetControllerModeName(uint8_t nControllerMode)
+ {
+ 	return m_szControllerMode[std::min(nControllerMode,(uint8_t)6)];
+--- a/hardware/EvohomeBase.h
++++ b/hardware/EvohomeBase.h
+@@ -22,6 +22,7 @@
+ #pragma once
+ 
+ #include "DomoticzHardware.h"
++#include "hardwaretypes.h"
+ #include <condition_variable>
+ 
+ #define RFX_SETID3(ID, id1, id2, id3)                                                                                                                                                                  \
+@@ -775,6 +776,12 @@ class CEvohomeBase : public CDomoticzHar
+ 	static const char *GetControllerModeName(uint8_t nControllerMode);
+ 	static const char *GetWebAPIModeName(uint8_t nControllerMode);
+ 	static const char *GetZoneModeName(uint8_t nZoneMode);
++
++	// The controller mode is a selector switch, with a level for each mode: ten times the mode. An installation
++	// which already has the controller as an Evohome device of its own keeps that instead.
++	bool HasLegacyControllerDevice();
++	void SendControllerMode(const _tEVOHOME1 &tsen, const char *szName);
++	static bool ControllerModeFromSwitch(const char *pdata, unsigned char length, unsigned int nControllerID, _tEVOHOME1 &tsen);
+ #ifdef __GNUC__
+ 		__attribute__((format(printf, 3, 4)))
+ #endif
+--- a/hardware/EvohomeRadio.cpp
++++ b/hardware/EvohomeRadio.cpp
+@@ -145,6 +145,12 @@ bool CEvohomeRadio::StartHardware()
+ 
+ 	std::vector<std::vector<std::string> > result;
+ 	result = m_sql.safe_query("SELECT Name,DeviceID,nValue FROM DeviceStatus WHERE (HardwareID==%d) AND (Unit==0) AND (Type==%d)", m_HwdID, (int)pTypeEvohome);
++	if (result.empty())
++	{
++		// The controller as a selector switch: its level is ten times the mode
++		result = m_sql.safe_query("SELECT Name,DeviceID,CAST(sValue AS INTEGER)/10 FROM DeviceStatus WHERE (HardwareID==%d) AND (Unit==0) AND (Type==%d) AND (SubType==%d)",
++					  m_HwdID, (int)pTypeGeneralSwitch, (int)sSwitchTypeSelector);
++	}
+ 
+ 	// What is stored is the mode as Domoticz numbers them, and what is kept here is as the controller does
+ 	auto StoredMode = [](const std::string &sMode) {
+@@ -225,6 +231,9 @@ bool CEvohomeRadio::WriteToHardware(cons
+ {
+ 	if (!pdata)
+ 		return false;
++	_tEVOHOME1 tmode;
++	if (ControllerModeFromSwitch(pdata, length, GetControllerID(), tmode))
++		return WriteToHardware((const char *)&tmode, sizeof(tmode));
+ 	switch (static_cast<uint8_t>(pdata[1]))
+ 	{
+ 	case pTypeEvohome:
+@@ -1270,7 +1279,7 @@ bool CEvohomeRadio::DecodeControllerMode
+ 	CEvohomeDateTime::DecodeDateTime(tsen, msg.payload, 1);
+ 	tsen.mode = msg.payload[7];//1 is tmp 0 is perm
+ 	Debug(DEBUG_HARDWARE, "%s: Setting: (%d=%s) (%d=%s) %s", tag, tsen.status, GetControllerModeName(tsen.status), tsen.mode, tsen.mode ? "Temporary" : "Permanent", CEvohomeDateTime::GetStrDate(tsen).c_str());
+-	sDecodeRXMessage(this, (const unsigned char *)&tsen, "Controller Mode", -1, nullptr);
++	SendControllerMode(tsen, "Controller Mode");
+ 
+ 	if (SetControllerMode((uint8_t)nControllerMode))//if only the until time changed we should be ok as the unit will broadcast a new controller mode when the current mode ends
+ 		RequestZoneState();//This can conflict with our startup polling but will still succeed ok
+--- a/hardware/EvohomeWeb.cpp
++++ b/hardware/EvohomeWeb.cpp
+@@ -244,6 +244,9 @@ bool CEvohomeWeb::WriteToHardware(const
+ 		return false;
+ 
+ 	m_lastconnect = 0;
++	_tEVOHOME1 tmode;
++	if (m_tcs && ControllerModeFromSwitch(pdata, length, (unsigned int)(strtod(m_tcs->systemId.c_str(), nullptr)) & 0xFFFFFF, tmode))
++		return SetSystemMode(tmode.status);
+ 	switch (pdata[1])
+ 	{
+ 	case pTypeEvohome:
+@@ -521,7 +524,7 @@ void CEvohomeWeb::DecodeControllerMode(t
+ 	RFX_SETID3(ID, tsen.id1, tsen.id2, tsen.id3);
+ 	tsen.mode = 0; // web API does not support temp override of controller mode
+ 	tsen.status = sysmode;
+-	sDecodeRXMessage(this, (const unsigned char*)&tsen, "Controller mode", -1, nullptr);
++	SendControllerMode(tsen, "Controller mode");
+ 
+ 	if (GetControllerName().empty() || m_updatedev)
+ 	{
+@@ -545,6 +548,16 @@ void CEvohomeWeb::DecodeControllerMode(t
+ 			// also wipe StrParam1 - we do not also want to call the old (python) script when changing system mode
+ 			m_sql.safe_query("UPDATE DeviceStatus SET Name='%q', LastUpdate='%q', StrParam1='' WHERE HardwareID=%d AND DeviceID='%s'", devname.c_str(), sLastUpdate.c_str(), this->m_HwdID, tcs->systemId.c_str());
+ 		}
++
++		// The controller as a selector switch has the same ID, but written as a switch has it
++		const unsigned int nSelectorID = (unsigned int)ID & 0xFFFFFF;
++		result = m_sql.safe_query("SELECT Name FROM DeviceStatus WHERE HardwareID=%d AND DeviceID='%08X' AND Unit=0 AND Type=%d", this->m_HwdID, nSelectorID, (int)pTypeGeneralSwitch);
++		if (!result.empty() && (result[0][0] != devname))
++		{
++			std::string sLastUpdate = TimeToString(nullptr, TF_DateTime);
++			m_sql.safe_query("UPDATE DeviceStatus SET Name='%q', LastUpdate='%q' WHERE HardwareID=%d AND DeviceID='%08X' AND Unit=0 AND Type=%d", devname.c_str(), sLastUpdate.c_str(),
++					 this->m_HwdID, nSelectorID, (int)pTypeGeneralSwitch);
++		}
+ 	}
+ }
+ 
+--- a/main/mainworker.cpp
++++ b/main/mainworker.cpp
+@@ -13420,12 +13420,16 @@ bool MainWorker::SetSetPointEvo(const st
+ 
+ 		//Pass across the current controller mode if we're going to update as per the hw device
+ 		result = m_sql.safe_query(
+-			"SELECT Name,DeviceID,nValue FROM DeviceStatus WHERE (HardwareID==%d) AND (Unit==0)",
++			"SELECT Name,DeviceID,nValue,Type,sValue FROM DeviceStatus WHERE (HardwareID==%d) AND (Unit==0)",
+ 			HardwareID);
+ 		if (!result.empty())
+ 		{
+ 			sd = result[0];
+-			tsen.controllermode = atoi(sd[2].c_str());
++			// The controller as a selector switch has ten times the mode as its level
++			if (atoi(sd[3].c_str()) == pTypeGeneralSwitch)
++				tsen.controllermode = atoi(sd[4].c_str()) / 10;
++			else
++				tsen.controllermode = atoi(sd[2].c_str());
+ 		}
+ 		//the latency on the scripted solution is quite bad so it's good to see the update happening...ideally this would go to an 'updating' status (also useful to update database if we ever use this as a pure virtual device)
+ 		PushAndWaitRxMessage(pHardware, (const uint8_t*)&tsen, nullptr, -1, nullptr);

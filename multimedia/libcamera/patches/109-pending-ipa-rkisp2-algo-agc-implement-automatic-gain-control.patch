@@ -1,0 +1,357 @@
+From e109a323a1b9e3aa2176fb05adb995d851cbd7d6 Mon Sep 17 00:00:00 2001
+From: Paul Elder <paul.elder@ideasonboard.com>
+Date: Fri, 13 Mar 2026 12:38:01 +0900
+Subject: [PATCH] ipa: rkisp2: algo: agc: Implement automatic gain control
+
+Implement auto gain control algorithm for the rkisp2 IPA. This leverages
+the libipa agc, and supports manual gain and exposure control as well.
+It currently does not function in raw mode, meaning that there is no
+manual gain and exposure control in raw mode, as no IPA is created when
+running in raw mode for the rkisp2.
+
+Signed-off-by: Paul Elder <paul.elder@ideasonboard.com>
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+todo: support manual gain and exposure in raw mode
+
+Changes in v2:
+- rebased on libipa rework
+- use hist lite instead of big0
+- use extensible stats
+Changes in v3:
+- rebase onto libcamera 0.8.0 (AgcAlgorithm)
+---
+ src/ipa/rkisp2/algorithms/agc.cpp     | 220 +++++++++++++
+ src/ipa/rkisp2/algorithms/agc.h       |  91 ++++++
+ src/ipa/rkisp2/algorithms/meson.build |   1 +
+ 3 files changed, 312 insertions(+)
+ create mode 100644 src/ipa/rkisp2/algorithms/agc.cpp
+ create mode 100644 src/ipa/rkisp2/algorithms/agc.h
+
+--- /dev/null
++++ b/src/ipa/rkisp2/algorithms/agc.cpp
+@@ -0,0 +1,220 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026, Ideas On Board Oy.
++ *
++ * AGC/AEC mean-based control algorithm
++ */
++
++#include "agc.h"
++
++#include <algorithm>
++#include <span>
++#include <vector>
++
++#include <libcamera/base/log.h>
++#include <libcamera/base/utils.h>
++
++#include <libcamera/control_ids.h>
++#include <libcamera/controls.h>
++#include <libcamera/ipa/core_ipa_interface.h>
++
++#include "libipa/histogram.h"
++
++/**
++ * \file agc.h
++ */
++
++namespace libcamera {
++
++namespace ipa::rkisp2::algorithms {
++
++/**
++ * \class Agc
++ * \brief A mean-based auto-exposure algorithm
++ */
++
++LOG_DEFINE_CATEGORY(RkISP2Agc)
++
++/**
++ * \brief Initialise the AGC algorithm from tuning files
++ * \param[in] context The shared IPA context
++ * \param[in] tuningData The ValueNode containing Agc tuning data
++ *
++ * \return 0 on success or errors from the algorithm
++ */
++int Agc::init(IPAContext &context, const ValueNode &tuningData)
++{
++	return agc_.init(tuningData, context.camHelper.get(), {
++		.sensorInfo = context.sensorInfo,
++		.sensorControls = context.sensorControls,
++		.ctrlMap = context.ctrlMap,
++	});
++}
++
++/**
++ * \brief Configure the AGC given a configInfo
++ * \param[in] context The shared IPA context
++ * \param[in] configInfo The IPA configuration data
++ *
++ * \return 0 on success or errors from the algorithm
++ */
++int Agc::configure(IPAContext &context, const IPACameraSensorInfo &configInfo)
++{
++	int ret = agc_.configure(context.configuration.agc, context.activeState.agc, {
++		.sensorInfo = context.sensorInfo,
++		.sensorControls = context.sensorControls,
++		.ctrlMap = context.ctrlMap,
++		.autoAllowed = !context.configuration.raw,
++	});
++	if (ret)
++		return ret;
++
++	context.configuration.agc.measureWindow.h_offs = 0;
++	context.configuration.agc.measureWindow.v_offs = 0;
++	context.configuration.agc.measureWindow.h_size = (configInfo.outputSize.width / 5);
++	/*
++	 * ae lite needs the -2 because the total window height must be
++	 * divisible by 2, and it cannot be equal to or greater than the frame
++	 * size, or else the hardware hangs
++	 *
++	 * \todo Move this to the kernel?
++	 * \todo Check if hist lite also needs this
++	 */
++	context.configuration.agc.measureWindow.v_size = (configInfo.outputSize.height / 5) - 2;
++
++	return 0;
++}
++
++/**
++ * \copydoc libcamera::ipa::Algorithm::queueRequest
++ */
++void Agc::queueRequest(IPAContext &context,
++		       [[maybe_unused]] const uint32_t frame,
++		       IPAFrameContext &frameContext,
++		       const ControlList &controls)
++{
++	agc_.queueRequest(context.configuration.agc, context.activeState.agc,
++			  frameContext.agc, controls);
++}
++
++/**
++ * \copydoc libcamera::ipa::Algorithm::prepare
++ */
++void Agc::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++		  IPAFrameContext &frameContext, RkISP2Params *params)
++{
++	agc_.prepare(context.activeState.agc, frameContext.agc);
++
++	if (frame > 1)
++		return;
++
++	/*
++	 * Configure the AEC measurements. Set the window, measure
++	 * continuously, and estimate Y as (R + G + B) x (85/256).
++	 */
++	auto aeLiteConfig = params->block<RkISP2ParamsBlocks::AeLite>();
++	aeLiteConfig.setEnabled(true);
++
++	aeLiteConfig->window_num = 1;
++	aeLiteConfig->meas_window = context.configuration.agc.measureWindow;
++
++	auto hstConfig = params->block<RkISP2ParamsBlocks::HistBig0>();
++	hstConfig.setEnabled(true);
++
++	hstConfig->window_num = 0;
++	/* \todo choose this based on the bitdepth */
++	hstConfig->data_sel = RKISP2_ISP_HISTOGRAM_DATA_SEL_9_2;
++	hstConfig->mode = RKISP2_ISP_HISTOGRAM_MODE_Y_HISTOGRAM;
++	/* waterline means to exclude everything above this value */
++	hstConfig->waterline = 0x0;
++	hstConfig->stepsize = 0;
++	hstConfig->coeffs.r = 0x21;
++	hstConfig->coeffs.g = 0x20;
++	hstConfig->coeffs.b = 0x0d;
++
++	hstConfig->meas_window = context.configuration.agc.measureWindow;
++
++	/* \todo Support configuring the weights */
++	for (size_t i = 0; i < RKISP2_ISP_HIST_WEIGHT_GRIDS_SIZE_BIG; i++)
++		hstConfig->weights[i] = 0x20;
++
++	auto hstConfigLite = params->block<RkISP2ParamsBlocks::HistLite>();
++	hstConfigLite.setEnabled(false);
++}
++
++/**
++ * \brief Process RkISP2 statistics, and run AGC operations
++ * \param[in] context The shared IPA context
++ * \param[in] frame The frame context sequence number
++ * \param[in] frameContext The current frame context
++ * \param[in] stats The RKISP2 statistics and ISP results
++ * \param[out] metadata Metadata for the frame, to be filled by the algorithm
++ *
++ * Identify the current image brightness, and use that to estimate the optimal
++ * new exposure and gain for the scene.
++ */
++void Agc::process(IPAContext &context,
++		  const uint32_t frame,
++		  IPAFrameContext &frameContext,
++		  const RkISP2Stats *stats,
++		  ControlList &metadata)
++{
++	auto aeLite = stats->block<RkISP2StatsBlocks::AeLite>();
++	auto histBig = stats->block<RkISP2StatsBlocks::HistBig0>();
++
++	if (frame < 1 || !aeLite || !histBig) {
++		/*
++		 * The first frame has no statistics, and the kernel driver
++		 * only includes the statistics blocks whose measurement
++		 * completed, so a frame can arrive without the blocks the
++		 * algorithms ask for.
++		 */
++		agc_.process(context.configuration.agc, context.activeState.agc,
++			     frameContext.agc, {}, metadata);
++		return;
++	}
++
++	/*
++	 * \todo Verify that the exposure and gain applied by the sensor for
++	 * this frame match what has been requested. This isn't a hard
++	 * requirement for stability of the AGC (the guarantee we need in
++	 * automatic mode is a perfect match between the frame and the values
++	 * we receive), but is important in manual mode.
++	 */
++
++	/* The lower 5 bits are fractional and meant to be discarded. */
++	Histogram hist({ histBig->hist_bins, RKISP2_ISP_HIST_BIN_N_MAX },
++		       [](uint32_t x) { return x >> 5; });
++
++	expMeans_.resize(RKISP2_ISP_AE_MEAN_MAX_LITE);
++	for (size_t i = 0; i < RKISP2_ISP_AE_MEAN_MAX_LITE; i++) {
++		/* r and b are 0~1023; g is 255~4095 so multiply r and b to match g */
++		uint16_t r = aeLite->exp_mean_r[i] * 4;
++		uint16_t g = aeLite->exp_mean_g[i];
++		uint16_t b = aeLite->exp_mean_b[i] * 4;
++		expMeans_[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
++	}
++
++	/* \todo Support configuring the weights */
++	modeWeights_.assign(RKISP2_ISP_AE_MEAN_MAX_LITE, 0x10);
++
++	std::vector<AgcMeanLuminance::AgcConstraint> additionalConstraints;
++	if (context.activeState.wdr.mode != controls::WdrModeOff)
++		additionalConstraints.push_back(context.activeState.wdr.constraint);
++
++	agc_.process(context.configuration.agc, context.activeState.agc,
++		     frameContext.agc, {{
++			.traits = AgcTraits{ expMeans_, modeWeights_ },
++			.yHist = hist,
++			.exposure = frameContext.sensor.exposure,
++			.gain = frameContext.sensor.gain,
++			.additionalConstraints = std::move(additionalConstraints),
++			/* \todo Support lux estimation */
++		}}, metadata);
++}
++
++REGISTER_IPA_ALGORITHM(Agc, "Agc")
++
++} /* namespace ipa::rkisp2::algorithms */
++
++} /* namespace libcamera */
+--- /dev/null
++++ b/src/ipa/rkisp2/algorithms/agc.h
+@@ -0,0 +1,91 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026, Ideas On Board Oy.
++ *
++ * RkISP2 AGC/AEC mean-based control algorithm
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <span>
++#include <vector>
++
++#include <linux/media/rockchip/rkisp2-config.h>
++
++#include <libcamera/base/utils.h>
++
++#include "libipa/agc.h"
++
++#include "algorithm.h"
++
++namespace libcamera {
++
++namespace ipa::rkisp2::algorithms {
++
++class Agc : public Algorithm
++{
++public:
++	Agc() = default;
++	~Agc() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context, const IPACameraSensorInfo &configInfo) override;
++	void queueRequest(IPAContext &context,
++			  const uint32_t frame,
++			  IPAFrameContext &frameContext,
++			  const ControlList &controls) override;
++	void prepare(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     RkISP2Params *params) override;
++	void process(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     const RkISP2Stats *stats,
++		     ControlList &metadata) override;
++
++private:
++	/*
++	 * Estimate the average relative luminance of a frame from the 5x5
++	 * AE-lite cell means. The values are normalized to the [0.0, 1.0]
++	 * range, where 1.0 corresponds to a theoretical perfect reflector
++	 * of 100% reference white.
++	 */
++	class AgcTraits final : public AgcMeanLuminance::Traits
++	{
++	public:
++		AgcTraits(std::span<const uint16_t> expMeans,
++			  std::span<const uint8_t> weights)
++			: expMeans_(expMeans), weights_(weights)
++		{
++		}
++
++		double estimateLuminance(double gain) const override
++		{
++			ASSERT(expMeans_.size() == weights_.size());
++			double ySum = 0.0;
++			double wSum = 0.0;
++
++			/* Sum the averages, saturated to 4095. */
++			for (unsigned i = 0; i < expMeans_.size(); i++) {
++				double w = weights_[i] / 0x10;
++				ySum += std::min(expMeans_[i] * gain, 4095.0) * w;
++				wSum += w;
++			}
++
++			/* \todo Weight with the AWB gains */
++
++			return ySum / wSum / 4095;
++		}
++
++	private:
++		std::span<const uint16_t> expMeans_;
++		std::span<const uint8_t> weights_;
++	};
++
++	AgcAlgorithm agc_;
++	std::vector<uint16_t> expMeans_;
++	std::vector<uint8_t> modeWeights_;
++};
++
++} /* namespace ipa::rkisp2::algorithms */
++} /* namespace libcamera */
+--- a/src/ipa/rkisp2/algorithms/meson.build
++++ b/src/ipa/rkisp2/algorithms/meson.build
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: CC0-1.0
+ 
+ rkisp2_ipa_algorithms = files([
++    'agc.cpp',
+     'awb.cpp',
+     'bls.cpp',
+ ])
