@@ -6,9 +6,9 @@ case "$1" in
 cifsmount)
 	# mount.cifs ships with its mount.smb3 alias and prints usage (rather
 	# than crashing) when invoked with no target and mountpoint.
-	[ -x /usr/sbin/mount.cifs ] || { echo "FAIL: mount.cifs not installed"; exit 1; }
-	[ -L /usr/sbin/mount.smb3 ] || { echo "FAIL: mount.smb3 alias missing"; exit 1; }
-	[ "$(readlink /usr/sbin/mount.smb3)" = "mount.cifs" ] || { echo "FAIL: mount.smb3 points elsewhere"; exit 1; }
+	[ -x /sbin/mount.cifs ] || { echo "FAIL: mount.cifs not installed"; exit 1; }
+	[ -L /sbin/mount.smb3 ] || { echo "FAIL: mount.smb3 alias missing"; exit 1; }
+	[ "$(readlink /sbin/mount.smb3)" = "mount.cifs" ] || { echo "FAIL: mount.smb3 points elsewhere"; exit 1; }
 	out="$(mount.cifs 2>&1)"
 	echo "$out" | grep -qi usage || { echo "FAIL: no usage from mount.cifs: $out"; exit 1; }
 	echo "cifsmount: usage/alias OK"
