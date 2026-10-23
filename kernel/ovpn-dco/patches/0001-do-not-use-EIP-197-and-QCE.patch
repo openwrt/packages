@@ -1,14 +1,23 @@
-Subject: [PATCH] do not use EIP-197
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Qingfang Deng <dqfext@gmail.com>
+Date: Fri, 17 Jul 2026 09:58:01 +0800
+Subject: [PATCH] do not use EIP-197 and QCE
 
 ovpn-dco is currently incompatible with the SafeXcel EIP-197
 cryptographic engine [1]. Disable async until this is fixed.
 
+The Qualcomm QCE engine queues a single request and fails the next
+ones with -ENOSPC, since ovpn does not set CRYPTO_TFM_REQ_MAY_BACKLOG.
+ovpn drops each of those packets, which loses most of the traffic [2].
+Use sync crypto with it as well.
+
 [1] https://github.com/openwrt/packages/pull/27421
+[2] https://github.com/openwrt/packages/issues/30832
 ---
  drivers/net/ovpn/crypto_aead.c | 10 +++++++---
  drivers/net/ovpn/io.c          | 10 ++++++++++
- drivers/net/ovpn/io.h          |  2 ++
- 3 files changed, 19 insertions(+), 3 deletions(-)
+ drivers/net/ovpn/io.h          |  8 ++++++++
+ 3 files changed, 25 insertions(+), 3 deletions(-)
 
 --- a/drivers/net/ovpn/crypto_aead.c
 +++ b/drivers/net/ovpn/crypto_aead.c
@@ -17,7 +26,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  }
  
 -#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
-+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0) && !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0) && !OVPN_SYNC_CRYPTO
  static inline void ovpn_encrypt_post_compl(struct crypto_async_request *req, int ret)
  {
  	ovpn_encrypt_post(req->data, ret);
@@ -25,7 +34,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  
  	/* setup async crypto operation */
  	aead_request_set_tfm(req, ks->encrypt);
-+#if !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if !OVPN_SYNC_CRYPTO
  #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
  	aead_request_set_callback(req, 0, ovpn_encrypt_post_compl, skb);
  #else
@@ -40,7 +49,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  }
  
 -#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
-+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0) && !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0) && !OVPN_SYNC_CRYPTO
  static inline void ovpn_decrypt_post_compl(struct crypto_async_request *req, int ret)
  {
  	ovpn_decrypt_post(req->data, ret);
@@ -48,7 +57,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  
  	/* setup async crypto operation */
  	aead_request_set_tfm(req, ks->decrypt);
-+#if !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if !OVPN_SYNC_CRYPTO
  #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
  	aead_request_set_callback(req, 0, ovpn_decrypt_post_compl, skb);
  #else
@@ -63,7 +72,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  	int ret;
  
 -	aead = crypto_alloc_aead(alg_name, 0, 0);
-+	aead = crypto_alloc_aead(alg_name, 0, IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL) ? CRYPTO_ALG_ASYNC : 0);
++	aead = crypto_alloc_aead(alg_name, 0, OVPN_SYNC_CRYPTO ? CRYPTO_ALG_ASYNC : 0);
  	if (IS_ERR(aead)) {
  		ret = PTR_ERR(aead);
  		pr_err("%s crypto_alloc_aead failed, err=%d\n", title, ret);
@@ -73,7 +82,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  	local_bh_enable();
  }
  
-+#if IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if OVPN_SYNC_CRYPTO
 +static
 +#endif
  void ovpn_decrypt_post(void *data, int ret)
@@ -83,7 +92,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  	__be16 proto;
  	__be32 *pid;
  
-+#if !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if !OVPN_SYNC_CRYPTO
  	/* crypto is happening asynchronously. this function will be called
  	 * again later by the crypto callback with a proper return code
  	 */
@@ -97,7 +106,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  	ovpn_decrypt_post(skb, ovpn_aead_decrypt(peer, ks, skb));
  }
  
-+#if IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if OVPN_SYNC_CRYPTO
 +static
 +#endif
  void ovpn_encrypt_post(void *data, int ret)
@@ -107,7 +116,7 @@ cryptographic engine [1]. Disable async until this is fixed.
  	struct ovpn_peer *peer;
  	unsigned int orig_len;
  
-+#if !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++#if !OVPN_SYNC_CRYPTO
  	/* encryption is happening asynchronously. This function will be
  	 * called later by the crypto callback with a proper return value
  	 */
@@ -119,11 +128,17 @@ cryptographic engine [1]. Disable async until this is fixed.
  	peer = ovpn_skb_cb(skb)->peer;
 --- a/drivers/net/ovpn/io.h
 +++ b/drivers/net/ovpn/io.h
-@@ -28,7 +28,9 @@ void ovpn_recv(struct ovpn_peer *peer, s
+@@ -28,7 +28,15 @@ void ovpn_recv(struct ovpn_peer *peer, s
  void ovpn_xmit_special(struct ovpn_peer *peer, const void *data,
  		       const unsigned int len);
  
-+#if !IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL)
++/* async crypto engines ovpn cannot use: EIP-197, and QCE, which queues a
++ * single request and fails the rest with -ENOSPC
++ */
++#define OVPN_SYNC_CRYPTO (IS_ENABLED(CONFIG_CRYPTO_DEV_SAFEXCEL) || \
++			  IS_ENABLED(CONFIG_CRYPTO_DEV_QCE))
++
++#if !OVPN_SYNC_CRYPTO
  void ovpn_encrypt_post(void *data, int ret);
  void ovpn_decrypt_post(void *data, int ret);
 +#endif
