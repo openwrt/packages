@@ -16,8 +16,8 @@ igmp_header() {
 	[ $verbose = "3" ] && logopts="-v -v"
 
 	mkdir -p /var/etc
-	rm -f /var/etc/igmpproxy.conf
-	[ $quickleave -gt 0 ] && echo "quickleave" >> /var/etc/igmpproxy.conf
+	rm -f $CONFIGFILE.tmp
+	[ $quickleave -gt 0 ] && echo "quickleave" >> $CONFIGFILE.tmp
 
 	[ -L /etc/igmpproxy.conf ] || ln -nsf /var/etc/igmpproxy.conf /etc/igmpproxy.conf
 }
@@ -49,26 +49,26 @@ igmp_add_phyint() {
 
 	[ "$direction" = "upstream" ] && has_upstream=1
 
-	echo -e "\nphyint $device $direction ratelimit $ratelimit threshold $threshold" >> /var/etc/igmpproxy.conf
+	echo -e "\nphyint $device $direction ratelimit $ratelimit threshold $threshold" >> $CONFIGFILE.tmp
 
 	if [ -n "$altnets" ]; then
 		local altnet
 		for altnet in $altnets; do
-			echo -e "\taltnet $altnet" >> /var/etc/igmpproxy.conf
+			echo -e "\taltnet $altnet" >> $CONFIGFILE.tmp
 		done
 	fi
 
 	if [ -n "$whitelists" ]; then
 		local whitelist
 		for whitelist in $whitelists; do
-			echo -e "\twhitelist $whitelist" >> /var/etc/igmpproxy.conf
+			echo -e "\twhitelist $whitelist" >> $CONFIGFILE.tmp
 		done
 	fi
 
 	if [ -n "$blacklists" ]; then
 		local blacklist
 		for blacklist in $blacklists; do
-			echo -e "\tblacklist $blacklist" >> /var/etc/igmpproxy.conf
+			echo -e "\tblacklist $blacklist" >> $CONFIGFILE.tmp
 		done
 	fi
 }
@@ -146,6 +146,7 @@ start_service() {
 
 	config_foreach igmp_header igmpproxy
 	config_foreach igmp_add_phyint phyint
+	mv -f $CONFIGFILE.tmp $CONFIGFILE
 	[ -n "$has_upstream" ] || return
 
 	procd_open_instance
