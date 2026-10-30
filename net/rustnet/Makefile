@@ -1,31 +1,34 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=rustnet
-PKG_VERSION:=1.6.0
+PKG_VERSION:=1.7.0
 PKG_RELEASE:=1
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://codeload.github.com/domcyrus/rustnet/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=245fc7074d5f142fbf1c798233be86b715b4f2ce3b3cfec10fabdcbbc9345ddb
+PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION)-vendor.tar.zst
+PKG_SOURCE_URL:=@OPENWRT
+PKG_SOURCE_PROTO:=cargo-vendor-github
+PKG_VENDOR_REPO:=domcyrus/rustnet
+PKG_VENDOR_TAG:=v$(PKG_VERSION)
+PKG_VENDOR_HASH:=9d3f6509da06f832c04c5accc7b777c18f3de8b32c885137c9a1346990694dda
+PKG_HASH:=d786b40a8b799ba77c273fe23ac23850cdc534b22e20d3efb7b542936880bc5b
 
 PKG_MAINTAINER:=Jonir Rings <i@jonirrings.com>
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 
-PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/bpf.mk
 include $(INCLUDE_DIR)/nls.mk
-include ../../lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 define Package/rustnet
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Per-process network monitor with DPI
   URL:=https://github.com/domcyrus/rustnet
-  DEPENDS:=@(aarch64||x86_64) $(BPF_DEPENDS) $(INTL_DEPENDS) \
+  DEPENDS:=$(RUST_PKG_DEPENDS) @(aarch64||x86_64) $(BPF_DEPENDS) $(INTL_DEPENDS) \
    @KERNEL_DEBUG_INFO_BTF @KERNEL_BPF_EVENTS \
    +libpcap +libelf
 endef
@@ -45,6 +48,9 @@ endef
 # resolver-v2 host/target feature+rustflags split) is fixed independently
 # via patches/ - see that patch's header comment. See openwrt/packages#24375.
 RUSTC_LDFLAGS+= $(if $(INTL_FULL),-L$(INTL_PREFIX)/lib -lintl)
+
+# Fixes for rustc i128/u128 under aarch64 glibc
+TARGET_CFLAGS+= -D__u128=__uint128_t -D__s128=__int128_t
 
 define Package/rustnet/install
 	$(INSTALL_DIR) $(1)/usr/bin
