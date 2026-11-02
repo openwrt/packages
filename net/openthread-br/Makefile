@@ -12,7 +12,7 @@ PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=https://github.com/openthread/ot-br-posix.git
 PKG_MIRROR_HASH:=80d96f403f96171ede4ad1eec3a8c3698d37a4cf16380acc8d6b57455175c921
 
-PKG_MAINTAINER:=Stijn Tintel <stijn@linux-ipv6.be>
+PKG_MAINTAINER:=Stijn Tintel <stijn@linux-ipv6.be>, Christian Glombek <c.glombek@cosa.systems>
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
 
