@@ -207,6 +207,11 @@ for (let col in cols) {
 		delete config[".name"];
 	}
 
+	if (config["disabled"] in [ "1", "on", "true", "yes", "enabled" ]) {
+		warn(`collector '${name}' is disabled\n`);
+		continue;
+	}
+
 	collectors[name] = {
 		func,
 		config,
