@@ -541,6 +541,7 @@ dnsmasq_doh_server() {
 			if [ -n "$force_dns" ]; then
 				for i in $canaryDomains; do
 					uci_add_list_if_new 'dhcp' "$cfg" 'server' "/${i}/"
+					uci_add_list_if_new 'dhcp' "$cfg" 'doh_server' "/${i}/"
 				done
 			fi
 			case $address in
