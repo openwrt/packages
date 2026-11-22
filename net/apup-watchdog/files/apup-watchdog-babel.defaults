@@ -1,0 +1,3 @@
+#!/bin/sh
+# babeld runs under the watcher, not as a service of its own
+/etc/init.d/babeld disable
