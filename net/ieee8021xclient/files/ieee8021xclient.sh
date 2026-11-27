@@ -246,6 +246,16 @@ proto_ieee8021xclient_setup() {
 		return 1
 	fi
 
+	# Up once the supplicant is configured, before EAP runs.
+	proto_init_update "$ifname" 1
+	if ! proto_send_update "$cfg"; then
+		_ieee8021xclient_config_remove "$ifname" ||
+			_ieee8021xclient_log "cannot remove $ifname after a failed proto_send_update (interface $cfg)"
+		_ieee8021xclient_setup_failed "$cfg" 'PROTO_UPDATE_FAILED' \
+			"cannot report $ifname up (interface $cfg)"
+		return 1
+	fi
+
 	echo "$ifname" > "/var/run/ieee8021xclient-$cfg.ifname"
 }
 
