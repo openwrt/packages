@@ -7,12 +7,39 @@
 	init_proto "$@"
 }
 
+IEEE8021X_WPA_WAIT_SECS=15
+
 _ieee8021xclient_log() {
 	logger -t ieee8021xclient "$@"
 }
 
-cfg_format() {
-	echo "$1" | sed -r 's/^[[:blank:]]+//;/^[[:space:]]*$/d'
+# Remove supplicant interface $1 and delete its config file.
+_ieee8021xclient_config_remove() {
+	local ifname="$1"
+
+	if ! ubus call wpa_supplicant config_remove "{\"iface\":\"$ifname\"}" >/dev/null 2>&1; then
+		return 1
+	fi
+
+	rm -f "/var/run/wpa_supplicant-$ifname.conf"
+	return 0
+}
+
+# Only remove a file this run installed; otherwise keep it.
+_ieee8021xclient_setup_failed() {
+	local cfg="$1"
+	local code="$2"
+
+	shift 2
+	[ -n "$_tmp" ] && rm -f "$_tmp"
+	[ "${_installed:-0}" = 1 ] && rm -f "$_config"
+	_ieee8021xclient_log "$*"
+	proto_notify_error "$cfg" "$code"
+	proto_setup_failed "$cfg"
+}
+
+ieee8021xclient_wait_wpa_supplicant() {
+	ubus -t "$IEEE8021X_WPA_WAIT_SECS" wait_for wpa_supplicant >/dev/null 2>&1
 }
 
 _ieee8021xclient_field() {
@@ -88,23 +115,10 @@ _ieee8021xclient_password() {
 	_ieee8021xclient_field password "$value"
 }
 
-ieee8021xclient_exitcode_tostring() {
-	local errorcode=$1
-	[ -n "$errorcode" ] || errorcode=5
-
-	case "$errorcode" in
-		0) echo "OK" ;;
-		1) echo "FATAL_ERROR" ;;
-		5) echo "USER_REQUEST" ;;
-		*) echo "UNKNOWN_ERROR" ;;
-	esac
-}
-
 _wpa_supplicant_common() {
 	local ifname="$1"
 
 	_config="/var/run/wpa_supplicant-$ifname.conf"
-	_pid="/var/run/wpa_supplicant-$ifname.pid"
 }
 
 proto_ieee8021xclient_setup() {
@@ -128,14 +142,44 @@ proto_ieee8021xclient_setup() {
 	json_get_vars eap eap_workaround
 
 	# launch
-	local _config _pid
+	local _config _tmp write_status recorded
 	local old_umask
+	local _installed=0
+
 	_wpa_supplicant_common "$ifname"
+
+	if ! ieee8021xclient_wait_wpa_supplicant; then
+		_ieee8021xclient_setup_failed "$cfg" 'WPA_SUPPLICANT_UNAVAILABLE' \
+			"wpa_supplicant unavailable (interface $cfg, device $ifname)"
+		return 1
+	fi
+
+	# Clear the registration and mapping left by an earlier setup.
+	recorded=$(cat "/var/run/ieee8021xclient-$cfg.ifname" 2>/dev/null)
+	if [ -n "$recorded" ]; then
+		if ! _ieee8021xclient_config_remove "$recorded"; then
+			_ieee8021xclient_setup_failed "$cfg" 'CONFIG_REMOVE_FAILED' \
+				"cannot remove the previous supplicant interface $recorded (interface $cfg)"
+			return 1
+		fi
+		rm -f "/var/run/ieee8021xclient-$cfg.ifname"
+	fi
 
 	old_umask=$(umask)
 	umask 077
-	{
-		[ -n "$eapol_version" ] && printf 'eapol_version=%s\n' "$eapol_version"
+	_tmp=$(mktemp "/var/run/ieee8021xclient-$ifname.XXXXXX")
+	if [ -z "$_tmp" ]; then
+		umask "$old_umask"
+		_ieee8021xclient_setup_failed "$cfg" 'CONFIG_WRITE_FAILED' \
+			"cannot create a temporary file (interface $cfg, device $ifname)"
+		return 1
+	fi
+
+	(
+		set -e
+		if [ -n "$eapol_version" ]; then
+			printf 'eapol_version=%s\n' "$eapol_version"
+		fi
 		printf 'ap_scan=0\n'
 		printf 'network={\n'
 		printf '\tkey_mgmt=IEEE8021X\n'
@@ -166,46 +210,67 @@ proto_ieee8021xclient_setup() {
 		_ieee8021xclient_field domain_suffix_match2 "$domain_suffix_match2"
 		_ieee8021xclient_field domain_match2 "$domain_match2"
 		_ieee8021xclient_eaplist eap "$eap"
-		[ -n "$eap_workaround" ] && printf '\teap_workaround=%s\n' "$eap_workaround"
+		if [ -n "$eap_workaround" ]; then
+			printf '\teap_workaround=%s\n' "$eap_workaround"
+		fi
 		printf '}\n'
-	} > "$_config" || { rm -f "$_config"; umask "$old_umask"; return 1; }
+	) > "$_tmp"
+	write_status=$?
 	umask "$old_umask"
+
+	if [ "$write_status" -ne 0 ]; then
+		_ieee8021xclient_setup_failed "$cfg" 'CONFIG_WRITE_FAILED' \
+			"cannot write the supplicant config (interface $cfg, device $ifname)"
+		return 1
+	fi
 
 	# The file carries the 802.1X identity and password, so keep it private.
 	# wpa_supplicant drops privileges and runs as the "network" user since
 	# OpenWrt 21.02, so hand the file to that user instead of making it
 	# world readable.
-	chown network:network "$_config"
-	chmod 600 "$_config"
+	if ! chown network:network "$_tmp" ||
+	   ! chmod 600 "$_tmp" ||
+	   ! mv -f "$_tmp" "$_config"; then
+		_ieee8021xclient_setup_failed "$cfg" 'CONFIG_WRITE_FAILED' \
+			"cannot install the supplicant config (interface $cfg, device $ifname)"
+		return 1
+	fi
+	_installed=1
 
-	ubus wait_for wpa_supplicant
-	ubus call wpa_supplicant config_add "{ \"driver\":\"wired\", \"iface\": \"$ifname\", \"config\": \"$_config\" }"
+	if ! ubus call wpa_supplicant config_add "{ \"driver\":\"wired\", \"iface\": \"$ifname\", \"config\": \"$_config\" }" >/dev/null 2>&1; then
+		# config_add may have added the interface.
+		_ieee8021xclient_config_remove "$ifname" ||
+			_ieee8021xclient_log "cannot remove $ifname after a failed config_add (interface $cfg)"
+		_ieee8021xclient_setup_failed "$cfg" 'CONFIG_ADD_FAILED' \
+			"config_add failed (interface $cfg, device $ifname)"
+		return 1
+	fi
+
+	echo "$ifname" > "/var/run/ieee8021xclient-$cfg.ifname"
 }
 
 proto_ieee8021xclient_teardown() {
 	local interface="$1"
 	local ifname="$2"
-	local errorstring=$(ieee8021xclient_exitcode_tostring $ERROR)
+	local recorded
 
-	# netifd passes the interface name first and the device name second.
-	# The supplicant is registered under the device name, so config_remove
-	# needs the second argument; using the interface name left a stale
-	# section behind whenever the two differed.
-	[ -n "$ifname" ] || ifname="$interface"
+	# Prefer the device recorded at setup.
+	recorded=$(cat "/var/run/ieee8021xclient-$interface.ifname" 2>/dev/null)
+	[ -n "$recorded" ] || recorded="$ifname"
+	[ -n "$recorded" ] || recorded="$interface"
 
-	case "$ERROR" in
-		0)
-		;;
-		2)
-			proto_notify_error "$interface" "$errorstring"
-			proto_block_restart "$interface"
-		;;
-		*)
-			proto_notify_error "$interface" "$errorstring"
-		;;
-	esac
+	if ! _ieee8021xclient_config_remove "$recorded"; then
+		# Leave cleanup to the next setup.
+		_ieee8021xclient_log "config_remove failed (interface $interface, device $recorded)"
+		return 0
+	fi
 
-	ubus call wpa_supplicant config_remove "{\"iface\":\"$ifname\"}"
+	if [ -n "$ifname" ] && [ "$ifname" != "$recorded" ]; then
+		_ieee8021xclient_config_remove "$ifname" ||
+			_ieee8021xclient_log "config_remove failed (interface $interface, device $ifname)"
+	fi
+
+	rm -f "/var/run/ieee8021xclient-$interface.ifname"
 }
 
 proto_ieee8021xclient_init_config() {
