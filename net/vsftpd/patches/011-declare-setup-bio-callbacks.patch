@@ -1,0 +1,27 @@
+From f77a34d81ec9a7fa744bf8cfa80559930601add9 Mon Sep 17 00:00:00 2001
+From: Chris Hofstaedtler <zeha@debian.org>
+Date: Fri, 5 Sep 2025 00:05:56 +0200
+X-Dgit-Generated: 3.0.5-0.3 f77a34d81ec9a7fa744bf8cfa80559930601add9
+Subject: [PATCH] ssl.c: correct setup_bio_callbacks signature
+
+Fixes FTBFS with gcc-15
+
+Closes: #1098073
+
+This patch comes from Debian's vsftpd packaging. Its status in the
+original vsftpd project is unverified.
+
+Origin: https://browse.dgit.debian.org/vsftpd.git/commit/?id=f77a34d81ec9a7fa744bf8cfa80559930601add9
+---
+
+--- a/ssl.c
++++ b/ssl.c
+@@ -37,7 +37,7 @@
+ static char* get_ssl_error();
+ static SSL* get_ssl(struct vsf_session* p_sess, int fd);
+ static int ssl_session_init(struct vsf_session* p_sess);
+-static void setup_bio_callbacks();
++static void setup_bio_callbacks(SSL* p_ssl);
+ static long bio_callback(
+   BIO* p_bio, int oper, const char* p_arg, int argi, long argl, long retval);
+ static int ssl_verify_callback(int verify_ok, X509_STORE_CTX* p_ctx);
