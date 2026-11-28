@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:11:33 +0100
+Subject: [PATCH] python: use PyLong_FromLong in the serial callback
+
+The 2.8.4 serial callback still uses the PyInt_FromLong alias removed
+by SWIG 4.5. The preceding backport does not cover this callback.
+Use the Python 3 API here as in the other callbacks.
+
+--- a/swig/python/gensio_python.h
++++ b/swig/python/gensio_python.h
+@@ -1331,7 +1331,7 @@ sergensio_cb(struct sergensio *sio, int
+ 	o = Py_None;
+     }
+     PyTuple_SET_ITEM(args, 1, o);
+-    o = PyInt_FromLong(val);
++    o = PyLong_FromLong(val);
+     PyTuple_SET_ITEM(args, 2, o);
+ 
+     swig_finish_call(cbd->h_val, cbd->cbname, args, true);
