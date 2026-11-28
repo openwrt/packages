@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=netdiscover
 PKG_REAL_VERSION:=0.3-pre-beta7
 PKG_VERSION:=0.3_beta7
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_REAL_VERSION)-LINUXONLY.tar.gz
 PKG_SOURCE_URL:=@SF/netdiscover
