@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:53:51 +0100
+Subject: [PATCH] use variadic prototypes for the disabled loggers
+
+The non-debug builds use no-op logging functions. Declare their format
+and variadic arguments to match callers without changing evaluation.
+
+--- a/common.h
++++ b/common.h
+@@ -53,9 +53,9 @@ extern void log_debug (char *fmt0, ...);
+ extern void log_verbose (char *fmt0, ...);
+ extern void log_annoying (char *fmt0, ...);
+ #else
+-static inline void log_debug () {}
+-static inline void log_verbose () {}
+-static inline void log_annoying () {}
++static inline void log_debug (char *fmt0, ...) { (void) fmt0; }
++static inline void log_verbose (char *fmt0, ...) { (void) fmt0; }
++static inline void log_annoying (char *fmt0, ...) { (void) fmt0; }
+ #endif
+ 
+ extern int server_socket (struct in_addr addr, int port, int backlog);
