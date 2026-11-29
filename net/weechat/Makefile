@@ -6,12 +6,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=weechat
-PKG_VERSION:=4.10.4
+PKG_VERSION:=4.10.5
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://weechat.org/files/src/
-PKG_HASH:=9b67a869330f34498f08dcab49edc1c54e9a8af136188d30d5ed1fb8257106da
+PKG_HASH:=1ad22c0ede147d952cf9eaa35a61c2327b05fb3d90b295234392559cb2f866ad
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
