@@ -86,8 +86,9 @@ define Package/pipewire
   URL:=https://pipewire.org
   LICENSE:=MIT
   DEPENDS:=audio-support +libpipewire +PIPEWIRE_ALSA:alsa-lib
-  # supplementary groups for the ALSA playback, capture and MIDI devices
-  USERID:=pipewire:pipewire:audio=29,audio-capture=32,midi=55
+  # supplementary groups for the ALSA playback, capture and MIDI devices and
+  # the V4L2 capture devices
+  USERID:=pipewire:pipewire:audio=29,audio-capture=32,midi=55,video-capture=36
 endef
 
 define Package/pipewire/description
