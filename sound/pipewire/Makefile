@@ -52,6 +52,7 @@ define Package/libpipewire
 	+PIPEWIRE_ALSA:alsa-lib \
 	+PIPEWIRE_PULSE_TUNNEL:libpulse \
 	+PIPEWIRE_UDEV:libudev-zero \
+	+PIPEWIRE_UDEV:libudev-zero-hotplug \
 	+PIPEWIRE_DBUS:libdbus \
 	+PIPEWIRE_BLUETOOTH:glib2 \
 	+PIPEWIRE_BLUETOOTH:bluez-libs \
@@ -263,8 +264,6 @@ define Package/pipewire/install
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/pipewire.init $(1)/etc/init.d/pipewire
-
-	# files/pipewire-hotplug (not installed) outlines handling sound card hotplug
 
 	$(if $(CONFIG_PIPEWIRE_PULSE),$(CP) $(PKG_INSTALL_DIR)/usr/bin/pipewire-pulse $(1)/usr/bin/)
 	$(if $(CONFIG_PIPEWIRE_PULSE),$(INSTALL_DIR) $(1)/etc/pipewire/pipewire-pulse.conf.d)
