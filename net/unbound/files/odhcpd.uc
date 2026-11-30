@@ -167,7 +167,7 @@ function lease_records(opts) {
 	for (let family in [ 4, 6 ]) {
 		const reply = ubus.call('dhcp', `ipv${family}leases`);
 
-		for (let dev, iface in reply?.device ?? {}) {
+		for (let name, iface in reply?.interface ?? {}) {
 			for (let lease in iface?.leases ?? []) {
 				const label = dns_label(lease.hostname);
 
@@ -188,7 +188,7 @@ function lease_records(opts) {
 						continue;
 
 					/* Use the DHCPv4 MAC to find the GA and ULA SLAAC addresses */
-					for (let prefix in device_prefixes(dev)) {
+					for (let prefix in device_prefixes(iface.device)) {
 						if (opts.exclude_ipv6_ga && ipv6_is_ga(prefix)) {
 							log(`Excluding GA IPv6 address: ${prefix} for ${fqdn}`);
 							continue;
