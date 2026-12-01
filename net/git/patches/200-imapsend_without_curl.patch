@@ -1,3 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luiz Angelo Daros de Luca <luizluca@gmail.com>
+Date: Sun, 8 Mar 2015 05:46:46 -0300
+Subject: [PATCH] Makefile: build imap-send without curl
+
+git builds imap-send with libcurl when it finds a new enough curl.
+In OpenWrt git-imap-send is part of the git package, and only
+git-http depends on libcurl. Build imap-send without curl, so that
+the git package does not need libcurl.
+
+This follows how OpenWrt splits git into packages, so it is not
+meant for upstream. The change comes from openwrt/packages commit
+dccc2268bb11 ("git: add subpackage for http(s)/ftp(s) commands").
+
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+[pepe.schlehofer: add patch header and description]
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
 --- a/Makefile
 +++ b/Makefile
 @@ -1826,7 +1826,7 @@ else
