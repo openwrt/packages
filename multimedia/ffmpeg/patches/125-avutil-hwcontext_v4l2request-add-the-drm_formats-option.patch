@@ -1,0 +1,234 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Tue, 1 Dec 2026 10:28:41 +0000
+Subject: [PATCH] avutil/hwcontext_v4l2request: add the drm_formats option
+
+The capture format is the driver's default whenever that has a DRM
+mapping, so an application has no way to ask for another layout the
+driver offers, such as the AFBC output of cedrus, when its display
+scans that layout out.
+
+Add the device option drm_formats, a plus separated list of DRM
+fourccs with optional modifiers in order of preference. A frames
+context of the device takes the enumerated capture format of the
+stream's bit depth whose DRM format comes first in the list, and the
+driver's choice as before when none of them matches.
+
+Not submitted upstream: it extends the out-of-tree V4L2 Request hwaccel
+series this package carries and applies only on top of it.
+
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ doc/ffmpeg.texi                   |  19 +++++
+ libavutil/hwcontext_v4l2request.c | 128 ++++++++++++++++++++++++++++++
+ 2 files changed, 147 insertions(+)
+
+--- a/doc/ffmpeg.texi
++++ b/doc/ffmpeg.texi
+@@ -2065,6 +2065,25 @@ Choose the GPU device on the second plat
+ extension.
+ @end table
+ 
++@item v4l2request
++@var{device} is ignored, the decoder is found by probing.
++
++The following options are recognized:
++@table @option
++@item drm_formats
++A plus separated list of DRM formats in order of preference, each a fourcc
++optionally followed by a colon and a hexadecimal format modifier. Frames are
++decoded to the first of them the decoder can produce at the bit depth of the
++stream, otherwise to the format the decoder prefers.
++@end table
++
++Examples:
++@table @emph
++@item -init_hw_device v4l2request=vr:,drm_formats=YU08:0x0800000000000061+YU10:0x0800000000000061
++Decode to AFBC 16x16 sparse split 8-bit or 10-bit YUV 4:2:0 where the decoder
++can produce it.
++@end table
++
+ @item vulkan
+ If @var{device} is an integer, it selects the device by its index in a
+ system-dependent list of devices.  If @var{device} is any other string, it
+--- a/libavutil/hwcontext_v4l2request.c
++++ b/libavutil/hwcontext_v4l2request.c
+@@ -29,6 +29,7 @@
+ #include <libudev.h>
+ 
+ #include "avassert.h"
++#include "avstring.h"
+ #include "hwcontext_drm.h"
+ #include "hwcontext_internal.h"
+ #include "hwcontext_v4l2request_internal.h"
+@@ -41,9 +42,16 @@ typedef struct V4L2RequestVideoDecoder {
+     int nb_pixelformats;
+ } V4L2RequestVideoDecoder;
+ 
++typedef struct V4L2RequestDrmFormat {
++    uint32_t format;
++    uint64_t modifier;
++} V4L2RequestDrmFormat;
++
+ typedef struct V4L2RequestDeviceContext {
+     V4L2RequestVideoDecoder *decoders;
+     int nb_decoders;
++    V4L2RequestDrmFormat *drm_formats;
++    int nb_drm_formats;
+ } V4L2RequestDeviceContext;
+ 
+ typedef struct V4L2RequestFramesContext {
+@@ -178,12 +186,75 @@ static void v4l2request_device_uninit(AV
+ 
+     av_freep(&hwctx->decoders);
+     hwctx->nb_decoders = 0;
++    av_freep(&hwctx->drm_formats);
++    hwctx->nb_drm_formats = 0;
++}
++
++static int v4l2request_parse_drm_format(V4L2RequestDrmFormat *drm_format,
++                                        const char *str)
++{
++    const char *modifier;
++    char *end;
++
++    if (strlen(str) < 4)
++        return AVERROR(EINVAL);
++
++    drm_format->format = MKTAG(str[0], str[1], str[2], str[3]);
++    drm_format->modifier = DRM_FORMAT_MOD_LINEAR;
++
++    modifier = str + 4;
++    if (!*modifier)
++        return 0;
++
++    if (*modifier++ != ':')
++        return AVERROR(EINVAL);
++
++    drm_format->modifier = strtoull(modifier, &end, 16);
++    if (end == modifier || *end)
++        return AVERROR(EINVAL);
++
++    return 0;
++}
++
++static int v4l2request_parse_drm_formats(AVHWDeviceContext *hwdev,
++                                         const char *str)
++{
++    V4L2RequestDeviceContext *hwctx = hwdev->hwctx;
++    char *list, *entry, *saveptr = NULL;
++    int count = 1, ret = 0;
++    const char *p;
++
++    for (p = str; *p; p++)
++        count += *p == '+';
++
++    hwctx->drm_formats = av_calloc(count, sizeof(*hwctx->drm_formats));
++    list = av_strdup(str);
++    if (!hwctx->drm_formats || !list) {
++        av_free(list);
++        return AVERROR(ENOMEM);
++    }
++
++    for (entry = av_strtok(list, "+", &saveptr); entry;
++         entry = av_strtok(NULL, "+", &saveptr)) {
++        ret = v4l2request_parse_drm_format(&hwctx->drm_formats[hwctx->nb_drm_formats],
++                                           entry);
++        if (ret < 0) {
++            av_log(hwdev, AV_LOG_ERROR, "Invalid DRM format %s\n", entry);
++            break;
++        }
++
++        hwctx->nb_drm_formats++;
++    }
++
++    av_free(list);
++    return ret;
+ }
+ 
+ static int v4l2request_device_create(AVHWDeviceContext *hwdev, const char *device,
+                                      AVDictionary *opts, int flags)
+ {
+     V4L2RequestDeviceContext *hwctx = hwdev->hwctx;
++    AVDictionaryEntry *drm_formats;
+ 
+     hwctx->decoders = NULL;
+     hwctx->nb_decoders = 0;
+@@ -192,6 +263,10 @@ static int v4l2request_device_create(AVH
+     //       and fill hwctx->decoders and hwctx->nb_decoders,
+     //       limit to decoders for the media 'device' when specified
+ 
++    drm_formats = av_dict_get(opts, "drm_formats", NULL, 0);
++    if (drm_formats)
++        return v4l2request_parse_drm_formats(hwdev, drm_formats->value);
++
+     return 0;
+ }
+ 
+@@ -225,6 +300,55 @@ static int v4l2request_set_format(AVHWFr
+     return 0;
+ }
+ 
++static int v4l2request_drm_format_index(AVHWFramesContext *hwfc,
++                                        uint32_t pixelformat)
++{
++    V4L2RequestDeviceContext *hwctx = hwfc->device_ctx->hwctx;
++    AVV4L2RequestFramesContext *fctx = hwfc->hwctx;
++    int i, j;
++
++    for (i = 0; i < FF_ARRAY_ELEMS(v4l2request_capture_pixelformats); i++) {
++        if (pixelformat == v4l2request_capture_pixelformats[i].pixelformat &&
++            (fctx->bit_depth == v4l2request_capture_pixelformats[i].bit_depth ||
++             !fctx->bit_depth))
++            break;
++    }
++    if (i == FF_ARRAY_ELEMS(v4l2request_capture_pixelformats))
++        return hwctx->nb_drm_formats;
++
++    for (j = 0; j < hwctx->nb_drm_formats; j++) {
++        if (hwctx->drm_formats[j].format == v4l2request_capture_pixelformats[i].drm_format &&
++            hwctx->drm_formats[j].modifier == v4l2request_capture_pixelformats[i].format_modifier)
++            break;
++    }
++
++    return j;
++}
++
++static uint32_t v4l2request_preferred_capture_format(AVHWFramesContext *hwfc)
++{
++    V4L2RequestDeviceContext *hwctx = hwfc->device_ctx->hwctx;
++    AVV4L2RequestFramesContext *fctx = hwfc->hwctx;
++    struct v4l2_fmtdesc fmtdesc = { 0 };
++    uint32_t pixelformat = 0;
++    int index, preferred;
++
++    fmtdesc.type = fctx->internal->capture.format.type;
++    preferred = hwctx->nb_drm_formats;
++
++    while (ioctl(fctx->internal->video_fd, VIDIOC_ENUM_FMT, &fmtdesc) >= 0) {
++        index = v4l2request_drm_format_index(hwfc, fmtdesc.pixelformat);
++        if (index < preferred) {
++            preferred = index;
++            pixelformat = fmtdesc.pixelformat;
++        }
++
++        fmtdesc.index++;
++    }
++
++    return pixelformat;
++}
++
+ static int v4l2request_select_capture_format(AVHWFramesContext *hwfc)
+ {
+     AVV4L2RequestFramesContext *fctx = hwfc->hwctx;
+@@ -239,6 +363,10 @@ static int v4l2request_select_capture_fo
+         .type = type,
+     };
+ 
++    pixelformat = v4l2request_preferred_capture_format(hwfc);
++    if (pixelformat)
++        return v4l2request_set_format(hwfc, type, pixelformat, 0);
++
+     // Get the driver preferred (or default) format
+     if (ioctl(fctxi->video_fd, VIDIOC_G_FMT, &format) < 0)
+         return AVERROR(errno);
