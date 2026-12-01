@@ -1,0 +1,190 @@
+From e024df7fc3d21896bd9d2e26964a0b59b7c2a91b Mon Sep 17 00:00:00 2001
+From: Jitka Plesnikova <jplesnik@redhat.com>
+Date: Wed, 29 Jul 2026 19:06:16 -0400
+Subject: [PATCH] Replace removed Python 2 C API macros for SWIG 4.5.0
+ compatibility
+
+SWIG 4.5.0 removed Python 2 compatibility macros (`PyInt_*`,
+`PyString_*`, `SWIG_Python_str_*`) from its runtime header pyhead.swg
+(see commit [Python: Remove Python 2 compatibility macros](https://github.com/swig/swig/commit/79f7a2b7cb7ddc256eba09c8770133148025171d)).
+These macros mapped old Python 2 C API names to their Python 3
+equivalents.
+
+This patch replaces all occurrences with the corresponding Python 3 C
+API functions. The replacements are safe since the macros were already
+aliased to these exact functions in SWIG's Python 3 code path.
+
+Upstream-Status: Backport [https://github.com/cminyard/gensio/commit/e024df7fc3d21896bd9d2e26964a0b59b7c2a91b]
+Signed-off-by: Felix Kaechele <felix@kaechele.ca>
+Signed-off-by: Corey Minyard <corey@minyard.net>
+
+--- a/c++/swig/pygensio/pygensio.i
++++ b/c++/swig/pygensio/pygensio.i
+@@ -132,7 +132,7 @@ PI_StringArrayToTuple(const char *const
+ 	    ;
+ 	o = PyTuple_New(len);
+ 	for (i = 0; i < len; i++)
+-	    PyTuple_SetItem(o, i, PyString_FromString(val[i]));
++	    PyTuple_SetItem(o, i, PyUnicode_FromString(val[i]));
+ 	return o;
+     }
+ }
+@@ -380,7 +380,7 @@ static bool check_for_err(int err)
+     $1 = &temp;
+ }
+ %typemap(argout) unsigned int *outval {
+-    $result = PI_add_result($result, PyInt_FromLong(*$1));
++    $result = PI_add_result($result, PyLong_FromLong(*$1));
+ }
+ 
+ // Handling of nested waiters and python callback.
+--- a/swig/python/gensio_langinfo.i
++++ b/swig/python/gensio_langinfo.i
+@@ -60,7 +60,7 @@
+ }
+ 
+ %typemap(argout) (long *r_int) {
+-    PyObject *r = PyInt_FromLong(*$1);
++    PyObject *r = PyLong_FromLong(*$1);
+ 
+     $result = add_python_result($result, r);
+ }
+--- a/swig/python/gensio_python.h
++++ b/swig/python/gensio_python.h
+@@ -67,9 +67,9 @@ OI_PI_AsBytesAndSize(PyObject *o, char *
+ #define OI_PI_StringCheck PyUnicode_Check
+ #define OI_PI_FromStringAndSize PyUnicode_FromStringAndSize
+ #else
+-#define OI_PI_BytesCheck PyString_Check
++#define OI_PI_BytesCheck PyBytes_Check
+ #define OI_PI_AsBytesAndSize PyString_AsStringAndSize
+-#define OI_PI_StringCheck PyString_Check
++#define OI_PI_StringCheck PyBytes_Check
+ #define OI_PI_FromStringAndSize PyString_FromStringAndSize
+ #endif
+ 
+@@ -374,7 +374,7 @@ gensio_control_cb(struct gensio *io, int
+     args = PyTuple_New(3);
+     gensio_pyref(io);
+     PyTuple_SET_ITEM(args, 0, io_ref.val);
+-    o = PyInt_FromLong(err);
++    o = PyLong_FromLong(err);
+     PyTuple_SET_ITEM(args, 1, o);
+     o = PyBytes_FromStringAndSize(buf, len);
+     PyTuple_SET_ITEM(args, 2, o);
+@@ -402,7 +402,7 @@ sgensio_call(struct gensio *io, long val
+     args = PyTuple_New(2);
+     ref_gensio_data(data);
+     PyTuple_SET_ITEM(args, 0, io_ref.val);
+-    o = PyInt_FromLong(val);
++    o = PyLong_FromLong(val);
+     PyTuple_SET_ITEM(args, 1, o);
+ 
+     swig_finish_call(data->handler_val, func, args, true);
+@@ -587,7 +587,7 @@ gensio_py_handle_auxdata(const char *con
+ 	    len++;
+ 	o = PyTuple_New(len);
+ 	for (i = 0; i < len; i++)
+-	    PyTuple_SetItem(o, i, PyString_FromString(auxdata[i]));
++	    PyTuple_SetItem(o, i, PyUnicode_FromString(auxdata[i]));
+ 	return o;
+     }
+ }
+@@ -715,7 +715,7 @@ gensio_child_event(struct gensio *io, vo
+ 	args = PyTuple_New(3);
+ 	ref_gensio_data(data);
+ 	PyTuple_SET_ITEM(args, 0, io_ref.val);
+-	o = PyInt_FromLong(readerr);
++	o = PyLong_FromLong(readerr);
+ 	PyTuple_SET_ITEM(args, 1, o);
+ 	if (auxdata && auxdata[0]) {
+ 	    o = OI_PI_FromString(auxdata[0]);
+@@ -762,8 +762,8 @@ gensio_child_event(struct gensio *io, vo
+ 		    *buflen = len;
+ 		memcpy(buf, p, *buflen);
+ 		rv = 0;
+-	    } else if (PyInt_Check(o)) {
+-		rv = PyInt_AsLong(o);
++	    } else if (PyLong_Check(o)) {
++		rv = PyLong_AsLong(o);
+ 	    }
+ 	    Py_DecRef(o);
+ 	}
+@@ -811,8 +811,8 @@ gensio_child_event(struct gensio *io, vo
+ 			*buflen = len;
+ 		    }
+ 		}
+-	    } else if (PyInt_Check(o)) {
+-		rv = PyInt_AsLong(o);
++	    } else if (PyLong_Check(o)) {
++		rv = PyLong_AsLong(o);
+ 	    }
+ 	    Py_DecRef(o);
+ 	}
+@@ -851,9 +851,9 @@ gensio_child_event(struct gensio *io, vo
+ 	args = PyTuple_New(3);
+ 	ref_gensio_data(data);
+ 	PyTuple_SET_ITEM(args, 0, io_ref.val);
+-	o = PyInt_FromLong(height);
++	o = PyLong_FromLong(height);
+ 	PyTuple_SET_ITEM(args, 1, o);
+-	o = PyInt_FromLong(width);
++	o = PyLong_FromLong(width);
+ 	PyTuple_SET_ITEM(args, 2, o);
+ 	swig_finish_call(data->handler_val, "win_size", args, true);
+ 	break;
+@@ -1050,7 +1050,7 @@ gensio_acc_io_call_cb(struct gensio_acce
+     PyTuple_SET_ITEM(args, 0, acc_ref.val);
+     PyTuple_SET_ITEM(args, 1, io_ref.val);
+     if (opterr >= 0) {
+-	o = PyInt_FromLong(opterr);
++	o = PyLong_FromLong(opterr);
+ 	PyTuple_SET_ITEM(args, 2, o);
+ 	if (optstr) {
+ 	    o = OI_PI_FromString(optstr);
+@@ -1186,8 +1186,8 @@ gensio_acc_child_event(struct gensio_acc
+ 		    pwvfy->password_len = len;
+ 		memcpy(pwvfy->password, p, pwvfy->password_len);
+ 		rv = 0;
+-	    } else if (PyInt_Check(o)) {
+-		rv = PyInt_AsLong(o);
++	    } else if (PyLong_Check(o)) {
++		rv = PyLong_AsLong(o);
+ 	    }
+ 	    Py_DecRef(o);
+ 	}
+@@ -1243,8 +1243,8 @@ gensio_acc_child_event(struct gensio_acc
+ 			pwvfy->password_len = len;
+ 		    }
+ 		}
+-	    } else if (PyInt_Check(o)) {
+-		rv = PyInt_AsLong(o);
++	    } else if (PyLong_Check(o)) {
++		rv = PyLong_AsLong(o);
+ 	    }
+ 	    Py_DecRef(o);
+ 	}
+@@ -1471,8 +1471,8 @@ static void gensio_mdns_cb(struct gensio
+ 
+     args = PyTuple_New(9);
+     PyTuple_SET_ITEM(args, 0, PyBool_FromLong(state == GENSIO_MDNS_WATCH_NEW_DATA));
+-    PyTuple_SET_ITEM(args, 1, PyInt_FromLong(ipinterface));
+-    PyTuple_SET_ITEM(args, 2, PyInt_FromLong(ipdomain));
++    PyTuple_SET_ITEM(args, 1, PyLong_FromLong(ipinterface));
++    PyTuple_SET_ITEM(args, 2, PyLong_FromLong(ipdomain));
+     PyTuple_SET_ITEM(args, 3, OI_PI_FromStringN(name));
+     PyTuple_SET_ITEM(args, 4, OI_PI_FromStringN(type));
+     PyTuple_SET_ITEM(args, 5, OI_PI_FromStringN(domain));
+--- a/swig/python/python_swig_internals.h
++++ b/swig/python/python_swig_internals.h
+@@ -52,8 +52,8 @@ swig_cb_val *gensio_python_deref_swig_cb
+ #define OI_PI_FromString PyUnicode_FromString
+ #define OI_PI_AsString PyUnicode_AsUTF8
+ #else
+-#define OI_PI_FromString PyString_FromString
+-#define OI_PI_AsString PyString_AsString
++#define OI_PI_FromString PyUnicode_FromString
++#define OI_PI_AsString PyBytes_AsString
+ #endif
+ 
+ GENSIO_DLL_PUBLIC
