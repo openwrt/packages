@@ -1,7 +1,8 @@
-From fba60d8c2f9f4ef62bb7a641db1b8e9fc9871ecd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mirko Vogt <foss@mirko.in>
 Date: Sat, 1 Aug 2026 02:30:00 +0000
-Subject: [PATCH] v4l2-request: define sunxi AFBC pixelformats when the headers lack them
+Subject: [PATCH] v4l2-request: define sunxi AFBC pixelformats when the headers
+ lack them
 
 The cedrus 8-bit/10-bit AFBC capture formats
 (V4L2_PIX_FMT_YUV420_{8,10}_AFBC_16X16_SPLIT) are downstream additions, not
@@ -14,11 +15,18 @@ back to software decoding).
 Define the fourccs in this translation unit when the headers do not; the
 values match the kernel UAPI (drivers/staging/media/sunxi/cedrus).
 
+Not submitted upstream: it changes the out-of-tree V4L2 Request hwaccel
+series this package carries, and the fourccs it defines are not in the
+mainline kernel UAPI.
+
 Signed-off-by: Mirko Vogt <foss@mirko.in>
 ---
+ libavutil/hwcontext_v4l2request.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
 --- a/libavutil/hwcontext_v4l2request.c
 +++ b/libavutil/hwcontext_v4l2request.c
-@@ -34,6 +34,18 @@
+@@ -35,6 +35,18 @@
  #include "hwcontext_v4l2request_internal.h"
  #include "mem.h"
  
