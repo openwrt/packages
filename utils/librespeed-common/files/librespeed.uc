@@ -18,6 +18,46 @@ const FAILED = `${STATE_DIR}/failed`;
 const LOCK = '/var/lock/librespeed.lock';
 const RUN = '/usr/libexec/librespeed-run';
 
+// The most the entries of a reply may weigh in a ubus message. ubus carries
+// no message over 1 MiB: the caller then gets nothing, and on 25.12 rpcd is
+// dropped from the bus with every object it serves. The 16 KiB left over are
+// for what goes around the entries: the reply's own table, its `resolution`
+// and `truncated` and the headers ubus adds, under 100 bytes together.
+const REPLY_BUDGET = 1024 * 1024 - 16 * 1024;
+
+// What v weighs in a ubus message under a name of klen bytes: the attribute
+// header, the name padded to four bytes, the value, and padding again. The
+// values come from JSON, so they are of the types below. Any other counts
+// as its header alone, which is how rpcd sends one.
+function blob_size(v, klen) {
+	let n = 4 + ((3 + klen + 3) & ~3);
+
+	switch (type(v)) {
+	case 'string':
+		n += length(v) + 1;
+		break;
+	case 'int':
+		n += (v >= -2147483648 && v <= 2147483647) ? 4 : 8;
+		break;
+	case 'double':
+		n += 8;
+		break;
+	case 'bool':
+		n += 1;
+		break;
+	case 'object':
+		for (let k, x in v)
+			n += blob_size(x, length(k));
+		break;
+	case 'array':
+		for (let x in v)
+			n += blob_size(x, 0);
+		break;
+	}
+
+	return (n + 3) & ~3;
+}
+
 function read_json(path) {
 	const text = readfile(path);
 
@@ -319,6 +359,10 @@ const methods = {
 	// today is absent there). The two never mix in one response --
 	// `resolution` names the source, and a consumer comparing two windows
 	// must compare like with like.
+	// A range too big for one ubus message is cut to its newest entries, and
+	// `truncated` says so. The older part can be asked for with `to`. It is
+	// set only when entries that were asked for are missing: a `limit` that
+	// the reply satisfies is the caller's own cut and sets nothing.
 	history: {
 		args: { from: 0, to: 0, limit: 0 },
 		call: function(request) {
@@ -348,6 +392,8 @@ const methods = {
 			}
 
 			const entries = [];
+			const sizes = [];
+			let size = 0, first = 0, skipped = -1;
 			const f = open(path, 'r');
 
 			if (f) {
@@ -366,17 +412,55 @@ const methods = {
 					if (to > 0 && int(e?.epoch ?? 0) > to)
 						continue;
 
+					const n = blob_size(e, 0);
+
+					// An entry that no reply could carry even alone is left
+					// out. Where it would have stood is kept, to tell later
+					// whether it was among the entries asked for.
+					if (n > REPLY_BUDGET) {
+						skipped = length(entries);
+						continue;
+					}
+
 					push(entries, e);
+					push(sizes, n);
+					size += n;
+
+					// The oldest go first, and are let go at once: a year of
+					// raw history need not stay in memory to be cut. Entries
+					// of one epoch go together, as the archive has one a day
+					// for each interface, so that `to` can ask for the rest.
+					while (size > REPLY_BUDGET) {
+						const cut = entries[first]?.epoch;
+
+						size -= sizes[first];
+						entries[first++] = null;
+
+						while (cut != null && first < length(entries) &&
+						       entries[first]?.epoch == cut) {
+							size -= sizes[first];
+							entries[first++] = null;
+						}
+					}
 				}
 
 				f.close();
 			}
 
-			// Newest N, still oldest first.
-			const kept = (limit > 0 && length(entries) > limit)
-				? slice(entries, -limit) : entries;
+			const fit = first > 0 ? slice(entries, first) : entries;
 
-			return { resolution: resolution, entries: kept };
+			// Newest N, still oldest first.
+			const kept = (limit > 0 && length(fit) > limit)
+				? slice(fit, -limit) : fit;
+			const reply = { resolution: resolution, entries: kept };
+
+			// Only when entries that were asked for are missing: older
+			// ones that did not fit, or one left out among the newest N.
+			if ((first > 0 && (limit <= 0 || limit > length(fit))) ||
+			    (skipped >= 0 && (limit <= 0 || limit > length(entries) - skipped)))
+				reply.truncated = true;
+
+			return reply;
 		}
 	},
 
