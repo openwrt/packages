@@ -274,11 +274,24 @@ iptables_add_blocking_rule() {
 		# Wait for a maximum of 10 second per command, retrying every millisecond
 		local iptables_wait_args="--wait 10 --wait-interval 1000"
 
+		# Reject everything from the blocked interface except replies to
+		# connections the containers opened themselves (RELATED, ESTABLISHED).
+		# A user who already matches on conntrack state in extra_iptables_args
+		# (the default config used to suggest exactly that) keeps their match.
+		local conntrack_args="--match conntrack ! --ctstate RELATED,ESTABLISHED"
+		case " ${extra_iptables_args} " in
+			*" --ctstate "*|*" --state "*) conntrack_args="" ;;
+		esac
+
 		# Ignore errors as it might already be present
 		iptables ${iptables_wait_args} --table filter --new DOCKER-USER 2>/dev/null
-		if ! iptables ${iptables_wait_args} --table filter --check DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" ${extra_iptables_args} --jump REJECT 2>/dev/null; then
-			logger -t "dockerd-init" -p notice "Drop traffic from ${inbound} to ${outbound}"
-			iptables ${iptables_wait_args} --table filter --insert DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" ${extra_iptables_args} --jump REJECT
+		# Remove the rule older versions added, which also rejected replies:
+		# with the current extra_iptables_args, and without any
+		[ -n "${conntrack_args}" ] && iptables ${iptables_wait_args} --table filter --delete DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" ${extra_iptables_args} --jump REJECT 2>/dev/null
+		[ -n "${extra_iptables_args}" ] && iptables ${iptables_wait_args} --table filter --delete DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" --jump REJECT 2>/dev/null
+		if ! iptables ${iptables_wait_args} --table filter --check DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" ${conntrack_args} ${extra_iptables_args} --jump REJECT 2>/dev/null; then
+			logger -t "dockerd-init" -p notice "Reject traffic from ${inbound} to ${outbound}, except replies"
+			iptables ${iptables_wait_args} --table filter --insert DOCKER-USER --in-interface "${inbound}" --out-interface "${outbound}" ${conntrack_args} ${extra_iptables_args} --jump REJECT
 		fi
 	}
 
