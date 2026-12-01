@@ -34,6 +34,7 @@ proto_openthread_init_config() {
 	proto_config_add_string dataset
 	proto_config_add_string extaddr
 	proto_config_add_string ba_id
+	proto_config_add_boolean persist
 	proto_config_add_string radio_url
 	proto_config_add_string rcp
 	proto_config_add_boolean rcp_firmware_update
@@ -71,7 +72,7 @@ proto_openthread_setup() {
 
 	mkdir -p /var/lib/thread
 
-	json_get_vars backbone_network ba_id dataset device extaddr radio_url rcp \
+	json_get_vars backbone_network ba_id dataset device extaddr persist:1 radio_url rcp \
 		rcp_firmware_update:0 uart_baudrate:0 uart_flow_control:1 \
 		rest_listen_address rest_listen_port verbose:0
 
@@ -146,10 +147,37 @@ proto_openthread_setup() {
 
 	proto_init_update "$device" 1 1
 	proto_send_update "$interface"
+
+	[ "$persist" -eq 0 ] || proto_openthread_persist_start
+}
+
+# OpenThread keeps its settings on tmpfs. openthread-persist writes the network
+# into this section, which the setup above applies at the next start.
+proto_openthread_persist_start() {
+	(
+		json_init
+		json_add_string name "openthread-persist-$interface"
+		json_add_object instances
+		json_add_object persist
+		json_add_array command
+		json_add_string "" /usr/libexec/openthread-persist
+		json_add_string "" "$interface"
+		json_add_string "" "$device"
+		json_close_array
+		json_add_array respawn
+		json_add_int "" 3600
+		json_add_int "" 5
+		json_add_int "" 0
+		json_close_array
+		json_close_object
+		json_close_object
+		ubus call service set "$(json_dump)"
+	)
 }
 
 proto_openthread_teardown() {
 	interface="$1"
+	ubus call service delete "{\"name\":\"openthread-persist-$interface\"}" 2>/dev/null
 	ubus call otbr threadstop
 	proto_kill_command "$interface"
 }

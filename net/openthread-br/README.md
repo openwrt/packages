@@ -130,12 +130,32 @@ the Thread network from your entire network.
 
 Likewise, `extaddr` (16 hex digits) and `ba_id` (32 hex digits) pin the node's
 extended address and Border Agent ID. OpenThread keeps its own copy in
-/var/lib/thread, on tmpfs, so without them both change at every boot;
+/var/lib/thread, on tmpfs, so without them both would change at every boot;
 `ot-ctl extaddr` and `ot-ctl ba id` print the current ones. Each must be unique
-to its router, so leave them out when copying the section to another one. The
-rest of that state, frame counters and children among it, still starts afresh,
-and after a reboot shorter than about 100 seconds neighbouring routers may
-ignore the node until they time out its old entry.
+to its router, so leave them out when copying the section to another one.
+
+The same goes for the network itself. While the interface is up,
+openthread-persist (started by the protocol handler, supervised by procd)
+writes it into the section, so a reboot restores it:
+
+- `extaddr` and `ba_id`, if they are not set, from the values the node came
+  up with
+- `dataset`, if it is not set, from the active dataset, and again whenever
+  that dataset changes, e.g. when it was set through ubus or the REST API, or
+  a scheduled migration switched the network. It is removed when the
+  active dataset goes away, e.g. after a factory reset of the node.
+
+It saves at once where otbr-agent announces a changed dataset on ubus
+(`active_dataset_changed`), and otherwise notices the change within 30
+seconds; a change made in that half minute before a reboot is lost. A changed
+`dataset` also makes the next `reload_config` restart the interface, which
+briefly detaches the node; its settings are still in /var/lib/thread then, so
+it reattaches quickly. To manage the dataset by hand instead, set
+`option persist '0'`.
+
+The rest of OpenThread's state, frame counters and children among it, still
+starts afresh at every boot, and after a reboot shorter than about 100 seconds
+neighbouring routers may ignore the node until they time out its old entry.
 
 ## Create network
 
