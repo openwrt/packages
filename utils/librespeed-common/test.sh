@@ -716,6 +716,52 @@ test_history() {
 		fail "an aggregate archived before was split or archived again"
 }
 
+# history_reply ARGS: the plugin's history for the JSON ARGS, as
+# "COUNT NEWEST whole|truncated".
+history_reply() {
+	P=$PLUGIN A="$1" ucode -e 'const r = loadfile(getenv("P"))().librespeed.history.call({ args: json(getenv("A")) });
+		const n = length(r.entries);
+		printf("%d %d %s\n", n, n ? r.entries[n - 1].epoch : 0, r.truncated ? "truncated" : "whole");'
+}
+
+# A history too big for one ubus message is answered with its newest entries
+# and marked as cut. A limit that fits, and the older part asked for with
+# "to", are answered whole.
+test_history_cap() {
+	local now got
+
+	echo "== test_history_cap"
+	uci set librespeed.history.path="$WORK_DIR/raw.jsonl"
+	uci -q delete librespeed.history.archive_path
+	now=$(date +%s)
+	awk -v now="$now" 'BEGIN {
+		for (i = 5999; i >= 0; i--)
+			printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"id\":1,\"name\":\"A server with a name of some length\",\"url\":\"https://server.example.org/backend/\"},\"download_mbps\":512.34,\"upload_mbps\":48.12,\"ping_ms\":3.21,\"jitter_ms\":0.45}\n", now - i * 900
+	}' > "$WORK_DIR/raw.jsonl"
+	# An entry weighs 276 bytes in the message, and 3739 of them fit.
+	got=$(history_reply '{}')
+	[ "$got" = "3739 $now truncated" ] || fail "a history too big for one reply: $got"
+	[ "$(history_reply '{"limit":100}')" = "100 $now whole" ] ||
+		fail "a limit within a history too big for one reply"
+	[ "$(history_reply "{\"to\":$((now - 5000 * 900))}")" = "1000 $((now - 5000 * 900)) whole" ] ||
+		fail "the older part of a history too big for one reply"
+	# The part that was cut off starts right before the oldest entry kept.
+	[ "$(history_reply "{\"to\":$((now - 3739 * 900))}")" = "2261 $((now - 3739 * 900)) whole" ] ||
+		fail "the part of a history that was cut off"
+
+	# An entry that could not be sent even alone is left out and reported.
+	awk -v now="$now" 'BEGIN {
+		big = sprintf("%1100000s", "")
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now - 1800
+		printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"name\":\"%s\"}}\n", now - 900, big
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now
+	}' > "$WORK_DIR/raw.jsonl"
+	[ "$(history_reply '{}')" = "2 $now truncated" ] ||
+		fail "an entry too big for any reply: $(history_reply '{}')"
+	[ "$(history_reply '{"limit":1}')" = "1 $now whole" ] ||
+		fail "an entry too big for any reply, outside the limit asked for"
+}
+
 status() {
 	P=$PLUGIN ucode -e 'printf("%J\n", loadfile(getenv("P"))().librespeed.status.call({}));'
 }
@@ -760,5 +806,6 @@ test_lock
 test_refresh
 test_cron
 test_history
+test_history_cap
 test_status
 echo "librespeed-common: installed files OK"
