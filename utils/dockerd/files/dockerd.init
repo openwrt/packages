@@ -30,13 +30,152 @@ find_network_device() {
 		config_get name "${cfg}" name
 
 		[ "${type}" = "bridge" ] && [ "${name}" = "${device}" ] \
-			&& device_section="${cfg}"
+			&& append device_section "${cfg}"
 	}
 
 	config_load network
 	config_foreach check_device device "${device}"
 
 	echo "${device_section}"
+}
+
+# Older versions declared each docker bridge as a netifd bridge device and
+# as the device of a "proto none" interface. netifd then treats the bridge as
+# its own and deletes it whenever it brings the device down, which happens on
+# every network restart and detaches every container on it. dockerd creates
+# and owns these bridges, so netifd must not reference them at all. The
+# interface itself is kept, without a device; its firewall zone matches the
+# bridge by device instead.
+#
+# migrate_bridge <interface> <device> <zone> [check]
+# Migrates exactly what older versions of uciadd wrote for one bridge: an
+# interface with device, proto none and auto (0, or 1 as a common
+# workaround), a bridge section with type and name (and the bridge_empty
+# workaround), the interface in no firewall zone other than <zone>, and
+# nothing else using the interface or the bridge. Anything else is left
+# alone with a warning. With "check" nothing is changed; the result says
+# whether it would be migrated.
+migrate_bridge() {
+	local iface="${1}"
+	local device="${2}"
+	local zone="${3}"
+	local check="${4}"
+	local device_sections section extra other uses_device=0
+	# the device name goes into a regular expression: escape it
+	local re_device="$(printf '%s' "${device}" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
+	local iface_options="=interface|\.device='${re_device}'|\.proto='none'|\.auto='[01]'"
+	local device_options="=device|\.type='bridge'|\.name='${re_device}'|\.bridge_empty='1'"
+	local keep="netifd deletes '${device}' on network restart while it is configured"
+
+	if [ "$(uci -q get network.${iface}.device)" = "${device}" ]; then
+		uses_device=1
+		extra="$(uci -q show network.${iface} \
+			| grep -vE "^network\.${iface}(${iface_options})$")"
+		if [ -n "${extra}" ]; then
+			logger -t "dockerd-init" -p warn "Interface '${iface}' has custom options, leaving it and '${device}' as they are; ${keep}"
+			return 1
+		fi
+		if iface_in_use "${iface}"; then
+			logger -t "dockerd-init" -p warn "Interface '${iface}' is used by a Wi-Fi network, a route or rule, a stacked interface or dnsmasq, leaving it and '${device}' as they are; ${keep}"
+			return 1
+		fi
+		# in one zone only, which then matches the bridge by device
+		for other in $(zones_listing "${iface}"); do
+			[ "${other}" = "${zone}" ] && continue
+			logger -t "dockerd-init" -p warn "Interface '${iface}' is also in firewall zone '${other}', leaving it and '${device}' as they are; ${keep}"
+			return 1
+		done
+	fi
+
+	# Anything else on the same device (another interface, a VLAN, a bridge
+	# port, an 'ifname' from versions before 2021) needs netifd to keep
+	# managing it: leave all of it alone
+	if uci -q show network \
+		| grep -E "\.(device|ifname)='${re_device}'$|\.(ports|ifname)=.*'${re_device}'" \
+		| grep -qvE "^network\.${iface}\.device="; then
+		logger -t "dockerd-init" -p warn "Bridge device '${device}' is used by something else than interface '${iface}' in network config (another interface, a VLAN, a port or an old 'ifname'), leaving it; ${keep}"
+		return 1
+	fi
+
+	# every bridge section with that name (there can be more than one); an
+	# interface without one was not made by uciadd
+	device_sections="$(find_network_device "${device}")"
+	if [ -z "${device_sections}" ]; then
+		[ "${uses_device}" = "1" ] && logger -t "dockerd-init" -p warn "Interface '${iface}' uses '${device}' but there is no bridge section for it, leaving it; ${keep}"
+		return 1
+	fi
+	for section in ${device_sections}; do
+		extra="$(uci -q show network.${section} \
+			| grep -vE "^network\.${section}(${device_options})$")"
+		if [ -n "${extra}" ]; then
+			logger -t "dockerd-init" -p warn "Bridge device '${device}' in network config has custom options, leaving it; ${keep}"
+			return 1
+		fi
+	done
+
+	[ -n "${check}" ] && return 0
+
+	for section in ${device_sections}; do
+		logger -t "dockerd-init" -p notice "Removing bridge device '${device}' from network config, dockerd owns it"
+		uci_quiet delete network.${section}
+		changed=1
+	done
+
+	if [ "${uses_device}" = "1" ]; then
+		logger -t "dockerd-init" -p notice "Removing device '${device}' from interface '${iface}', dockerd owns it"
+		uci_quiet delete network.${iface}.device
+		# the interface is now only a name: never brought up, like a new one
+		uci_quiet set network.${iface}.auto="0"
+		changed=1
+	fi
+	return 0
+}
+
+# Something else needs the interface's device: a Wi-Fi network attached to
+# it, a route or rule bound to it, an interface stacked on it, or a dnsmasq
+# section serving it. (Other packages' references, mwan3 or pbr policies
+# naming the interface, are not looked for.)
+iface_in_use() {
+	local iface="${1}"
+
+	uci -q show wireless | grep -qE "\.network=.*['[:space:]]${iface}['[:space:]]" && return 0
+	uci -q show network | grep -qE "\.(interface|in|out)='${iface}'$" && return 0
+	# an interface stacked on this one (alias, tunnel): device '@<iface>'
+	uci -q show network | grep -qE "\.device='@${iface}'$" && return 0
+	# dnsmasq serving the interface
+	uci -q show dhcp | grep -qE "\.interface='${iface}'$" && return 0
+	return 1
+}
+
+# The firewall zones whose network list has the interface
+zones_listing() {
+	local iface="${1}"
+	local zone zone_networks
+
+	for zone in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)=zone$/\1/p"); do
+		zone_networks="$(uci -q get firewall.${zone}.network)"
+		list_contains zone_networks "${iface}" && echo "${zone}"
+	done
+}
+
+# Some firewall zone already matches the device by name
+device_in_a_zone() {
+	local device="${1}"
+	local zone zone_devices
+
+	for zone in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)=zone$/\1/p"); do
+		zone_devices="$(uci -q get firewall.${zone}.device)"
+		list_contains zone_devices "${device}" && return 0
+	done
+	return 1
+}
+
+# Apply network and firewall changes now. reload_config only queues the
+# change: if dockerd starts before netifd has acted on it, netifd can delete
+# the bridge dockerd has just created.
+reload_network_firewall() {
+	ubus call network reload
+	/etc/init.d/firewall reload
 }
 
 boot() {
@@ -48,11 +187,17 @@ uciadd() {
 	local iface="${1}"
 	local device="${2}"
 	local zone="${3}"
+	local changed=0
+	local zone_type zone_networks zone_devices other in_other
 
 	[ -z "${iface}" ] && {
 		iface="docker"
 		device="docker0"
 		zone="docker"
+	}
+	[ -n "${device}" ] && [ -n "${zone}" ] || {
+		echo "Usage: uciadd [<interface> <device> <zone>]"
+		return 1
 	}
 
 	/etc/init.d/dockerd running && {
@@ -60,30 +205,47 @@ uciadd() {
 		exit 0
 	}
 
+	# Committing would also apply changes someone staged and has not
+	# committed yet: do nothing until there are none
+	if [ -n "$(uci -q changes network)$(uci -q changes firewall)" ]; then
+		echo "Network or firewall config has uncommitted changes; commit or revert them first"
+		logger -t "dockerd-init" -p warn "Network or firewall config has uncommitted changes; not adding '${iface}' and '${device}'"
+		return 1
+	fi
+
 	# Add network interface
 	if ! uci_quiet get network.${iface}; then
 		logger -t "dockerd-init" -p notice "Adding interface '${iface}' to network config"
 		uci_quiet add network interface
 		uci_quiet rename network.@interface[-1]="${iface}"
-		uci_quiet set network.@interface[-1].device="${device}"
 		uci_quiet set network.@interface[-1].proto="none"
 		uci_quiet set network.@interface[-1].auto="0"
-		uci_quiet commit network
+		changed=1
 	fi
 
-	# Add docker bridge device
-	if [ "$(find_network_device "$device")" = "" ]; then
-		logger -t "dockerd-init" -p notice "Adding bridge device '${device}' to network config"
-		uci_quiet add network device
-		uci_quiet set network.@device[-1].type="bridge"
-		uci_quiet set network.@device[-1].name="${device}"
-		uci_quiet commit network
-	else
-		logger -t "dockerd-init" -p notice "Bridge device '${device}' already defined in network config"
-	fi
+	migrate_bridge "${iface}" "${device}" "${zone}"
+	[ "${changed}" = "1" ] && uci_quiet commit network
 
-	# Add firewall zone
-	if ! uci_quiet get firewall.${zone}; then
+	# Add firewall zone; a section of that name that is not a zone (a rule,
+	# a forwarding) is the user's and is left alone
+	zone_type="$(uci -q get firewall.${zone})"
+	# a user who removed the zone and put the bridge in a zone of their own
+	# keeps that: the bridge is not put in a second zone on every boot
+	in_other=""
+	for other in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)=zone$/\1/p"); do
+		[ "${other}" = "${zone}" ] && continue
+		zone_devices="$(uci -q get firewall.${other}.device)"
+		list_contains zone_devices "${device}" && in_other="${other}"
+	done
+	if [ -z "${zone_type}" ] && [ -n "${in_other}" ]; then
+		logger -t "dockerd-init" -p notice "Bridge '${device}' is already in firewall zone '${in_other}': not adding zone '${zone}'"
+		zone_type="kept-out"
+	fi
+	if [ "${zone_type}" = "kept-out" ]; then
+		:
+	elif [ -n "${zone_type}" ] && [ "${zone_type}" != "zone" ]; then
+		logger -t "dockerd-init" -p err "Firewall section '${zone}' is a ${zone_type}, not a zone: not adding '${iface}' and '${device}' to it"
+	elif [ -z "${zone_type}" ]; then
 		logger -t "dockerd-init" -p notice "Adding firewall zone '${zone}' to firewall config"
 		uci_quiet add firewall zone
 		uci_quiet rename firewall.@zone[-1]="${zone}"
@@ -91,17 +253,32 @@ uciadd() {
 		uci_quiet set firewall.@zone[-1].output="ACCEPT"
 		uci_quiet set firewall.@zone[-1].forward="ACCEPT"
 		uci_quiet set firewall.@zone[-1].name="${zone}"
-		uci_quiet commit firewall
+		changed=1
 	fi
 
-	# Add interface to firewall zone
-	if uci_quiet get firewall.${zone}; then
-		uci_quiet del_list firewall.${zone}.network="${iface}"
-		uci_quiet add_list firewall.${zone}.network="${iface}"
-		uci_quiet commit firewall
+	# Add interface and bridge to firewall zone. The zone matches the bridge
+	# by device name, since the interface has no device once migrated; not
+	# when the interface was left alone (it still has the device), nor when
+	# the bridge is already in another zone (the user's choice).
+	if [ "$(uci -q get firewall.${zone})" = "zone" ]; then
+		zone_networks="$(uci -q get firewall.${zone}.network)"
+		if ! list_contains zone_networks "${iface}"; then
+			uci_quiet add_list firewall.${zone}.network="${iface}"
+			changed=1
+		fi
+		zone_devices="$(uci -q get firewall.${zone}.device)"
+		if ! list_contains zone_devices "${device}" && [ -z "${in_other}" ] \
+			&& [ "$(uci -q get network.${iface}.device)" != "${device}" ]; then
+			logger -t "dockerd-init" -p notice "Adding device '${device}' to firewall zone '${zone}'"
+			uci_quiet add_list firewall.${zone}.device="${device}"
+			changed=1
+		fi
 	fi
+	uci_quiet commit firewall
 
-	reload_config
+	# Only reload when something changed: this runs on every boot
+	[ "${changed}" = "1" ] && reload_network_firewall
+	return 0
 }
 
 ucidel() {
@@ -114,17 +291,25 @@ ucidel() {
 		device="docker0"
 		zone="docker"
 	}
+	[ -n "${device}" ] && [ -n "${zone}" ] || {
+		echo "Usage: ucidel [<interface> <device> <zone>]"
+		return 1
+	}
 
 	/etc/init.d/dockerd running && {
 		echo "Please stop dockerd service first"
 		exit 0
 	}
 
-	# Remove network device
-	if uci_quiet delete network.$(find_network_device "${device}"); then
+	# Remove network device (only present on configs from older versions).
+	# All of them before one commit: a commit renames unnamed sections.
+	local section sections
+	sections="$(find_network_device "${device}")"
+	for section in ${sections}; do
 		logger -t "dockerd-init" -p notice "Deleting bridge device '${device}' from network config"
-		uci_quiet commit network
-	fi
+		uci_quiet delete network.${section}
+	done
+	[ -n "${sections}" ] && uci_quiet commit network
 
 	# Remove network interface
 	if uci_quiet get network.${iface}; then
@@ -133,20 +318,77 @@ ucidel() {
 		uci_quiet commit network
 	fi
 
-	# Remove interface from firewall zone
-	if uci_quiet get firewall.${zone}; then
-		logger -t "dockerd-init" -p notice "Deleting network interface '${iface}' in zone '${zone}' from firewall config"
+	# Remove interface and bridge from firewall zone
+	if [ "$(uci -q get firewall.${zone})" = "zone" ]; then
+		logger -t "dockerd-init" -p notice "Deleting network interface '${iface}' and device '${device}' in zone '${zone}' from firewall config"
 		uci_quiet del_list firewall.${zone}.network="${iface}"
+		uci_quiet del_list firewall.${zone}.device="${device}"
 		uci_quiet commit firewall
-		# Remove Firewall zone if network is empty
-		if ! uci_quiet get firewall.${zone}.network; then
+		# Remove Firewall zone if it no longer matches anything
+		if ! uci_quiet get firewall.${zone}.network \
+			&& ! uci_quiet get firewall.${zone}.device; then
 			logger -t "dockerd-init" -p notice "Deleting firewall zone '${zone}' from firewall config"
 			uci_quiet delete firewall.${zone}
 		fi
 		uci_quiet commit firewall
 	fi
 
-	reload_config
+	reload_network_firewall
+}
+
+# Bring the config an older version wrote up to date when dockerd starts, so
+# an upgrade takes effect on the next dockerd restart, without a reboot.
+# Only docker0 is migrated automatically, and only as uciadd wrote it (see
+# migrate_bridge). Other bridges in the docker zone may be from uciadd or the
+# user's own: they are left alone, with a log line naming the uciadd command
+# that migrates them.
+# Never while dockerd is running (e.g. "start" from the package postinst on
+# an upgrade): netifd would delete the live bridge from under the containers.
+migrate_old_layout() {
+	local iface device zone zones changed=0
+
+	if [ "$(uci -q get firewall.docker)" = "zone" ]; then
+		for iface in $(uci -q get firewall.docker.network); do
+			[ "${iface}" = "docker" ] && continue
+			device="$(uci -q get network.${iface}.device)"
+			[ -n "${device}" ] && [ -n "$(find_network_device "${device}")" ] || continue
+			logger -t "dockerd-init" -p notice "Interface '${iface}' on bridge '${device}' in the docker zone is left as it is, and netifd deletes '${device}' on network restart while it is configured; if it is dockerd's, stop dockerd and run: /etc/init.d/dockerd uciadd ${iface} ${device} docker"
+		done
+	fi
+
+	[ "$(uci -q get network.docker.device)" = "docker0" ] || return 0
+	# the docker interface's zone (migrate_bridge refuses if it has more)
+	zones="$(zones_listing docker)"
+	set -- ${zones}
+	[ "$#" -ge 1 ] || return 0
+	zone="${1}"
+	migrate_bridge docker docker0 "${zone}" check || return 0
+
+	if /etc/init.d/dockerd running; then
+		logger -t "dockerd-init" -p warn "Network config from an older version found; it is migrated the next time dockerd starts (restart dockerd); not while it runs, netifd would delete its bridges"
+		return 0
+	fi
+
+	# Committing would also apply changes someone staged and has not
+	# committed yet: wait until there are none
+	if [ -n "$(uci -q changes network)$(uci -q changes firewall)" ]; then
+		logger -t "dockerd-init" -p warn "Network config from an older version found; it is migrated when network and firewall have no uncommitted changes"
+		return 0
+	fi
+
+	migrate_bridge docker docker0 "${zone}"
+	# the zone matches docker0 by device from now on, unless the user has
+	# already put docker0 in a zone of their own
+	if ! device_in_a_zone docker0; then
+		logger -t "dockerd-init" -p notice "Adding device 'docker0' to firewall zone '${zone}'"
+		uci_quiet add_list firewall.${zone}.device="docker0"
+		changed=1
+	fi
+
+	[ "${changed}" = "1" ] || return 0
+	uci_quiet commit network
+	uci_quiet commit firewall
+	reload_network_firewall
 }
 
 process_config() {
@@ -228,6 +470,7 @@ process_config() {
 start_service() {
 	local nofile=$(cat /proc/sys/fs/nr_open)
 
+	migrate_old_layout
 	process_config
 
 	procd_open_instance
