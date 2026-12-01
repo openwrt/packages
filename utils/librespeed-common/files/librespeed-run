@@ -3,9 +3,9 @@
 # Runs one LibreSpeed measurement and records the result.
 #
 # The only thing that starts a measurement: LuCI reaches it through rpcd as
-# --start, the scheduler calls it directly. Holding the lock for the whole run
-# means a second invocation never measures against the first. The scheduler
-# waits for it, and --start refuses at once.
+# --start, the scheduler calls it directly. Holding the lock until the result
+# is recorded means a second invocation never measures against the first. The
+# scheduler waits for it, and --start refuses at once.
 
 # Packaging checks probe every executable for these; a runner that ignored
 # them would start a measurement instead of answering.
@@ -87,6 +87,7 @@ STATE="$STATE_DIR/state.json"
 RESULT="$STATE_DIR/result.json"
 FAILED="$STATE_DIR/failed"
 LOCK=/var/lock/librespeed.lock
+REFRESH_LOCK=/var/lock/librespeed-refresh.lock
 # A down interface still sits on the device it is configured on only as
 # DHCP, DHCPv6 or static: PPP and qmi bring up a device of their own.
 DEVP="@.proto='dhcp' || @.proto='dhcpv6' || @.proto='static'"
@@ -285,9 +286,9 @@ if [ -n "$links" ]; then
 	exit
 fi
 
-# One measurement at a time. The descriptor stays open for the whole run, so the
-# kernel releases the lock even if this script is killed -- there is no stale
-# state to time out.
+# One measurement at a time. The descriptor stays open until the result is
+# recorded, so the kernel releases the lock even if this script is killed --
+# there is no stale state to time out.
 # Schedules fire at the same minute: a run waits up to 3 minutes for the lock
 # (BusyBox flock has no -w) and writes nothing meanwhile, then gives up
 # (exit 3) and records that as its interface's failure.
@@ -663,29 +664,57 @@ for k in $state_iface $on; do
 	case "$k" in *[!A-Za-z0-9_]*) ;; *) rm -f "$FAILED/$k" ;; esac
 done
 
+logger -t librespeed "measurement of $for_iface done: ${download} Mbps down, ${upload} Mbps up"
+
+# The run is over and recorded, so the lock goes before the list is fetched:
+# a list host that does not answer would keep status at running and refuse
+# the next start until the fetch gave up.
+exec 9>&-
+
 # Refresh the server cache after the run, so the next one starts instantly:
-# at most one list download a day, and the choice is the server this run
-# actually used, looked up by the name the report carries.
-if [ "$cache_fresh" = 0 ]; then
+# as a rule one list download a day, and the choice is the server this run
+# actually used, looked up by the name the report carries. It goes on in the
+# background and the run ends here, so cron does not hold the next start of
+# this line back for a list host that is slow. A lock of its own keeps it to
+# one refresh at a time, and a run that finds one under way leaves it to that
+# one.
+[ "$cache_fresh" = 0 ] || exit 0
+(
+	exec 8>"$REFRESH_LOCK"
+	flock -n 8 || exit 0
+
+	new=""
 	if uclient-fetch -q -T 15 -O "$LIST_CACHE.tmp" "$LIST_URL" 2>/dev/null \
 		&& [ -s "$LIST_CACHE.tmp" ]; then
-		mv "$LIST_CACHE.tmp" "$LIST_CACHE"
-		printf '%s\n' "$LIST_URL" > "$LIST_CACHE.src"
+		new=$LIST_CACHE.tmp
 	else
 		rm -f "$LIST_CACHE.tmp"
 	fi
-	if [ -s "$LIST_CACHE" ] && [ -n "$srv_name" ]; then
-		new_id=$(LIST="$LIST_CACHE" NAME="$srv_name" ucode -e '
+
+	# Looked up in the list that will be in place, before the lock is taken.
+	list=${new:-$LIST_CACHE}
+	new_id=""
+	if [ -s "$list" ] && [ -n "$srv_name" ]; then
+		new_id=$(LIST="$list" NAME="$srv_name" ucode -e '
 			let fs = require("fs");
 			let list = json(fs.readfile(getenv("LIST")) || "[]");
 			for (s in list)
 				if (s.name == getenv("NAME")) { print(s.id); break; }
 		' 2>/dev/null)
-		case "$new_id" in
-		''|*[!0-9]*) ;;
-		*) atomic_write "$CHOICE_CACHE" "$(date +%s) $new_id" ;;
-		esac
+		case "$new_id" in *[!0-9]*) new_id="" ;; esac
 	fi
-fi
-logger -t librespeed "measurement of $for_iface done: ${download} Mbps down, ${upload} Mbps up"
+
+	# The cache changes under the measurement lock only. A run holds that
+	# lock from reading the cache until its client is done with the list, so
+	# none can pair the list of one refresh with the choice of another. It
+	# is held here for a few file operations, after a run that is under way.
+	exec 9>"$LOCK"
+	flock 9 || { rm -f "$LIST_CACHE.tmp"; exit 0; }
+	if [ -n "$new" ]; then
+		rm -f "$CHOICE_CACHE"
+		mv "$new" "$LIST_CACHE"
+		atomic_write "$LIST_CACHE.src" "$LIST_URL"
+	fi
+	[ -z "$new_id" ] || atomic_write "$CHOICE_CACHE" "$(date +%s) $new_id"
+) < /dev/null > /dev/null 2>&1 &
 exit 0
