@@ -34,4 +34,4 @@ Link: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/merge_requests/9247
 +  }
  }
  
- static inline void
+ static guint
