@@ -53,7 +53,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
     Updates an EEPROM binary with a signed config file (created by rpi-eeprom-digest) plus
 --- a/rpi-eeprom-update
 +++ b/rpi-eeprom-update
-@@ -431,7 +431,7 @@ applyRecoveryUpdate()
+@@ -459,7 +459,7 @@ applyRecoveryUpdate()
     echo "EEPROM updates pending. Please reboot to apply the update."
  
     if [ "${RPI_EEPROM_IMMEDIATE_UPDATE}" = 0 ]; then
@@ -62,16 +62,16 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
     fi
  }
  
-@@ -458,7 +458,7 @@ printFlashromChipDetails() {
+@@ -489,7 +489,7 @@ printFlashromChipDetails() {
  }
  
  applyUpdate() {
 -   [ "$(id -u)" = "0" ] || die "* Must be run as root - try 'sudo rpi-eeprom-update'"
 +   [ "$(id -u)" = "0" ] || die "* Must be run as root - try 'rpi-eeprom-update'"
  
-    if [ "${IGNORE_DPKG_CHECKSUMS}" = 0 ]; then
-       (
-@@ -819,7 +819,7 @@ STRICT_MIN_VER_CHECK
+    if [ "${AB_EEPROM}" -eq 1 ] && [ -n "${AB_EEPROM_UNAVAILABLE_REASON}" ]; then
+       die "AB_EEPROM=1 is set but ${AB_EEPROM_UNAVAILABLE_REASON}"
+@@ -868,7 +868,7 @@ STRICT_MIN_VER_CHECK
  Images with an MFG_VER older than the board manufacture version are
  rejected. Set to 0 to warn and install anyway. The -y option does not
  override this check e.g. to force the install run:
@@ -80,7 +80,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
  
  The bootloader repeats this check, so self-update and recovery.bin updates
  also require bootloader_allow_mfg_downgrade=1 in config.txt. flashrom and
-@@ -861,7 +861,7 @@ To update the configuration file in an E
+@@ -910,7 +910,7 @@ To update the configuration file in an E
     rpi-eeprom-config pieeprom.bin --config bootconf.txt --out pieeprom-new.bin
  
  To flash the new image:
@@ -89,7 +89,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
  
  The syntax is the same as config.txt See online documentation for the list of parameters.
  
-@@ -943,7 +943,7 @@ printVersions()
+@@ -996,7 +996,7 @@ printVersions()
        elif [ "$(id -u)" = "0" ]; then
           echo "     VL805: up to date"
        else
@@ -98,7 +98,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
        fi
  
        echo "   CURRENT: ${VL805_CURRENT_VERSION}"
-@@ -1172,9 +1172,9 @@ checkVersion()
+@@ -1225,9 +1225,9 @@ checkVersion()
     if [ "${ACTION_UPDATE_BOOTLOADER}" = 1 ] || [ "${ACTION_UPDATE_VL805}" = 1 ]; then
        echo "*** UPDATE AVAILABLE ***"
        echo ""
@@ -110,7 +110,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
        echo ""
        printVersions
        if offerUpdatePrompt; then
-@@ -1286,7 +1286,7 @@ while getopts A:abdhilf:m:ju:rsy option;
+@@ -1339,7 +1339,7 @@ while getopts A:abdhilf:m:ju:rsy option;
        ;;
     h) usage
        ;;
