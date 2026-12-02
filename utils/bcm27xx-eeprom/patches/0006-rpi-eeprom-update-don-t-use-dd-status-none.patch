@@ -20,7 +20,7 @@ Signed-off-by: Joshua Covington <joshuacov@gmail.com>
 
 --- a/rpi-eeprom-update
 +++ b/rpi-eeprom-update
-@@ -230,7 +230,7 @@ isABCapableImage() {
+@@ -240,7 +240,7 @@ isABCapableImage() {
     offset=0x10008
     count=8
     bootsys="bootsys"
