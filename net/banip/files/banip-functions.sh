@@ -1442,7 +1442,7 @@ f_nftinit() {
 #
 f_down() {
 	local log_inbound log_outbound start_ts end_ts tmp_raw tmp_load tmp_file split_file chain_json handles handle etag_rc etag_cnt nft_cnt nft_setcnt tmp_allow feed_name
-	local expr cnt_set cnt_dl restore_rc feed_direction feed_policy feed_rc feed_comp feed_target feed_dport chain flag tmp_flush tmp_nft dedup_key dedup_file
+	local expr cnt_set cnt_dl restore_rc remote_rc allow_url feed_direction feed_policy feed_rc feed_comp feed_target feed_dport chain flag tmp_flush tmp_nft dedup_key dedup_file
 	local tmp_split tmp_proto tmp_port asn country feed="${1}" feed_ipv="${2}" feed_url="${3}" feed_rule="${4}" feed_chain="${5}" feed_flag="${6}"
 
 	# get feed start timestamp and prepare temporary file names based on feed name and type
@@ -1582,10 +1582,10 @@ f_down() {
 		} >"${tmp_flush}"
 	fi
 
-	# restore local backups
+	# restore local backups, the remote allowlist part is handled separately below
 	#
-	if [ "${feed%%.*}" != "blocklist" ] && [ "${feed%.*}" != "allowlist.local" ]; then
-		if [ -n "${ban_etagparm}" ] && [ "${ban_action}" = "reload" ] && [ "${feed_url}" != "local" ] && [ "${feed%%.*}" != "allowlist" ]; then
+	if [ "${feed%%.*}" != "blocklist" ] && [ "${feed%%.*}" != "allowlist" ]; then
+		if [ -n "${ban_etagparm}" ] && [ "${ban_action}" = "reload" ] && [ "${feed_url}" != "local" ]; then
 			etag_rc="0"
 			case "${feed%%.*}" in
 			"country")
@@ -1627,18 +1627,9 @@ f_down() {
 			esac
 		fi
 		if [ "${etag_rc}" = "0" ] || [ "${ban_action}" != "reload" ] || [ "${feed_url}" = "local" ]; then
-			if [ "${feed%.*}" = "allowlist" ]; then
-
-				if [ ! -f "${tmp_allow}" ]; then
-					f_restore "allowlist" "-" "${tmp_allow}" "${etag_rc}"
-					restore_rc="${?}"
-					feed_rc="${restore_rc}"
-				fi
-			else
-				f_restore "${feed}" "${feed_url}" "${tmp_load}" "${etag_rc}"
-				restore_rc="${?}"
-				feed_rc="${restore_rc}"
-			fi
+			f_restore "${feed}" "${feed_url}" "${tmp_load}" "${etag_rc}"
+			restore_rc="${?}"
+			feed_rc="${restore_rc}"
 		fi
 	fi
 
@@ -1650,29 +1641,37 @@ f_down() {
 	fi
 
 	# prepare local/remote allowlist
+	# the local allowlist is always read as is, only the remote part is backed up and restored
 	#
 	if [ "${feed%.*}" = "allowlist" ] && [ ! -f "${tmp_allow}" ]; then
 		"${ban_catcmd}" "${ban_allowlist}" 2>>"${ban_errorlog}" >"${tmp_allow}"
 		feed_rc="${?}"
-		for feed_url in ${ban_allowurl}; do
-			if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${feed_url}" 2>>"${ban_errorlog}"; then
-				if [ -s "${tmp_load}" ]; then
-					"${ban_catcmd}" "${tmp_load}" 2>>"${ban_errorlog}" >>"${tmp_allow}"
-					feed_rc="${?}"
+		"${ban_rmcmd}" -f "${ban_backupdir}/banIP.allowlist.gz"
+		if [ -n "${ban_allowurl}" ]; then
+			if [ "${ban_action}" = "reload" ] || ! f_restore "allowlist.remote" "-" "${tmp_allow}.remote"; then
+				remote_rc="0"
+				: >"${tmp_allow}.remote"
+				for allow_url in ${ban_allowurl}; do
+					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${allow_url}" 2>>"${ban_errorlog}"; then
+						[ -s "${tmp_load}" ] && "${ban_catcmd}" "${tmp_load}" 2>>"${ban_errorlog}" >>"${tmp_allow}.remote"
+					else
+						f_log "info" "download for remote allowlist '${allow_url}' failed"
+						remote_rc="4"
+						break
+					fi
+				done
+				if [ "${remote_rc}" = "0" ]; then
+					f_backup "allowlist.remote" "${tmp_allow}.remote" ||
+						"${ban_rmcmd}" -f "${ban_backupdir}/banIP.allowlist.remote.gz"
+				else
+					f_restore "allowlist.remote" "-" "${tmp_allow}.remote" "${remote_rc}"
 				fi
-			else
-				f_log "info" "download for feed '${feed%.*}' failed"
-				feed_rc="4"
-				break
 			fi
-		done
-
-		if [ "${feed_rc}" = "0" ]; then
-			f_backup "allowlist" "${tmp_allow}"
-		elif [ -z "${restore_rc}" ] && [ "${feed_rc}" != "0" ]; then
-			f_restore "allowlist" "-" "${tmp_allow}" "${feed_rc}"
+			"${ban_catcmd}" "${tmp_allow}.remote" 2>>"${ban_errorlog}" >>"${tmp_allow}"
+			"${ban_rmcmd}" -f "${tmp_allow}.remote" "${tmp_load}"
+		else
+			"${ban_rmcmd}" -f "${ban_backupdir}/banIP.allowlist.remote.gz"
 		fi
-		feed_rc="${?}"
 	fi
 
 	# handle local feeds
