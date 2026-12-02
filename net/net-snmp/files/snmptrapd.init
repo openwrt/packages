@@ -97,6 +97,14 @@ snmptrapd_v3_add() {
 
 	echo "createUser $user" >> "$CONFIGFILE"
 	echo "authUser $access $username $level" >> "$CONFIGFILE"
+
+	# anyone knowing the username can send as a noauth user, so it does not
+	# open the port on its own
+	if [ "$level" = "noauth" ]; then
+		echo "section '$cfg' user '$username' is noAuthNoPriv, it does not open the firewall port"
+	else
+		SNMPTRAPD_AUTH_USERS=1
+	fi
 }
 
 snmptrapd_configure_logging() {
@@ -126,12 +134,35 @@ snmptrapd_configure_logging() {
 	SNMPTRAPD_LOGGING=1
 }
 
+snmptrapd_setup_fw_rules() {
+	local net="$1"
+	local zone
+
+	zone=$(fw3 -q network "$net" 2>/dev/null)
+
+	local handled_zone
+	for handled_zone in $HANDLED_SNMPTRAPD_ZONES; do
+		[ "$handled_zone" = "$zone" ] && return
+	done
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string src "$zone"
+	json_add_string proto udp
+	json_add_string dest_port 162
+	json_add_string target ACCEPT
+	json_close_object
+
+	HANDLED_SNMPTRAPD_ZONES="$HANDLED_SNMPTRAPD_ZONES $zone"
+}
+
 start_service() {
 	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
 
 	config_load snmpd
 
 	(umask 077; : > "$CONFIGFILE")
+	SNMPTRAPD_AUTH_USERS=0
 	config_foreach snmptrapd_v3_add snmptrapd_v3
 
 	procd_open_instance
@@ -143,11 +174,24 @@ start_service() {
 	procd_set_param respawn
 	procd_set_param file /etc/config/snmpd
 
+	# only open the port for authenticated users
+	if [ "$SNMPTRAPD_AUTH_USERS" -eq 1 ]; then
+		procd_open_data
+
+		json_add_array firewall
+		config_list_foreach general network snmptrapd_setup_fw_rules
+		json_close_array
+
+		procd_close_data
+	fi
+
 	procd_close_instance
 }
 
 service_stopped() {
+	[ -f "$CONFIGFILE" ] || return
 	rm -f "$CONFIGFILE"
+	procd_set_config_changed firewall
 }
 
 reload_service() {
@@ -156,4 +200,8 @@ reload_service() {
 
 service_triggers() {
 	procd_add_reload_trigger 'snmpd'
+}
+
+service_started() {
+	procd_set_config_changed firewall
 }
