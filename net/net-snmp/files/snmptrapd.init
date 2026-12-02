@@ -5,11 +5,120 @@ START=50
 USE_PROCD=1
 PROG="/usr/sbin/snmptrapd"
 
+CONFIGFILE="/var/run/snmptrapd.conf"
+
+snmptrapd_v3_add() {
+	local cfg="$1"
+
+	local username
+	local security_level
+	local auth_type
+	local auth_pass
+	local privacy_type
+	local privacy_pass
+	local engineid
+	local access
+	local level
+	local user
+
+	config_get username "$cfg" username
+	[ -n "$username" ] || {
+		echo "skipping section '$cfg' 'username' missing"
+		return 0
+	}
+
+	config_get auth_type "$cfg" auth_type
+	config_get auth_pass "$cfg" auth_pass
+	config_get privacy_type "$cfg" privacy_type
+	config_get privacy_pass "$cfg" privacy_pass
+	config_get engineid "$cfg" engineid
+	config_get access "$cfg" access "log,execute,net"
+
+	config_get security_level "$cfg" security_level
+	# derive security level for sections without 'security_level'
+	if [ -z "$security_level" ]; then
+		if [ -z "$auth_pass" ]; then
+			security_level="noAuthNoPriv"
+		elif [ -n "$privacy_type" ] && [ -n "$privacy_pass" ]; then
+			security_level="authPriv"
+		else
+			security_level="authNoPriv"
+		fi
+	fi
+
+	user="$username"
+
+	case "$security_level" in
+	noAuthNoPriv)
+		level="noauth"
+		;;
+	authNoPriv|authPriv)
+		[ -z "$auth_type" ] && {
+			echo "skipping section '$cfg' 'auth_type' missing"
+			return 0
+		}
+		[ "${#auth_pass}" -lt 8 ] && {
+			echo "skipping section '$cfg' 'auth_pass' requires a min length of 8"
+			return 0
+		}
+		user="$user $auth_type \"$auth_pass\""
+		level="auth"
+		;;
+	*)
+		echo "skipping section '$cfg' wrong 'security_level=$security_level' configured"
+		return 0
+		;;
+	esac
+
+	if [ "$security_level" = "authPriv" ]; then
+		[ -z "$privacy_type" ] && {
+			echo "skipping section '$cfg' 'privacy_type' missing"
+			return 0
+		}
+		[ "${#privacy_pass}" -lt 8 ] && {
+			echo "skipping section '$cfg' 'privacy_pass' requires a min length of 8"
+			return 0
+		}
+		user="$user $privacy_type \"$privacy_pass\""
+		level="priv"
+	fi
+
+	# traps need the sender's engine ID, informs use snmptrapd's own
+	[ -n "$engineid" ] && user="-e $engineid $user"
+
+	echo "createUser $user" >> "$CONFIGFILE"
+	echo "authUser $access $username $level" >> "$CONFIGFILE"
+}
+
 start_service() {
+	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
+
+	config_load snmpd
+
+	config_get_bool snmptrapd_enabled general enabled 1
+	[ "$snmptrapd_enabled" -eq 0 ] && return
+
+	touch "$CONFIGFILE"
+	chmod 600 "$CONFIGFILE"
+	config_foreach snmptrapd_v3_add snmptrapd_v3
+
 	procd_open_instance
 
-	procd_set_param command $PROG -Lf /dev/null -f
+	procd_set_param command $PROG -Lf /dev/null -f -c "$CONFIGFILE"
 	procd_set_param respawn
+	procd_set_param file /etc/config/snmpd
 
 	procd_close_instance
+}
+
+service_stopped() {
+	rm -f "$CONFIGFILE"
+}
+
+reload_service() {
+	restart
+}
+
+service_triggers() {
+	procd_add_reload_trigger 'snmpd'
 }
