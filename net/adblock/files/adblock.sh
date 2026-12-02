@@ -58,6 +58,7 @@ adb_pidfile="${adb_rundir}/adblock.pid"
 adb_rtfile="${adb_rundir}/adblock.runtime.json"
 adb_etaglock="${adb_rundir}/adblock.etag.lock"
 adb_allowlist="/etc/adblock/adblock.allowlist"
+adb_allowurl=""
 adb_blocklist="/etc/adblock/adblock.blocklist"
 adb_mailservice="/etc/adblock/adblock.mail"
 adb_dnsfile="adb_list.overall"
@@ -1165,7 +1166,7 @@ f_urlhost() {
 # backup/restore/remove blocklists
 #
 f_list() {
-	local file files item array safe_url safe_ips safe_cname safe_domains ip out_rc file_name name
+	local file files item array safe_url safe_ips safe_cname safe_domains ip out_rc file_name name allow_url allow_rc
 	local mode="${1}" src_name="${2:-"${src_name}"}" in_rc="${src_rc:-0}" use_cname="0"
 
 	case "${mode}" in
@@ -1177,35 +1178,49 @@ f_list() {
 				file_name="${adb_tmpfile}.${src_name}"
 				f_chkdom local 1 <"${adb_blocklist}" >"${adb_tmpdir}/tmp.raw.${src_name}"
 				if [ "${adb_tld}" = "1" ]; then
-					if [ -s "${adb_tmpdir}/tmp.rem.allowlist" ]; then
-						"${adb_awkcmd}" '
-									NR==FNR { member[$1]; next }
-									!($1 in member) {
-										n = split($1, seg, ".")
-										for (f = n; f > 1; f--) printf "%s.", seg[f]
-										print seg[1]
-									}
-								' "${adb_tmpdir}/tmp.rem.allowlist" "${adb_tmpdir}/tmp.raw.${src_name}"
-					else
-						"${adb_awkcmd}" 'BEGIN{FS="."}NF==2{print $2"."$1;next}NF==3{print $3"."$2"."$1;next}{for(f=NF;f>1;f--)printf "%s.",$f;print $1}' "${adb_tmpdir}/tmp.raw.${src_name}"
-					fi | "${adb_sortcmd}" ${adb_srtopts} -u >"${file_name}"
-					out_rc="${?}"
+					"${adb_awkcmd}" 'BEGIN{FS="."}NF==2{print $2"."$1;next}NF==3{print $3"."$2"."$1;next}{for(f=NF;f>1;f--)printf "%s.",$f;print $1}' "${adb_tmpdir}/tmp.raw.${src_name}" |
+						"${adb_sortcmd}" ${adb_srtopts} -u >"${file_name}" 2>>"${adb_errorlog}"
 				else
-					if [ -s "${adb_tmpdir}/tmp.rem.allowlist" ]; then
-						"${adb_awkcmd}" 'NR==FNR{member[$1];next}!($1 in member)' "${adb_tmpdir}/tmp.rem.allowlist" "${adb_tmpdir}/tmp.raw.${src_name}" |
-							"${adb_sortcmd}" ${adb_srtopts} -u >"${file_name}" 2>>"${adb_errorlog}"
-					else
-						"${adb_sortcmd}" ${adb_srtopts} -u "${adb_tmpdir}/tmp.raw.${src_name}" 2>>"${adb_errorlog}" >"${file_name}"
-					fi
-					out_rc="${?}"
+					"${adb_sortcmd}" ${adb_srtopts} -u "${adb_tmpdir}/tmp.raw.${src_name}" 2>>"${adb_errorlog}" >"${file_name}"
 				fi
+				out_rc="${?}"
 			fi
 			;;
 		"allowlist")
-			if [ -f "${adb_allowlist}" ] && [ "${adb_dnsallow}" = "1" ]; then
+			if { [ -f "${adb_allowlist}" ] || [ -n "${adb_allowurl}" ]; } && [ "${adb_dnsallow}" = "1" ]; then
 				file_name="${adb_tmpdir}/tmp.raw.${src_name}"
-				[ "${adb_lookupdomain}" != "localhost" ] && { printf '%s\n' "${adb_lookupdomain}" | f_chkdom allow 1; } >"${file_name}"
-				f_chkdom allow 1 <"${adb_allowlist}" >>"${file_name}"
+				: >"${file_name}"
+				[ "${adb_lookupdomain}" != "localhost" ] && { printf '%s\n' "${adb_lookupdomain}" | f_chkdom allow 1; } >>"${file_name}"
+				[ -f "${adb_allowlist}" ] && f_chkdom allow 1 <"${adb_allowlist}" >>"${file_name}"
+
+				# remote allowlists, only the remote part is backed up and restored after a download error
+				#
+				if [ -n "${adb_allowurl}" ]; then
+					allow_rc="0"
+					: >"${adb_tmpdir}/tmp.raw.allowurl"
+					for allow_url in ${adb_allowurl}; do
+						f_urlhost "${allow_url}" >>"${file_name}"
+						if "${adb_fetchcmd}" ${adb_fetchparm} "${adb_tmpdir}/tmp.load.allowurl" "${allow_url}" 2>>"${adb_errorlog}"; then
+							f_chkdom allow 1 <"${adb_tmpdir}/tmp.load.allowurl" >>"${adb_tmpdir}/tmp.raw.allowurl"
+						else
+							f_log "info" "download of remote allowlist failed, url: ${allow_url}"
+							allow_rc="4"
+						fi
+						"${adb_rmcmd}" -f "${adb_tmpdir}/tmp.load.allowurl"
+					done
+					if [ "${allow_rc}" = "0" ]; then
+						if [ -s "${adb_tmpdir}/tmp.raw.allowurl" ]; then
+							"${adb_gzipcmd}" -cf "${adb_tmpdir}/tmp.raw.allowurl" >"${adb_backupdir}/adblock.allowurl.gz"
+						else
+							"${adb_rmcmd}" -f "${adb_backupdir}/adblock.allowurl.gz"
+						fi
+					elif [ -s "${adb_backupdir}/adblock.allowurl.gz" ]; then
+						"${adb_zcatcmd}" "${adb_backupdir}/adblock.allowurl.gz" >"${adb_tmpdir}/tmp.raw.allowurl"
+						f_log "info" "remote allowlist restored from backup"
+					fi
+					"${adb_catcmd}" "${adb_tmpdir}/tmp.raw.allowurl" >>"${file_name}"
+					"${adb_rmcmd}" -f "${adb_tmpdir}/tmp.raw.allowurl"
+				fi
 				"${adb_catcmd}" "${file_name}" >"${adb_tmpdir}/tmp.rem.${src_name}"
 				f_dnsallow "${file_name}" >"${adb_tmpdir}/tmp.add.${src_name}"
 				out_rc="${?}"
@@ -1375,6 +1390,7 @@ f_list() {
 		if [ "${adb_safesearch}" = "1" ] && [ "${adb_dnssafesearch}" = "1" ]; then
 			files="${files} ! -name safesearch.google.gz"
 		fi
+		[ -n "${adb_allowurl}" ] && files="${files} ! -name adblock.allowurl.gz"
 		"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f -name '*.gz' ${files} -print0 2>>"${adb_errorlog}" | "${adb_xargscmd}" -0r "${adb_rmcmd}" -f
 
 		# merge files
@@ -1392,8 +1408,23 @@ f_list() {
 	"final")
 		src_name=""
 		file_name="${adb_finaldir}/${adb_dnsfile}"
-		[ -s "${adb_tmpdir}/tmp.add.allowlist" ] &&
-			"${adb_sortcmd}" ${adb_srtopts} -u "${adb_tmpdir}/tmp.add.allowlist" -o "${adb_tmpdir}/tmp.add.allowlist"
+		# rebuild the dns allow entries, drop allowlisted domains that are already covered by an allowlisted parent domain
+		#
+		if [ -s "${adb_tmpdir}/tmp.rem.allowlist" ]; then
+			"${adb_awkcmd}" '
+				NR == FNR { allow[$0]; next }
+				!($0 in seen) {
+					seen[$0]
+					dom = $0
+					while ((pos = index(dom, ".")) > 0) {
+						dom = substr(dom, pos + 1)
+						if (dom in allow) next
+					}
+					print
+				}
+			' "${adb_tmpdir}/tmp.rem.allowlist" "${adb_tmpdir}/tmp.rem.allowlist" |
+				"${adb_sortcmd}" ${adb_srtopts} -u | f_dnsallow >"${adb_tmpdir}/tmp.add.allowlist"
+		fi
 		{
 			[ -n "${adb_dnsheader}" ] && printf '%b' "${adb_dnsheader}"
 			[ -s "${adb_tmpdir}/tmp.add.allowlist" ] && "${adb_catcmd}" "${adb_tmpdir}/tmp.add.allowlist"
@@ -1418,6 +1449,33 @@ f_list() {
 
 	f_log "debug" "f_list   ::: name: ${src_name:-"-"}, mode: ${mode}, cnt: ${adb_cnt}, in_rc: ${in_rc}, out_rc: ${out_rc}"
 	return "${out_rc}"
+}
+
+# drop allowlisted (sub-) domains without top level domain compression
+#
+f_allow() {
+	local cnt_allow source="${1}" temp_allow="${1}.allow" allow="${adb_tmpdir}/tmp.rem.allowlist"
+
+	[ -s "${allow}" ] || return 0
+	if "${adb_awkcmd}" -v allow="${allow}" '
+		BEGIN { while ((getline line <allow) > 0) del[line] }
+		{
+			if ($0 in del) next
+			dom = $0
+			while ((pos = index(dom, ".")) > 0) {
+				dom = substr(dom, pos + 1)
+				if (dom in del) next
+			}
+			print
+		}
+	' "${source}" >"${temp_allow}"; then
+		"${adb_mvcmd}" -f "${temp_allow}" "${source}"
+		[ "${adb_debug}" = "1" ] && cnt_allow="$(f_count allow "${source}" "var")"
+	else
+		"${adb_rmcmd}" -f "${temp_allow}"
+	fi
+
+	f_log "debug" "f_allow  ::: name: -, cnt: ${adb_cnt:-"-"}, cnt_allow: ${cnt_allow:-"-"}"
 }
 
 # top level domain compression
@@ -1868,7 +1926,7 @@ f_log() {
 #
 f_main() {
 	local src_name src_domain src_rset src_url src_cat src_item src_list src_entries src_suffix src_rc entry cnt
-	local src_tmpcat src_tmparchive src_tmpload src_tmprmfile src_tmpfile rm_file seen_domains feed_restore map_domain
+	local src_tmpcat src_tmparchive src_tmpload src_tmprmfile src_tmpfile rm_file seen_domains feed_restore map_domain tld_mode
 
 	# allow- and blocklist preparation
 	#
@@ -1929,6 +1987,17 @@ f_main() {
 			printf '%s\n' "${map_domain}" | f_dnsallow >>"${adb_tmpdir}/tmp.add.allowlist"
 			printf '%s\n' "${map_domain}" >>"${adb_tmpdir}/tmp.rem.allowlist"
 		fi
+	fi
+
+	# remove the feed backups after a change of the tld mode, as the backups are stored in the format of the former mode
+	#
+	if [ -d "${adb_backupdir}" ]; then
+		tld_mode="$("${adb_catcmd}" "${adb_backupdir}/adblock.tld" 2>/dev/null)"
+		if [ -n "${tld_mode}" ] && [ "${tld_mode}" != "${adb_tld}" ]; then
+			"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f -name 'adb_list.*.gz' -exec "${adb_rmcmd}" -f {} +
+			f_log "info" "tld mode changed, feed backups removed"
+		fi
+		[ "${tld_mode}" != "${adb_tld}" ] && printf '%s\n' "${adb_tld}" >"${adb_backupdir}/adblock.tld"
 	fi
 
 	# main loop
@@ -2140,10 +2209,14 @@ f_main() {
 	#
 	[ "${adb_action}" = "reload" ] && f_etag "${adb_feed}" "" "" "" "sweep"
 
-	# tld compression and dns restart
+	# tld compression resp. allowlist filter and dns restart
 	#
 	if f_list merge && [ -s "${adb_tmpdir}/${adb_dnsfile}" ]; then
-		[ "${adb_tld}" = "1" ] && f_tld "${adb_tmpdir}/${adb_dnsfile}"
+		if [ "${adb_tld}" = "1" ]; then
+			f_tld "${adb_tmpdir}/${adb_dnsfile}"
+		else
+			f_allow "${adb_tmpdir}/${adb_dnsfile}"
+		fi
 		f_list final
 	else
 		printf '%b' "${adb_dnsheader}" >"${adb_finaldir}/${adb_dnsfile}"

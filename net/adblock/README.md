@@ -97,7 +97,8 @@ Support of the following fully pre-configured domain blocklist feeds (free for p
 * Provides a `DNS Blocklist Shift`, where the generated final DNS blocklist is moved to the backup directory and only a soft link to this file is set in memory. As long as your backup directory is located on an external drive, you should activate this option to save valuable RAM.
 * Feed parsing by a very fast & secure domain validator, all domain rules and feed information are placed in an external JSON file (`/etc/adblock/adblock.feeds`)
 * Overall duplicate removal in generated blocklist file `adb_list.overall`
-* Additional local allowlist for manual overrides, located in `/etc/adblock/adblock.allowlist`
+* Additional local allowlist for manual overrides, located in `/etc/adblock/adblock.allowlist`, an allowlisted domain also covers all its subdomains (e.g. `example.com` allows `ads.example.com` as well)
+* Optional remote allowlists (`adb_allowurl`), plain domain lists merged with the local allowlist. The remote part is backed up and used again if a download fails, the remote entries apply in jail mode as well. A suitable list for the hagezi feeds is the hagezi referral allowlist (`https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/whitelist-referral-onlydomains.txt`), it only allows affiliate and tracking redirect domains
 * Additional local blocklist for manual overrides, located in `/etc/adblock/adblock.blocklist`
 * Implements firewall‑based DNS Control to force DNS interfaces/ports and to redirect to external unfiltered/filtered DNS server
 * Includes firewall‑based Remote DNS Allow, a CGI-Interface to allow certain MACs temporary bypass the local adblock DNS
@@ -212,6 +213,7 @@ The `report` sub-command accepts an output mode: `cli` (default, human-readable 
 | adb_mailsender       | no-reply@adblock                   | sender address for adblock notification E-Mails                                                    |
 | adb_mailtopic        | adblock notification               | topic for adblock notification E-Mails                                                             |
 | adb_mailprofile      | adb_notify                         | mail profile used in `msmtp` for adblock notification E-Mails                                      |
+| adb_allowurl         | -, not set                         | list of remote allowlist URLs (plain domain lists), merged with the local allowlist                |
 | adb_jail             | 0                                  | jail mode - only domains on the allowlist are permitted, all other DNS requests are rejected       |
 | adb_nftforce         | 0, disabled                        | redirect all local DNS queries from specified LAN zones to the local DNS resolver                  |
 | adb_nftdevforce      | -, not set                         | firewall LAN Devices/VLANs that should be forced locally                                           |
