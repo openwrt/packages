@@ -99,6 +99,33 @@ snmptrapd_v3_add() {
 	echo "authUser $access $username $level" >> "$CONFIGFILE"
 }
 
+snmptrapd_configure_logging() {
+	local cfg="$1"
+	local log_syslog
+	local log_syslog_facility
+	local log_file
+	local log_file_priority
+
+	config_get_bool log_syslog "$cfg" log_syslog 0
+
+	if [ "$log_syslog" -eq 1 ]; then
+		config_get log_syslog_facility "$cfg" log_syslog_facility "d"
+		procd_append_param command -Ls "${log_syslog_facility}"
+	fi
+
+	config_get log_file "$cfg" log_file
+
+	if [ -n "$log_file" ]; then
+		config_get log_file_priority "$cfg" log_file_priority "i"
+		mkdir -p "$(dirname "${log_file}")"
+		procd_append_param command -LF "${log_file_priority} ${log_file}"
+	fi
+
+	[ "$log_syslog" -eq 0 ] && [ -z "$log_file" ] && return
+
+	SNMPTRAPD_LOGGING=1
+}
+
 start_service() {
 	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
 
@@ -109,7 +136,10 @@ start_service() {
 
 	procd_open_instance
 
-	procd_set_param command $PROG -Lf /dev/null -f -c "$CONFIGFILE"
+	procd_set_param command $PROG -f -c "$CONFIGFILE"
+	SNMPTRAPD_LOGGING=0
+	config_foreach snmptrapd_configure_logging snmptrapd_logging
+	[ "$SNMPTRAPD_LOGGING" -eq 1 ] || procd_append_param command -Lf /dev/null
 	procd_set_param respawn
 	procd_set_param file /etc/config/snmpd
 
