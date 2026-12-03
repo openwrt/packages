@@ -191,10 +191,10 @@ function queue_writes(st, writes, now) {
 		if (!d)
 			continue;
 
-		// Anybody on an observed segment can put a frame on the wire that
-		// reads as a DNS answer, so what a set learns is bounded - see
-		// dedupe.uc. Counted per policy, both families together, and said
-		// once per set and poll interval.
+		// snoop cannot tell a forged answer the router passes on from a
+		// real one, so what a set learns is bounded - see dedupe.uc.
+		// Counted per policy, both families together, and said once per
+		// set and poll interval.
 		if (d == 'full') {
 			let pname = substr(w.set, 3);
 
@@ -750,13 +750,17 @@ function run() {
 		state.cfg.policies = f.policies;
 		state.matcher = match_compile(state.cfg.policies);
 
+		// The new rendering goes in before the fill: a fill refused because
+		// the table is gone has ensure_table() re-create it from
+		// state.nft.setup, and that has to carry the new file contents, not
+		// the ones read at start or by the previous refresh.
 		if (state.cfg.global.enabled) {
 			let n = nft_compile(state.cfg.policies, state.opts);
 
+			state.nft = n;
+
 			if (length(n.fill) && !nft_pipe(n.fill, 'refresh'))
 				ensure_table(wq);
-
-			state.nft = n;
 		}
 
 		stats.files = { count: f.files, entries: f.entries,
@@ -998,9 +1002,19 @@ function run() {
 			// Each handler closes over its own socket; binding the loop
 			// variable would leave them all reading the last one opened.
 			uloop.handle(sock, () => {
-				let frame, fresh = 0;
+				let frame, fresh = 0, from = {};
 
-				while ((frame = sock.recv(RECV_LEN, socket.MSG_DONTWAIT)) != null) {
+				while ((frame = sock.recv(RECV_LEN, socket.MSG_DONTWAIT, from)) != null) {
+					// Every answer a client gets crosses the device on its
+					// way out of the router - from the router's own resolver
+					// or forwarded from another one. A frame that came in
+					// was sent by a host on the segment, and anybody there
+					// can make one look like an answer.
+					if (from.packet_type != socket.PACKET_OUTGOING) {
+						stats.drops.inbound = (stats.drops.inbound ?? 0) + 1;
+						continue;
+					}
+
 					let v = observe(frame, state.matcher);
 
 					if (v.drop != null) {
