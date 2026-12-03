@@ -13,6 +13,11 @@ WORK_DIR=/tmp/librespeed-test
 STATE_DIR=/tmp/librespeed
 CRONTAB=/etc/crontabs/root
 
+refresh_pid=""
+# What the runs of this test write in the state directory. The live files
+# are put back at the end.
+KEPT="state.json result.json servers.json servers.json.src server-choice"
+
 fail() { echo "FAIL: $1"; exit 1; }
 
 # expect RC ERE WHAT CMD...: CMD exits RC and prints a line matching ERE.
@@ -72,7 +77,10 @@ test_args() {
 # against a closed port.
 setup() {
 	mkdir -p "$WORK_DIR/bin" "$WORK_DIR/uci" "$STATE_DIR/failed"
-	cp "$STATE_DIR/state.json" "$WORK_DIR/" 2>/dev/null
+	mkdir -p "$WORK_DIR/kept"
+	for kept in $KEPT; do
+		cp "$STATE_DIR/$kept" "$WORK_DIR/kept/" 2>/dev/null
+	done
 	cat > "$WORK_DIR/bin/ubus" <<-EOF
 	#!/bin/sh
 	if [ -e $WORK_DIR/grab ]; then
@@ -138,12 +146,25 @@ cleanup() {
 		call stop > /dev/null
 		wait_unlocked
 	fi
+	# The runs of test_refresh are copies that stop does not find. One ends
+	# when signalled, and the refresh once its fetch stub is let go and the
+	# lock the test may hold is free.
+	exec 7>&-
+	rm -f "$WORK_DIR/fetch"
+	if [ -n "$refresh_pid" ]; then
+		kill "$refresh_pid" 2>/dev/null
+		wait "$refresh_pid" 2>/dev/null
+	fi
+	# A refresh ignores the signals a run ignores once it has its result.
+	settled 0 || kill -9 $(pgrep -f "$WORK_DIR/run") 2>/dev/null
 	uci revert librespeed
 	resync
 	sort -u "$WORK_DIR/planted" 2>/dev/null | while read -r name; do
 		rm -f "$STATE_DIR/failed/$name"
 	done
-	mv "$WORK_DIR/state.json" "$STATE_DIR/" 2>/dev/null || rm -f "$STATE_DIR/state.json"
+	for kept in $KEPT; do
+		mv "$WORK_DIR/kept/$kept" "$STATE_DIR/" 2>/dev/null || rm -f "$STATE_DIR/$kept"
+	done
 	rm -rf "$WORK_DIR"
 }
 
@@ -416,6 +437,141 @@ test_lock() {
 		fail "a skipped run wrote state.json"
 }
 
+# settled N: until at most N processes of the runner's copy are left, 10 s.
+settled() {
+	local waited=0
+
+	while [ "$(pgrep -f "$WORK_DIR/run" | wc -l)" -gt "$1" ]; do
+		[ "$waited" -lt 10 ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
+# cache: the server cache as "LIST SOURCE CHOICE", the choice without its time.
+cache() {
+	local choice
+
+	read -r choice < "$STATE_DIR/server-choice" 2>/dev/null
+	echo "$(cat "$STATE_DIR/servers.json" 2>/dev/null) $(cat "$STATE_DIR/servers.json.src" 2>/dev/null) ${choice#* }"
+}
+
+# refresh_run: a run of the runner's copy with the stubs of test_refresh.
+refresh_run() {
+	PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci-done" sh "$WORK_DIR/run" lsdone
+}
+
+# refresh_started: a run in the background, until its fetch stub was called
+# and the run itself has ended.
+refresh_started() {
+	local waited=0
+
+	rm -f "$WORK_DIR/fetching"
+	touch "$WORK_DIR/fetch"
+	# Not through refresh_run: its pid would be that of a shell around it.
+	PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci-done" sh "$WORK_DIR/run" lsdone &
+	refresh_pid=$!
+	while [ ! -e "$WORK_DIR/fetching" ] && [ "$waited" -lt 10 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	[ -e "$WORK_DIR/fetching" ] ||
+		fail "a run with a result did not fetch the server list: $(cat "$STATE_DIR/state.json" 2>/dev/null)"
+	settled 1 && ! kill -0 "$refresh_pid" 2>/dev/null ||
+		fail "the run did not end before its server list was fetched"
+	wait "$refresh_pid" || fail "a run with a result failed"
+	refresh_pid=""
+}
+
+# The server list is fetched after the run has ended: the lock is free,
+# status says not running, and a second run is not refused and leaves the
+# refresh to the first. A fetch that fails leaves the list as it was and only
+# notes the server used. One that succeeds puts the list, its source and the
+# choice in place under the measurement lock, so not while a run holds it,
+# and the next run uses them.
+# The runs are a copy of the runner whose client is a stub that reports at
+# once, with the history off. The fetch stub notes each call, holds the first
+# one while $WORK_DIR/fetch exists and then fails, or writes a list when
+# $WORK_DIR/fetched exists.
+test_refresh() {
+	local old='[{"id":99,"name":"lsold"},{"id":5,"name":"lsdone"}]' new='[{"id":7,"name":"lsdone"}]' waited=0
+
+	echo "== test_refresh"
+	fixture lsdone:up:dhcp:eth9:eth9
+	mkdir -p "$WORK_DIR/uci-done"
+	: > "$WORK_DIR/uci-done/network"
+	cat > "$WORK_DIR/uci-done/librespeed" <<-'EOF'
+	config librespeed 'main'
+		option server_list 'http://127.0.0.1:1/'
+
+	config librespeed 'history'
+		option enabled '0'
+	EOF
+	cat > "$WORK_DIR/bin/librespeed-cli" <<-EOF
+	#!/bin/sh
+	case "\$*" in *--help*) exit 0 ;; esac
+	echo "\$*" > $WORK_DIR/client
+	echo '[{"timestamp":"2026-01-01T00:00:00Z","server":{"name":"lsdone","url":"http://127.0.0.1:1/"},"client":{"ip":"192.0.2.1"},"ping":1,"jitter":1,"download":1,"upload":1,"bytes_sent":1,"bytes_received":1,"share":""}]'
+	EOF
+	cat > "$WORK_DIR/bin/uclient-fetch" <<-EOF
+	#!/bin/sh
+	echo "\$*" >> $WORK_DIR/fetching
+	[ "\$(wc -l < $WORK_DIR/fetching)" = 1 ] || exit 1
+	while [ -e $WORK_DIR/fetch ]; do sleep 1; done
+	[ -e $WORK_DIR/fetched ] || exit 1
+	while [ "\$1" != -O ]; do shift; done
+	echo '$new' > "\$2"
+	EOF
+	chmod +x "$WORK_DIR/bin/librespeed-cli" "$WORK_DIR/bin/uclient-fetch"
+	sed "s#^CLI=.*#CLI=$WORK_DIR/bin/librespeed-cli#" "$RUN" > "$WORK_DIR/run"
+	[ "$(sed -n 's/^CLI=//p' "$WORK_DIR/run")" = "$WORK_DIR/bin/librespeed-cli" ] ||
+		fail "the runner does not name its client in a CLI= line"
+	# A cache of another list, which a run does not use and refreshes.
+	echo "$old" > "$STATE_DIR/servers.json"
+	echo http://127.0.0.1:2/ > "$STATE_DIR/servers.json.src"
+	echo "$(date +%s) 99" > "$STATE_DIR/server-choice"
+
+	refresh_started
+	flock -n /var/lock/librespeed.lock true ||
+		fail "the lock is held while the server list is fetched"
+	[ "$(status | jsonfilter -e @.running)" = false ] ||
+		fail "status says running while the server list is fetched"
+	refresh_run || fail "a run was refused or failed while the server list is fetched"
+	settled 1 || fail "the second run's refresh did not end"
+	[ "$(wc -l < "$WORK_DIR/fetching")" = 1 ] ||
+		fail "two runs fetched the server list at the same time"
+	rm -f "$WORK_DIR/fetch"
+	settled 0 || fail "the refresh did not end"
+	[ "$(cache)" = "$old http://127.0.0.1:2/ 5" ] ||
+		fail "a fetch that failed did not keep the list and note the server used: $(cache)"
+	[ "$(jsonfilter -i "$STATE_DIR/result.json" -e @.interface)" = lsdone ] ||
+		fail "a run with a result did not record it"
+
+	touch "$WORK_DIR/fetched"
+	refresh_started
+	exec 7>/var/lock/librespeed.lock
+	flock -n 7 || fail "the lock is held while the server list is fetched"
+	rm -f "$WORK_DIR/fetch"
+	while pgrep -f "$WORK_DIR/bin/uclient-fetch" > /dev/null && [ "$waited" -lt 10 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	sleep 2
+	[ "$(cache)" = "$old http://127.0.0.1:2/ 5" ] ||
+		fail "the cache changed while a run held the lock: $(cache)"
+	exec 7>&-
+	settled 0 || fail "the refresh did not end"
+	[ "$(cache)" = "$new http://127.0.0.1:1/ 7" ] ||
+		fail "a fetched list is not in the cache with its source and choice: $(cache)"
+
+	rm -f "$WORK_DIR/fetching"
+	refresh_run || fail "a run with a cache failed"
+	grep -- "--server 7 --local-json $STATE_DIR/servers.json" "$WORK_DIR/client" ||
+		fail "a run did not use the cache: $(cat "$WORK_DIR/client")"
+	settled 0 && [ ! -e "$WORK_DIR/fetching" ] || fail "a run with a fresh cache fetched the list"
+	rm -f "$WORK_DIR/bin/librespeed-cli" "$WORK_DIR/bin/uclient-fetch"
+}
+
 # row INTERFACE ENABLED INTERVAL [DAYS [HOURS]]: a schedule row.
 row() {
 	local section
@@ -560,6 +716,52 @@ test_history() {
 		fail "an aggregate archived before was split or archived again"
 }
 
+# history_reply ARGS: the plugin's history for the JSON ARGS, as
+# "COUNT NEWEST whole|truncated".
+history_reply() {
+	P=$PLUGIN A="$1" ucode -e 'const r = loadfile(getenv("P"))().librespeed.history.call({ args: json(getenv("A")) });
+		const n = length(r.entries);
+		printf("%d %d %s\n", n, n ? r.entries[n - 1].epoch : 0, r.truncated ? "truncated" : "whole");'
+}
+
+# A history too big for one ubus message is answered with its newest entries
+# and marked as cut. A limit that fits, and the older part asked for with
+# "to", are answered whole.
+test_history_cap() {
+	local now got
+
+	echo "== test_history_cap"
+	uci set librespeed.history.path="$WORK_DIR/raw.jsonl"
+	uci -q delete librespeed.history.archive_path
+	now=$(date +%s)
+	awk -v now="$now" 'BEGIN {
+		for (i = 5999; i >= 0; i--)
+			printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"id\":1,\"name\":\"A server with a name of some length\",\"url\":\"https://server.example.org/backend/\"},\"download_mbps\":512.34,\"upload_mbps\":48.12,\"ping_ms\":3.21,\"jitter_ms\":0.45}\n", now - i * 900
+	}' > "$WORK_DIR/raw.jsonl"
+	# An entry weighs 276 bytes in the message, and 3739 of them fit.
+	got=$(history_reply '{}')
+	[ "$got" = "3739 $now truncated" ] || fail "a history too big for one reply: $got"
+	[ "$(history_reply '{"limit":100}')" = "100 $now whole" ] ||
+		fail "a limit within a history too big for one reply"
+	[ "$(history_reply "{\"to\":$((now - 5000 * 900))}")" = "1000 $((now - 5000 * 900)) whole" ] ||
+		fail "the older part of a history too big for one reply"
+	# The part that was cut off starts right before the oldest entry kept.
+	[ "$(history_reply "{\"to\":$((now - 3739 * 900))}")" = "2261 $((now - 3739 * 900)) whole" ] ||
+		fail "the part of a history that was cut off"
+
+	# An entry that could not be sent even alone is left out and reported.
+	awk -v now="$now" 'BEGIN {
+		big = sprintf("%1100000s", "")
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now - 1800
+		printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"name\":\"%s\"}}\n", now - 900, big
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now
+	}' > "$WORK_DIR/raw.jsonl"
+	[ "$(history_reply '{}')" = "2 $now truncated" ] ||
+		fail "an entry too big for any reply: $(history_reply '{}')"
+	[ "$(history_reply '{"limit":1}')" = "1 $now whole" ] ||
+		fail "an entry too big for any reply, outside the limit asked for"
+}
+
 status() {
 	P=$PLUGIN ucode -e 'printf("%J\n", loadfile(getenv("P"))().librespeed.status.call({}));'
 }
@@ -601,7 +803,9 @@ test_runs
 test_start
 test_stop
 test_lock
+test_refresh
 test_cron
 test_history
+test_history_cap
 test_status
 echo "librespeed-common: installed files OK"
