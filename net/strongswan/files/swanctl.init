@@ -913,7 +913,7 @@ config_connection() {
 
 	case "$keyexchange" in
 	ike)
-		;;
+		swanctl_xappend2 "version = 0" ;;
 	ikev1)
 		swanctl_xappend2 "version = 1" ;;
 	ikev2)
@@ -1849,7 +1849,7 @@ legacy_config_remote() {
 
 	case "$keyexchange" in
 	ike)
-		;;
+		swanctl_xappend2 "version = 0" ;;
 	ikev1)
 		swanctl_xappend2 "version = 1" ;;
 	ikev2)
