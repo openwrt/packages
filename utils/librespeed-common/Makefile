@@ -9,19 +9,21 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=librespeed-common
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=7
+PKG_RELEASE:=9
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
 
 include $(INCLUDE_DIR)/package.mk
+include ../../lang/golang/golang-values.mk
 
 define Package/librespeed-common
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=LibreSpeed measurement orchestration
-  DEPENDS:=librespeed-cli +rpcd-mod-ucode +jsonfilter +ucode +ucode-mod-fs \
+  DEPENDS:=$(GO_ARCH_DEPENDS):+librespeed-cli @(powerpc||powerpc64):+librespeed-cli-rust \
+	+rpcd-mod-ucode +jsonfilter +ucode +ucode-mod-fs \
 	+ucode-mod-uci +jshn
   PKGARCH:=all
 endef
