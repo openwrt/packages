@@ -8,11 +8,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=django
-PKG_VERSION:=6.0.7
+PKG_VERSION:=6.0.11
 PKG_RELEASE:=1
 
 PYPI_NAME:=django
-PKG_HASH:=2998503fc083124fb58037084bfa00de323c7c743f05f1b4284e77bff0ab8890
+PKG_HASH:=54959d52de552eca94266c7d1ca5eff780245457432b0e8c4b26d43637bbc04e
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>, Peter Stadler <peter.stadler@student.uibk.ac.at>
 PKG_LICENSE:=BSD-3-Clause
