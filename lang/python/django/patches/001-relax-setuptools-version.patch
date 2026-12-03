@@ -1,0 +1,24 @@
+From 8cae7607ee7170a7b8ed8ec2dc21b9e362224669 Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Fri, 4 Dec 2026 08:59:59 +0100
+Subject: [PATCH] Restore the setuptools requirement of Django 6.0.7
+
+Django 6.0.8 raised the build requirement from setuptools 77.0.3 to 83
+as a precaution against a setuptools bug that does not affect Django
+(https://github.com/django/django/pull/21691). OpenWrt 25.12 ships
+setuptools 80.9.0, so put back the old requirement.
+
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+---
+ pyproject.toml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,5 +1,5 @@
+ [build-system]
+-requires = ["setuptools>=83"]
++requires = ["setuptools>=77.0.3"]
+ build-backend = "setuptools.build_meta"
+ 
+ [project]
