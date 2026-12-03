@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=strongswan
 PKG_VERSION:=6.1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://download.strongswan.org/ https://download2.strongswan.org/
@@ -62,6 +62,7 @@ PKG_MOD_AVAILABLE:= \
 	$(if $(CONFIG_STRONGSWAN_INCLUDE_INSECURE),md4,) \
 	md5 \
 	mgf1 \
+	ml \
 	mysql \
 	openssl \
 	pem \
@@ -183,6 +184,7 @@ $(call Package/strongswan/Default)
 	+STRONGSWAN_INCLUDE_INSECURE:strongswan-mod-md4 \
 	+strongswan-mod-md5 \
 	+strongswan-mod-mgf1 \
+	+strongswan-mod-ml \
 	+strongswan-mod-mysql \
 	+strongswan-mod-openssl \
 	+strongswan-mod-pem \
@@ -619,6 +621,7 @@ $(eval $(call BuildPlugin,lookip,enable fast virtual IP lookup and notification,
 $(eval $(call BuildPlugin,md4,MD4 crypto,))
 $(eval $(call BuildPlugin,md5,MD5 crypto,))
 $(eval $(call BuildPlugin,mgf1,MGF1 crypto,))
+$(eval $(call BuildPlugin,ml,ML-KEM key exchange,+strongswan-mod-random +strongswan-mod-sha3))
 $(eval $(call BuildPlugin,mysql,MySQL database interface,+strongswan-mod-sql +PACKAGE_strongswan-mod-mysql:libmysqlclient-r))
 $(eval $(call BuildPlugin,openssl,OpenSSL crypto,+PACKAGE_strongswan-mod-openssl:libopenssl))
 $(eval $(call BuildPlugin,pem,PEM decoding,))
