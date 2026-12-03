@@ -65,6 +65,7 @@ strongswan-mod-lookip|\
 strongswan-mod-md4|\
 strongswan-mod-md5|\
 strongswan-mod-mgf1|\
+strongswan-mod-ml|\
 strongswan-mod-mysql|\
 strongswan-mod-openssl|\
 strongswan-mod-pem|\
