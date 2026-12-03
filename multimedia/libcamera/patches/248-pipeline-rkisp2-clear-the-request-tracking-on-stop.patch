@@ -1,0 +1,70 @@
+From 3d69cea27fb1e273c6a0bfb8bdb3902a8341d1d1 Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Sun, 6 Dec 2026 10:00:15 +0000
+Subject: [PATCH] pipeline: rkisp2: Clear the request tracking on stop
+
+pendingCompleteRequests_ and the sequence sync helper keep their state
+across a stop. The main output buffers cancelled at stop leave their
+entries in pendingCompleteRequests_, so after a restart within the same
+process the first image is matched to a request of the previous run
+and fails the request assertion in ispBufferReady(), and the sync
+helper carries the offsets of the previous run into the new one.
+
+Clear both when the remaining requests are completed at stop, as
+rkisp1 clears its frame information in stopDevice(). The cancelled
+buffers arrive in V4L2 buffer index order, not in queueing order, so
+they cannot consume the entries one by one.
+
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ src/libcamera/pipeline/rkisp2/rkisp2.cpp | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+--- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
++++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
+@@ -200,7 +200,7 @@ public:
+ 	void tryCompleteRequest(Request *request);
+ 	void dropFrameInfo(Request *request);
+ 	void completeFrameInfos();
+-	void flushFrameInfos();
++	void flushRequests();
+ 
+ 	void vicapBufferReady(FrameBuffer *buffer);
+ 	void rawrdBufferReady(FrameBuffer *buffer);
+@@ -918,7 +918,7 @@ void RkISP2CameraData::completeFrameInfo
+ 	}
+ }
+ 
+-void RkISP2CameraData::flushFrameInfos()
++void RkISP2CameraData::flushRequests()
+ {
+ 	while (!frameInfos_.empty()) {
+ 		Request *request = frameInfos_.front().request;
+@@ -926,6 +926,9 @@ void RkISP2CameraData::flushFrameInfos()
+ 		frameInfos_.pop_front();
+ 		pipe()->completeRequest(request);
+ 	}
++
++	pendingCompleteRequests_.clear();
++	syncHelper_.reset();
+ }
+ 
+ RkISP2CameraConfiguration::RkISP2CameraConfiguration(const RkISP2CameraData *data)
+@@ -1741,7 +1744,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+ 	}
+ 	data->param_->streamOff();
+ 
+-	data->flushFrameInfos();
++	data->flushRequests();
+ 	data->statBuffers_.clear();
+ 	freeBuffers(camera);
+ }
+@@ -1915,7 +1918,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+ 
+ 	data->param_->streamOff();
+ 
+-	data->flushFrameInfos();
++	data->flushRequests();
+ 	data->internalBuffers_.clear();
+ 	data->statBuffers_.clear();
+ 	freeBuffers(camera);

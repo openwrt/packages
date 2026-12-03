@@ -1,0 +1,314 @@
+From 39c0c081845a438da72eff7a5fbe1601752dc3d2 Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Thu, 3 Dec 2026 23:10:14 +0000
+Subject: [PATCH] pipeline: rkisp2: Match the metadata to the request of its
+ frame
+
+The pipeline handler pairs the IPA metadata with the requests in
+arrival order and keeps only the newest metadata while no image waits.
+The ISP produces statistics for every frame, so a request queued more
+slowly than the sensor runs gets the metadata of a frame without a
+request, whose frame context never went through prepare() and reports,
+for instance, the colour correction matrix set at configure time.
+
+Pass the frame number with the metadata, as the rkisp1 IPA interface
+does, and merge the metadata into the request queued for that frame.
+Metadata of other frames is dropped, and a request whose statistics
+were lost completes without metadata once a later frame's statistics
+arrive. The IPA still processes the statistics of every frame, so the
+algorithms converge at the sensor rate whatever the request rate.
+
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ include/libcamera/ipa/rkisp2.mojom       |   2 +-
+ src/ipa/rkisp2/rkisp2.cpp                |   2 +-
+ src/libcamera/pipeline/rkisp2/rkisp2.cpp | 157 +++++++++++++----------
+ 3 files changed, 92 insertions(+), 69 deletions(-)
+
+--- a/include/libcamera/ipa/rkisp2.mojom
++++ b/include/libcamera/ipa/rkisp2.mojom
+@@ -48,7 +48,7 @@ interface IPARkISP2EventInterface {
+ 	paramsComputed(uint32 frame, uint32 bufferId, uint32 bytesused);
+ 	isppParamsComputed(uint32 frame, uint32 bufferId, uint32 bytesused);
+ 	setSensorControls(uint32 frame, libcamera.ControlList sensorControls);
+-	metadataReady(libcamera.ControlList metadata);
++	metadataReady(uint32 frame, libcamera.ControlList metadata);
+ 	fecMeshChanged();
+ 	fecMeshComputed(uint32 bufferId, uint32 bytesused);
+ };
+--- a/src/ipa/rkisp2/rkisp2.cpp
++++ b/src/ipa/rkisp2/rkisp2.cpp
+@@ -371,7 +371,7 @@ void IPARkISP2::processStats(const uint3
+ 	for (const auto &algo : algorithms())
+ 		algo->process(context_, frame, frameContext, &stats, metadata);
+ 
+-	metadataReady.emit(metadata);
++	metadataReady.emit(frame, metadata);
+ }
+ 
+ void IPARkISP2::setControls(unsigned int frame, const IPAFrameContext &frameContext)
+--- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
++++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
+@@ -154,19 +154,9 @@ static unsigned int mainPathPlanes(const
+ class PipelineHandlerRkISP2;
+ 
+ struct RkISP2FrameInfo {
+-	RkISP2FrameInfo(Request *_request,
+-			FrameBuffer *_buffer,
+-			const ControlList &_metadata = ControlList(controls::controls),
+-			bool _metadataProcessed = false)
+-		: request(_request), mainPathBuffer(_buffer), metadataProcessed(_metadataProcessed)
+-	{
+-		metadata.merge(_metadata);
+-	}
+-
+-	Request *request = nullptr;
+-	FrameBuffer *mainPathBuffer = nullptr;
+-	ControlList metadata = ControlList(controls::controls);
+-	bool metadataProcessed = false;
++	unsigned int frame;
++	Request *request;
++	bool metadataProcessed;
+ };
+ 
+ struct RkISP2RequestInfo {
+@@ -206,8 +196,11 @@ public:
+ 	int primeIsppParamBuffer(FrameBuffer *buffer);
+ 	int primeFecMesh(const ControlList *controls);
+ 
+-	void tryCompleteRequest(Request *request, FrameBuffer *buffer);
+-	void tryCompleteRequest(const ControlList &metadata);
++	std::deque<RkISP2FrameInfo>::iterator findFrameInfo(Request *request);
++	void tryCompleteRequest(Request *request);
++	void dropFrameInfo(Request *request);
++	void completeFrameInfos();
++	void flushFrameInfos();
+ 
+ 	void vicapBufferReady(FrameBuffer *buffer);
+ 	void rawrdBufferReady(FrameBuffer *buffer);
+@@ -221,7 +214,7 @@ public:
+ 	void paramsComputed(unsigned int frame, unsigned int bufferId, unsigned int bytesused);
+ 	void isppParamsComputed(unsigned int frame, unsigned int bufferId, unsigned int bytesused);
+ 	void setSensorControls(unsigned int frame, const ControlList &sensorControls);
+-	void metadataReady(const ControlList &metadata);
++	void metadataReady(unsigned int frame, const ControlList &metadata);
+ 	void fecMeshChanged();
+ 	void fecMeshComputed(unsigned int bufferId, unsigned int bytesused);
+ 
+@@ -250,15 +243,12 @@ public:
+ 	std::unique_ptr<DelayedControls> delayedCtrls_;
+ 
+ 	/*
+-	 * These are the buffers that are half-complete, as in either metadata
+-	 * is ready or the frame has been completed from the ISP. Both
+-	 * ready-handlers populate and complete from the front of the queue.
+-	 *
+-	 * The stat-ready handler flushes the queue however, because in general
+-	 * more images complete than stats do, so this prevents the queue from
+-	 * perpetually growing and making the metadata out of date.
++	 * The requests handed to the IPA, in queueing order, until both their
++	 * buffers and the metadata of their IPA frame are complete. The ISP
++	 * also produces statistics for frames without a request; their
++	 * metadata is dropped.
+ 	 */
+-	std::deque<RkISP2FrameInfo> pendingCompleteBuffers_;
++	std::deque<RkISP2FrameInfo> frameInfos_;
+ 
+ 	/*
+ 	 * This is for tracking sequence numbers of requests for synchronizing
+@@ -775,6 +765,7 @@ void RkISP2CameraData::ispBufferReady(Fr
+ 
+ 	if (buffer->metadata().status == FrameMetadata::FrameCancelled) {
+ 		syncHelper_.cancelFrame();
++		dropFrameInfo(request);
+ 		pipe()->completeBuffer(request, buffer);
+ 		if (!request->_d()->hasPendingBuffers())
+ 			pipe()->completeRequest(request);
+@@ -801,7 +792,7 @@ void RkISP2CameraData::ispBufferReady(Fr
+ 	if (request->_d()->hasPendingBuffers())
+ 		return;
+ 
+-	tryCompleteRequest(request, buffer);
++	tryCompleteRequest(request);
+ }
+ 
+ void RkISP2CameraData::isppScaleBufferReady(FrameBuffer *buffer)
+@@ -813,11 +804,12 @@ void RkISP2CameraData::isppScaleBufferRe
+ 		return;
+ 
+ 	if (buffer->metadata().status == FrameMetadata::FrameCancelled) {
++		dropFrameInfo(request);
+ 		pipe()->completeRequest(request);
+ 		return;
+ 	}
+ 
+-	tryCompleteRequest(request, buffer);
++	tryCompleteRequest(request);
+ }
+ 
+ void RkISP2CameraData::statBufferReady(FrameBuffer *buffer)
+@@ -864,55 +856,76 @@ void RkISP2CameraData::setSensorControls
+ 	delayedCtrls_->push(frame + ispBase_, sensorControls);
+ }
+ 
+-void RkISP2CameraData::metadataReady(const ControlList &metadata)
++void RkISP2CameraData::metadataReady(unsigned int frame, const ControlList &metadata)
+ {
+-	tryCompleteRequest(metadata);
++	for (RkISP2FrameInfo &info : frameInfos_) {
++		if (info.metadataProcessed || info.frame > frame)
++			continue;
++
++		/* The statistics arrive in frame order, an earlier frame lost its own */
++		if (info.frame == frame)
++			info.request->_d()->metadata().merge(metadata);
++		info.metadataProcessed = true;
++	}
++
++	completeFrameInfos();
+ }
+ 
+-void RkISP2CameraData::tryCompleteRequest(Request *request, FrameBuffer *buffer)
++std::deque<RkISP2FrameInfo>::iterator RkISP2CameraData::findFrameInfo(Request *request)
+ {
+-	if (pendingCompleteBuffers_.empty()) {
+-		pendingCompleteBuffers_.emplace_back(request, buffer);
+-		return;
+-	}
++	return std::find_if(frameInfos_.begin(), frameInfos_.end(),
++			    [request](const RkISP2FrameInfo &info) {
++				    return info.request == request;
++			    });
++}
+ 
+-	RkISP2FrameInfo &info = pendingCompleteBuffers_.front();
+-	if (info.request != nullptr || info.mainPathBuffer != nullptr || !info.metadataProcessed) {
+-		pendingCompleteBuffers_.emplace_back(request, buffer);
+-		return;
+-	}
++void RkISP2CameraData::tryCompleteRequest(Request *request)
++{
++	auto it = findFrameInfo(request);
+ 
+-	info = pendingCompleteBuffers_.front();
+-	request->_d()->metadata().merge(info.metadata);
+-	pendingCompleteBuffers_.pop_front();
++	if (it != frameInfos_.end()) {
++		if (!it->metadataProcessed)
++			return;
++		frameInfos_.erase(it);
++	}
+ 
+ 	pipe()->completeRequest(request);
+ }
+ 
+-void RkISP2CameraData::tryCompleteRequest(const ControlList &metadata)
++void RkISP2CameraData::dropFrameInfo(Request *request)
+ {
+-	if (pendingCompleteBuffers_.empty()) {
+-		pendingCompleteBuffers_.emplace_back(nullptr, nullptr, metadata, true);
+-		return;
+-	}
++	auto it = findFrameInfo(request);
+ 
+-	RkISP2FrameInfo &info = pendingCompleteBuffers_.front();
+-	if (!info.metadata.empty() || info.metadataProcessed) {
+-		/*
+-		 * Generally more metadata complete than images, so flush the
+-		 * queue when adding new metadata to to the queue to prevent
+-		 * metadata in the queue from becoming too old
+-		 */
+-		pendingCompleteBuffers_.clear();
+-		pendingCompleteBuffers_.emplace_back(nullptr, nullptr, metadata, true);
+-		return;
++	if (it != frameInfos_.end())
++		frameInfos_.erase(it);
++}
++
++void RkISP2CameraData::completeFrameInfos()
++{
++	/* completeRequest() may queue a new request and so append to the deque */
++	while (true) {
++		auto it = std::find_if(frameInfos_.begin(), frameInfos_.end(),
++				       [](const RkISP2FrameInfo &info) {
++					       return info.metadataProcessed &&
++						      !info.request->_d()->hasPendingBuffers();
++				       });
++		if (it == frameInfos_.end())
++			return;
++
++		Request *request = it->request;
++		frameInfos_.erase(it);
++		pipe()->completeRequest(request);
+ 	}
++}
+ 
+-	Request *request = info.request;
+-	request->_d()->metadata().merge(metadata);
+-	pendingCompleteBuffers_.pop_front();
++void RkISP2CameraData::flushFrameInfos()
++{
++	while (!frameInfos_.empty()) {
++		Request *request = frameInfos_.front().request;
+ 
+-	pipe()->completeRequest(request);
++		frameInfos_.pop_front();
++		pipe()->completeRequest(request);
++	}
+ }
+ 
+ RkISP2CameraConfiguration::RkISP2CameraConfiguration(const RkISP2CameraData *data)
+@@ -1728,6 +1741,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+ 	}
+ 	data->param_->streamOff();
+ 
++	data->flushFrameInfos();
+ 	data->statBuffers_.clear();
+ 	freeBuffers(camera);
+ }
+@@ -1901,6 +1915,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+ 
+ 	data->param_->streamOff();
+ 
++	data->flushFrameInfos();
+ 	data->internalBuffers_.clear();
+ 	data->statBuffers_.clear();
+ 	freeBuffers(camera);
+@@ -1941,14 +1956,13 @@ int PipelineHandlerRkISP2::queueRequestD
+ 
+ 	data->pendingCompleteRequests_.push_back({ request, data->frame_, true });
+ 
+-	data->ipa_->queueRequest(data->frame_ - data->ispBase_, request->controls());
+-	data->computeParamBuffers(data->frame_ - data->ispBase_);
+-	data->frame_++;
++	unsigned int frame = data->frame_ - data->ispBase_;
+ 
+-	if (!data->usingIspp_)
+-		return data->mainPath_->queueBuffer(buffer);
++	data->ipa_->queueRequest(frame, request->controls());
++	data->computeParamBuffers(frame);
++	data->frame_++;
+ 
+-	if (data->scaleActive_) {
++	if (data->usingIspp_ && data->scaleActive_) {
+ 		FrameBuffer *scaleBuffer = request->findBuffer(&data->scaleStream_);
+ 
+ 		if (scaleBuffer) {
+@@ -1958,7 +1972,16 @@ int PipelineHandlerRkISP2::queueRequestD
+ 		}
+ 	}
+ 
+-	return data->isppMain_->queueBuffer(buffer);
++	if (data->usingIspp_)
++		ret = data->isppMain_->queueBuffer(buffer);
++	else
++		ret = data->mainPath_->queueBuffer(buffer);
++	if (ret < 0)
++		return ret;
++
++	data->frameInfos_.push_back({ frame, request, false });
++
++	return 0;
+ }
+ 
+ int PipelineHandlerRkISP2::updateControls(RkISP2CameraData *data)

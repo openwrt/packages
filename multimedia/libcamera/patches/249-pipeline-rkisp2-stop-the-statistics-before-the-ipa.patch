@@ -1,0 +1,54 @@
+From dab69e9498e5ad90bae29a40aa121304adbd46be Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Wed, 9 Dec 2026 07:45:08 +0000
+Subject: [PATCH] pipeline: rkisp2: Stop the statistics before the IPA
+
+stopIspp() and stopDevice() stop the IPA while the statistics video
+node still streams. The IPA proxy dispatches events while it waits for
+the reply to stop(), so statistics completing in that window reach
+processStats() after IPARkISP2::stop() has cleared the frame contexts.
+The context this leaves behind collides with a frame of the next start
+in the same process, which aborts with "Frame context for 14 has been
+overwritten by 30".
+
+Stream off the statistics node before stopping the IPA in both stop
+paths, so a stopped IPA receives no statistics.
+
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ src/libcamera/pipeline/rkisp2/rkisp2.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+--- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
++++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
+@@ -1728,13 +1728,13 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+ 		data->isppScale_->streamOff();
+ 	data->isppMain_->streamOff();
+ 	data->isp_->setFrameStartEnabled(false);
++	data->stat_->streamOff();
+ 	data->ipa_->stop();
+ 
+ 	if (data->scaleActive_)
+ 		data->isppScale_->releaseBuffers();
+ 	data->isppMain_->releaseBuffers();
+ 
+-	data->stat_->streamOff();
+ 	data->stat_->releaseBuffers();
+ 
+ 	data->isppParam_->streamOff();
+@@ -1905,6 +1905,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+ 		return;
+ 	}
+ 
++	data->stat_->streamOff();
+ 	data->ipa_->stop();
+ 
+ 	data->rawrd_->streamOff();
+@@ -1913,7 +1914,6 @@ void PipelineHandlerRkISP2::stopDevice(C
+ 	data->rawrd_->releaseBuffers();
+ 	data->mainPath_->releaseBuffers();
+ 
+-	data->stat_->streamOff();
+ 	data->stat_->releaseBuffers();
+ 
+ 	data->param_->streamOff();
