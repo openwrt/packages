@@ -25,9 +25,6 @@ handle_interface() {
 
 emailrelay_instance()
 {
-	procd_open_instance
-	procd_set_param command "$PROG" --no-daemon
-
 	local enabled mode port remote_clients  \
 		anonymous domain address_verifier spool_dir delivery_dir \
 		server_auth server_tls server_tls_required server_tls_key server_tls_certificate server_tls_verify \
@@ -38,6 +35,9 @@ emailrelay_instance()
 
 	config_get_bool enabled "$1" enabled
 	[ "$enabled" = 0 ] && return 1
+
+	procd_open_instance
+	procd_set_param command "$PROG" --no-daemon
 	config_get mode "$1" mode
 	config_get port "$1" port
 	config_get_bool remote_clients "$1" remote_clients
