@@ -712,6 +712,13 @@ function run() {
 
 	let unresolved = {};
 
+	// Set when the last cycle did not resolve every name: the query failed
+	// or a name came back empty. At boot the first cycle runs before the
+	// uplink is up and every name comes back empty; waiting a full
+	// poll_interval for the next try leaves the policy without addresses
+	// for minutes, so an ifup polls again while this is set.
+	let poll_retry = false;
+
 	let wq = { state, cache, stats, pending: {}, lost: false,
 		interval: WRITE_MIN, timer: null, fresh_at: 0, fresh_wait: false,
 		later: null, full_warned: {} };
@@ -780,6 +787,7 @@ function run() {
 		let res = resolv.query(targets, { type: [ 'A', 'AAAA' ],
 			timeout: 2000, retries: 1 });
 		if (!res) {
+			poll_retry = true;
 			log('warn', 'poll: query failed');
 			return;
 		}
@@ -803,6 +811,8 @@ function run() {
 						? sprintf(' (policy %s)', join(', ', owners)) : ''));
 			}
 		}
+
+		poll_retry = length(filter(targets, (n) => unresolved[n])) > 0;
 
 		drain_fresh(wq, queue_writes(wq, poll_plan(res, state.matcher,
 			targets), mono()));
@@ -846,7 +856,7 @@ function run() {
 	let c = ubus();
 
 	if (c) {
-		let pending = null;
+		let pending = null, ifup_seen = false;
 
 		function rebuild_routes() {
 			pending = null;
@@ -898,6 +908,15 @@ function run() {
 							h.rebind = true;
 							h.dev = mb.dev;
 						}
+
+			// After the routes, so a policy name resolved over the new
+			// uplink is written into a table that already routes it.
+			if (ifup_seen && poll_retry) {
+				log('info', 'poll: names without address after ifup - polling again');
+				poll_cycle();
+			}
+
+			ifup_seen = false;
 		}
 
 		c.listener('network.interface', (type, msg) => {
@@ -906,6 +925,9 @@ function run() {
 
 			log('info', sprintf('%s %s - rebuilding routes',
 				msg.action, msg.interface ?? '?'));
+
+			if (msg.action == 'ifup')
+				ifup_seen = true;
 
 			if (pending)
 				pending.set(500);
