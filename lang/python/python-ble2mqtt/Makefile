@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-ble2mqtt
 PKG_VERSION:=0.2.5
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PYPI_NAME:=ble2mqtt
 PKG_HASH:=b67838a4fccf99b7a00304acb8cf967b01fd9926e3cfd2b2476b21d242cb8384
@@ -27,7 +27,7 @@ define Package/python3-ble2mqtt
   SUBMENU:=Python
   TITLE:=Bluetooth to MQTT bridge
   URL:=https://github.com/devbis/ble2mqtt/
-  DEPENDS:=+python3-light +python3-aio-mqtt-mod +python3-asyncio +python3-bleak +python3-logging +python3-uuid
+  DEPENDS:=+python3-light +python3-aio-mqtt-mod +python3-asyncio +python3-bleak +python3-codecs +python3-logging +python3-uuid
 endef
 
 define Package/python3-ble2mqtt/description
