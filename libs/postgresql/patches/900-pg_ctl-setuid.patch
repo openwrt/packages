@@ -1,9 +1,9 @@
 --- a/src/bin/pg_ctl/pg_ctl.c
 +++ b/src/bin/pg_ctl/pg_ctl.c
-@@ -92,6 +92,7 @@ static char *event_source = NULL;
- static char *register_servicename = "PostgreSQL";	/* FIXME: + version ID? */
- static char *register_username = NULL;
- static char *register_password = NULL;
+@@ -92,6 +92,7 @@ pg_attribute_unused() static char *event
+ pg_attribute_unused() static char *register_servicename = "PostgreSQL"; /* FIXME: + version ID? */
+ pg_attribute_unused() static char *register_username = NULL;
+ pg_attribute_unused() static char *register_password = NULL;
 +static char *username = "";
  static char *argv0 = NULL;
  static bool allow_core_files = false;
