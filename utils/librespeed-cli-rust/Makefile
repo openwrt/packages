@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=librespeed-cli-rust
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/librespeed/speedtest-cli-rust/tar.gz/refs/tags/v$(PKG_VERSION)?
@@ -34,6 +34,7 @@ define Package/librespeed-cli-rust
   DEPENDS:=$(RUST_ARCH_DEPENDS) +libopenssl
   PROVIDES:=@librespeed-cli
   CONFLICTS:=librespeed-cli
+  VARIANT:=rust
   DEFAULT_VARIANT:=1
 endef
 
