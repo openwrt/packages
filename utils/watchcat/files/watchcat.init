@@ -10,7 +10,7 @@ START=97
 STOP=01
 
 # shellcheck source=/dev/null
-. /lib/functions/watchcat.sh
+. "${IPKG_ROOT}/lib/functions/watchcat.sh"
 
 append_string() {
 	varname="$1"
