@@ -1,6 +1,6 @@
 
 config udpspeeder 'tunnel1'
-	option enabled '1'
+	option enabled '0'
 	option server '1'
 	option mode '0'
 	option local '0.0.0.0:4095'
@@ -8,9 +8,11 @@ config udpspeeder 'tunnel1'
 	option disable_obscure '1'
 	option fec '1:3,2:4,8:6,20:10'
 	option fix_latency '1'
+	# Set a key. Without a key, any host that can reach 'local' can send packets.
+	option key 'changeme'
 
 config udpspeeder 'tunnel2'
-	option enabled '1'
+	option enabled '0'
 	option server '1'
 	option mode '0'
 	option mtu '1250'
