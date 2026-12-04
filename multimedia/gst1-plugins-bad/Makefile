@@ -221,7 +221,7 @@ MESON_ARGS += \
 	-Dopenni2=disabled \
 	-Dopensles=disabled \
 	-Dopus=$(if $(CONFIG_PACKAGE_gst1-mod-opusparse),en,dis)abled \
-	-Dqsv=$(if $(CONFIG_i386)$(CONFIG_i686)$(CONFIG_x86_64),en,dis)abled \
+	-Dqsv=$(if $(CONFIG_PACKAGE_libgst1va),en,dis)abled \
 	-Dresindvd=disabled \
 	-Drsvg=disabled \
 	-Drtmp=disabled \
@@ -343,6 +343,10 @@ $(eval $(call GstBuildLibrary,play,play,audio pbutils tag video,))
 $(eval $(call GstBuildLibrary,player,player,play,))
 $(eval $(call GstBuildLibrary,uridownloader,uridownloader,,))
 $(eval $(call GstBuildLibrary,transcoder,transcoder,pbutils,))
+$(eval $(call GstBuildLibrary,va,va,allocators video,+libdrm +libva @TARGET_x86))
+# qsv is the only user of va currently built, so remove va
+# from meta package if we're not on an appropriate target for qsv:
+GST_DEPENDS:=$(subst +libgst1va,+(TARGET_x86):libgst1va,$(GST_DEPENDS))
 
 # 1: short name
 # 2: description
@@ -421,6 +425,9 @@ $(eval $(call GstBuildPlugin,netsim,netsim support,,,))
 $(eval $(call GstBuildPlugin,pcapparse,pcapparse support,,,))
 $(eval $(call GstBuildPlugin,pnm,pnm support,video,,))
 $(eval $(call GstBuildPlugin,proxy,proxy support,,,))
+$(eval $(call GstBuildPlugin,qsv,Intel Quick Sync Video support,allocators codecparsers va video,,+libstdcpp @TARGET_x86))
+# Remove from meta package if we're not on an appropriate target:
+GST_DEPENDS:=$(subst +gst1-mod-qsv,+(TARGET_x86):gst1-mod-qsv,$(GST_DEPENDS))
 $(eval $(call GstBuildPlugin,removesilence,removesilence support,audio,,))
 $(eval $(call GstBuildPlugin,rfbsrc,librfb support,video,,+glib2-gio))
 $(eval $(call GstBuildPlugin,rtponvif,rtponvif support,rtp,,))
