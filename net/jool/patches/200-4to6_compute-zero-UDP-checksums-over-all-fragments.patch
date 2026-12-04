@@ -1,0 +1,68 @@
+From b02207cf65eb8ddea16f3618055d7d468823c4a6 Mon Sep 17 00:00:00 2001
+From: Annika Wickert <awlx@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:37:36 +0100
+Subject: [PATCH] 4to6: compute zero UDP checksums over all fragments
+
+When an IPv4 UDP packet has checksum 0 and Jool must fragment the
+translated IPv6 packet (lowest-ipv6-mtu), ttp46_udp() set only a partial
+checksum on the first skb. The checksum was never completed over the
+other fragments, so the receiver dropped the datagram.
+
+If out->skb->next is set, compute the full checksum with
+skb_list_csum(). Send a computed zero as 0xffff (RFC 8200, section 8.1).
+
+Fixes: https://github.com/NICMx/Jool/issues/461
+Upstream-Status: Submitted [https://github.com/NICMx/Jool/pull/462]
+---
+ src/mod/common/rfc7915/4to6.c | 26 +++++++++++++++++++-------
+ 1 file changed, 19 insertions(+), 7 deletions(-)
+
+--- a/src/mod/common/rfc7915/4to6.c
++++ b/src/mod/common/rfc7915/4to6.c
+@@ -1497,11 +1497,16 @@ static verdict ttp46_udp(struct xlation
+ 
+ 	/* Header.checksum */
+ 	if (udp_in->check == 0) {
+-		if (can_compute_csum(state))
+-			goto partial;
+-
+-		return drop_icmp(state, JSTAT46_FRAGMENTED_ZERO_CSUM,
+-				ICMPERR_FILTER, 0);
++		if (!can_compute_csum(state))
++			return drop_icmp(state, JSTAT46_FRAGMENTED_ZERO_CSUM,
++					ICMPERR_FILTER, 0);
++		/*
++		 * The partial checksum only covers the first skb. If Jool
++		 * fragmented the packet, compute it over all fragments.
++		 */
++		if (out->skb->next)
++			goto full;
++		goto partial;
+ 
+ 	} else if (in->skb->ip_summed != CHECKSUM_PARTIAL) {
+ 		memcpy(&udp_copy, udp_in, sizeof(*udp_in));
+@@ -1514,8 +1519,7 @@ static verdict ttp46_udp(struct xlation
+ 				sizeof(*udp_out));
+ 
+ 	} else if (out->skb->next) {
+-		udp_out->check = 0;
+-		udp_out->check = skb_list_csum(out->skb, NEXTHDR_UDP);
++		goto full;
+ 
+ 	} else {
+ 		goto partial;
+@@ -1523,6 +1527,14 @@ static verdict ttp46_udp(struct xlation
+ 
+ 	return VERDICT_CONTINUE;
+ 
++full:
++	udp_out->check = 0;
++	udp_out->check = skb_list_csum(out->skb, NEXTHDR_UDP);
++	/* RFC 8200#8.1: a computed zero UDP checksum is sent as 0xffff. */
++	if (udp_out->check == 0)
++		udp_out->check = CSUM_MANGLED_0;
++	return VERDICT_CONTINUE;
++
+ partial:
+ 	udp_out->check = ~udp_v6_check(pkt_datagram_len(out),
+ 			&pkt_ip6_hdr(out)->saddr,
