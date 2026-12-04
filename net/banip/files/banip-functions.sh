@@ -3416,5 +3416,13 @@ fi
 if [ -n "${ban_action}" ] && [ "${ban_action}" != "stop" ]; then
 	[ ! -d "/etc/banip" ] && f_log "err" "no banIP config directory"
 	[ ! -r "/etc/config/banip" ] && f_log "err" "no banIP config"
-	[ "$(uci_get banip global ban_enabled)" = "0" ] && f_log "err" "banIP is disabled"
+	if [ "$(uci_get banip global ban_enabled)" = "0" ]; then
+		"${ban_nftcmd}" delete table inet banIP >/dev/null 2>&1
+		[ -s "${ban_rtfile}" ] && f_genstatus "disabled"
+		f_log "info" "banIP is currently disabled, please set the config option 'ban_enabled' to '1' to use this service"
+		f_rmdir "${ban_tmpdir}"
+		f_rmpid
+		"${ban_rmcmd}" -rf "${ban_lock}"
+		exit 0
+	fi
 fi
