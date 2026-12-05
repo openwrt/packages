@@ -1383,7 +1383,7 @@ f_nftinit() {
 		# default wan-input rules
 		#
 		printf '%s\n' \
-			"add rule inet banIP wan-input ct state established,related ${nft_cnt} accept" \
+			"add rule inet banIP wan-input ct state established,related ct direction reply ${nft_cnt} accept" \
 			"add rule inet banIP wan-input iifname != { ${wan_dev} } ${nft_cnt} accept" \
 			"add rule inet banIP wan-input meta nfproto ipv4 udp sport 67-68 udp dport 67-68 ${nft_cnt} accept" \
 			"add rule inet banIP wan-input meta nfproto ipv6 udp sport 547 udp dport 546 ${nft_cnt} accept" \
@@ -1402,7 +1402,7 @@ f_nftinit() {
 		#
 		printf '%s\n' \
 			"add rule inet banIP wan-forward iifname != { ${wan_dev} } ${nft_cnt} accept" \
-			"add rule inet banIP wan-forward ct state established,related ${nft_cnt} accept"
+			"add rule inet banIP wan-forward ct state established,related ct direction reply ${nft_cnt} accept"
 		[ -n "${allow_dport}" ] &&
 			printf '%s\n' "add rule inet banIP wan-forward ${allow_dport} ${nft_cnt} accept"
 		[ "${ban_bcp38}" = "1" ] &&
