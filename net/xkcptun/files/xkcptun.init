@@ -22,7 +22,11 @@ append_toml_global() {
 
 	[ -z "$remote_addr" ] || echo "remote_addr = \"$remote_addr\"" >> "$outfile"
 	[ -z "$remote_port" ] || echo "remote_port = $remote_port" >> "$outfile"
-	[ -z "$key" ] || echo "key = \"$key\"" >> "$outfile"
+	if [ -n "$key" ]; then
+		local escaped_key
+		escaped_key=$(printf '%s' "$key" | sed 's/\\/\\\\/g; s/"/\\"/g')
+		echo "key = \"$escaped_key\"" >> "$outfile"
+	fi
 	[ -z "$local_interface" ] || echo "local_interface = \"$local_interface\"" >> "$outfile"
 	[ -z "$local_port" ] || echo "local_port = $local_port" >> "$outfile"
 	[ -z "$mode" ] || echo "mode = \"$mode\"" >> "$outfile"
@@ -56,6 +60,16 @@ append_toml_tunnel() {
 	[ "${enabled:-1}" -eq 1 ] || return 1
 	[ -n "$local_port" ] || return 1
 
+	if [ -z "$proxy_type" ]; then
+		if [ -n "$target_port" ]; then
+			proxy_type="forward"
+		else
+			proxy_type="redir"
+		fi
+	elif [ "$proxy_type" = "transparent" ]; then
+		proxy_type="redir"
+	fi
+
 	cat << EOF >> "$outfile"
 
 [[tunnel]]
@@ -69,7 +83,11 @@ EOF
 	[ -z "$target_addr" ] || echo "target_addr = \"$target_addr\"" >> "$outfile"
 	[ -z "$remote_addr" ] || echo "remote_addr = \"$remote_addr\"" >> "$outfile"
 	[ -z "$remote_port" ] || echo "remote_port = $remote_port" >> "$outfile"
-	[ -z "$key" ] || echo "key = \"$key\"" >> "$outfile"
+	if [ -n "$key" ]; then
+		local escaped_key
+		escaped_key=$(printf '%s' "$key" | sed 's/\\/\\\\/g; s/"/\\"/g')
+		echo "key = \"$escaped_key\"" >> "$outfile"
+	fi
 	[ -z "$mode" ] || echo "mode = \"$mode\"" >> "$outfile"
 	[ -z "$mtu" ] || echo "mtu = $mtu" >> "$outfile"
 	[ -z "$sndwnd" ] || echo "sndwnd = $sndwnd" >> "$outfile"
@@ -149,6 +167,7 @@ EOF
 	procd_open_instance "$cfgtype"
 	procd_set_param command "$bin" -f --syslog -c "$conftoml"
 	procd_set_param file "$conftoml"
+	procd_set_param limits nofile="65535 65535"
 	procd_set_param respawn
 	procd_close_instance
 }
@@ -244,7 +263,7 @@ validate_client_options() {
 	validate_common_options client "$1" "$2" 1 \
 		'local_interface:string:br-lan' \
 		'local_port:port:9088' \
-		'proto:or("tcp", "udp")' \
+		'proto:or("tcp", "udp", "both")' \
 		'proxy_type:or("forward", "redir", "socks5", "transparent")' \
 		'target_addr:host' \
 		'target_port:port' \
