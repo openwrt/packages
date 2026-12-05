@@ -1,0 +1,1251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Huy Doan <danghuy1994@gmail.com>
+Date: Fri, 04 Dec 2026 22:41:15 +0000
+Subject: [PATCH] add ubus plugin
+
+Calls methods of objects on OpenWrt's ubus and dispatches numeric
+fields of their replies. It needs libubus and is OpenWrt-only, like
+the iwinfo and dhcpleases plugins, so it is not sent upstream.
+
+Signed-off-by: Huy Doan <danghuy1994@gmail.com>
+---
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -2157,6 +2157,13 @@ ubi_la_LDFLAGS = $(PLUGIN_LDFLAGS)
+ ubi_la_LIBADD = libignorelist.la
+ endif
+ 
++if BUILD_PLUGIN_UBUS
++pkglib_LTLIBRARIES += ubus.la
++ubus_la_SOURCES = src/ubus.c
++ubus_la_LDFLAGS = $(PLUGIN_LDFLAGS)
++ubus_la_LIBADD = -lubus -lblobmsg_json -lubox
++endif
++
+ if BUILD_PLUGIN_UNIXSOCK
+ pkglib_LTLIBRARIES += unixsock.la
+ unixsock_la_SOURCES = src/unixsock.c
+--- a/README
++++ b/README
+@@ -474,6 +474,10 @@ Features
+       Reads the count of bad physical eraseblocks and the current
+       maximum erase counter value on UBI volumes.
+ 
++    - ubus
++      Calls methods of OpenWrt's ubus objects and reads numeric fields of
++      their replies.
++
+     - uptime
+       System uptime statistics.
+ 
+--- a/configure.ac
++++ b/configure.ac
+@@ -719,6 +719,18 @@ AC_CHECK_LIB([iwinfo], [iwinfo_backend],
+     [with_iwinfo="no (libiwinfo not found)"]
+ )
+ 
++# For the ubus plugin
++AC_CHECK_LIB([ubus], [ubus_connect],
++    [with_libubus="yes"],
++    [with_libubus="no (libubus not found)"]
++)
++if test "x$with_libubus" = "xyes"; then
++  AC_CHECK_LIB([blobmsg_json], [blobmsg_add_json_from_string],
++      [with_libubus="yes"],
++      [with_libubus="no (libblobmsg_json not found)"]
++  )
++fi
++
+ #
+ # Checks for typedefs, structures, and compiler characteristics.
+ #
+@@ -6754,6 +6766,7 @@ plugin_ted="no"
+ plugin_thermal="no"
+ plugin_turbostat="no"
+ plugin_ubi="no"
++plugin_ubus="no"
+ plugin_uptime="no"
+ plugin_users="no"
+ plugin_virt="no"
+@@ -7286,6 +7299,7 @@ AC_PLUGIN([threshold],           [yes],
+ AC_PLUGIN([tokyotyrant],         [$with_libtokyotyrant],      [TokyoTyrant database statistics])
+ AC_PLUGIN([turbostat],           [$plugin_turbostat],         [Advanced statistic on Intel cpu states])
+ AC_PLUGIN([ubi],                 [$plugin_ubi],               [UBIFS statistics])
++AC_PLUGIN([ubus],                [$with_libubus],             [ubus method values])
+ AC_PLUGIN([unixsock],            [yes],                       [Unixsock communication plugin])
+ AC_PLUGIN([uptime],              [$plugin_uptime],            [Uptime statistics])
+ AC_PLUGIN([users],               [$plugin_users],             [User statistics])
+@@ -7576,6 +7590,7 @@ AC_MSG_RESULT([    oracle  . . . . . . .
+ AC_MSG_RESULT([    protobuf-c  . . . . . $have_protoc_c])
+ AC_MSG_RESULT([    protoc 3  . . . . . . $have_protoc3])
+ AC_MSG_RESULT([    iwinfo  . . . . . . . $with_iwinfo])
++AC_MSG_RESULT([    libubus . . . . . . . $with_libubus])
+ AC_MSG_RESULT()
+ AC_MSG_RESULT([  Features:])
+ AC_MSG_RESULT([    daemon mode . . . . . $enable_daemon])
+@@ -7737,6 +7752,7 @@ AC_MSG_RESULT([    threshold . . . . . .
+ AC_MSG_RESULT([    tokyotyrant . . . . . $enable_tokyotyrant])
+ AC_MSG_RESULT([    turbostat . . . . . . $enable_turbostat])
+ AC_MSG_RESULT([    ubi . . . . . . . . . $enable_ubi])
++AC_MSG_RESULT([    ubus  . . . . . . . . $enable_ubus])
+ AC_MSG_RESULT([    unixsock  . . . . . . $enable_unixsock])
+ AC_MSG_RESULT([    uptime  . . . . . . . $enable_uptime])
+ AC_MSG_RESULT([    users . . . . . . . . $enable_users])
+--- a/src/collectd.conf.in
++++ b/src/collectd.conf.in
+@@ -222,6 +222,7 @@
+ #@BUILD_PLUGIN_THERMAL_TRUE@LoadPlugin thermal
+ #@BUILD_PLUGIN_TOKYOTYRANT_TRUE@LoadPlugin tokyotyrant
+ #@BUILD_PLUGIN_TURBOSTAT_TRUE@LoadPlugin turbostat
++#@BUILD_PLUGIN_UBUS_TRUE@LoadPlugin ubus
+ #@BUILD_PLUGIN_UNIXSOCK_TRUE@LoadPlugin unixsock
+ #@BUILD_PLUGIN_UPTIME_TRUE@LoadPlugin uptime
+ #@BUILD_PLUGIN_USERS_TRUE@LoadPlugin users
+@@ -1899,6 +1900,22 @@
+ #	IgnoreSelected false
+ #</Plugin>
+ 
++#<Plugin ubus>
++#	Timeout 2000
++#	<Query "system">
++#		Object "system"
++#		Method "info"
++#		<Value>
++#			Path "memory.free"
++#			Type "memory"
++#		</Value>
++#		<Value>
++#			Path "uptime"
++#			Type "uptime"
++#		</Value>
++#	</Query>
++#</Plugin>
++
+ #<Plugin unixsock>
+ #	SocketFile "@prefix@/var/run/@PACKAGE_NAME@-unixsock"
+ #	SocketGroup "collectd"
+--- a/src/collectd.conf.pod
++++ b/src/collectd.conf.pod
+@@ -10043,6 +10043,150 @@ matched.
+ 
+ =back
+ 
++=head2 Plugin C<ubus>
++
++The I<ubus plugin> calls methods of objects on OpenWrt's ubus and dispatches
++numeric fields of the replies. Each B<Query> block is one method call, made
++once per interval; each B<Value> block inside it picks one field.
++
++  <Plugin ubus>
++    Timeout 2000
++    <Query "system">
++      Object "system"
++      Method "info"
++      <Value>
++        Path "memory.free"
++        Type "memory"
++      </Value>
++    </Query>
++    <Query "radio">
++      Object "iwinfo"
++      Method "info"
++      Args "{\"device\":\"phy0-ap0\"}"
++      <Value>
++        Path "quality"
++        Type "gauge"
++      </Value>
++    </Query>
++  </Plugin>
++
++=over 4
++
++=item B<Socket> I<Path>
++
++Path of the ubus socket. Default: the libubus default.
++
++=item B<Timeout> I<Milliseconds>
++
++How long to wait for the calls of each interval. Must be shorter than the query's interval.
++Default: B<2000>.
++
++=item E<lt>B<Query> I<Name>E<gt>
++
++A method call. I<Name> is the default plugin instance of its values.
++
++=over 4
++
++=item B<Object> I<Object>
++
++The ubus object, as C<ubus list> shows it. Required.
++
++=item B<Method> I<Method>
++
++The method to call. Required.
++
++=item B<Args> I<JSON>
++
++A JSON object sent as the call's arguments. Default: no arguments.
++
++=item B<Interval> I<Seconds>
++
++How often to call the method. Default: the global interval.
++
++=item B<Path> I<Path>
++
++The start of every value's path in this query (see B<Path> below): each
++value's B<Path> continues it, after a dot, or directly when it starts with
++C<[>. A value without B<Path> is this path itself. Names are those of the
++whole path. Default: none, each value gives its whole path.
++
++  Path "*.*{names.name}"
++  <Value>
++    Path "signal"
++    Type "signal_power"
++  </Value>
++
++=item E<lt>B<Value>E<gt>
++
++One field of the reply. At least one is required.
++
++=over 4
++
++=item B<Path> I<Key.Key...>
++
++Keys from the top of the reply to a number, separated by dots; array elements
++are selected by index (C<clients.0.signal>). A key that contains a dot or a
++C<[> is written in brackets and quotes, as with B<jsonfilter>:
++C<Path "[\"hostapd.phy1-ap0\"].*.signal">. B<jsonfilter>'s C<@.> prefix,
++C<[0]> and C<[*]> work too; its filters and unions do not. A key may be
++B<*>: it matches every key of a table, or every element of an array, at that
++level, and the matched key is appended to the plugin instance
++(C<radio-phy0>). With several B<*>, every matched key is appended, in path
++order (C<usteer-hostapd.phy1-ap0-aa_bb_cc_dd_ee_01> for C<*.*.signal>).
++Strings, tables and missing fields are skipped. Required unless the query
++has a B<Path>.
++
++A mark B<{>I<Query>B<.>I<Name>B<}> right after a B<*> replaces the key that
++B<*> matched with a name from the lookup I<Name> of query I<Query>, compared
++ignoring case; keys without a name stay. Example:
++C<*.*{names.name}.signal> names each client by its host name. Several B<*>
++can carry marks. The reference is split at its last dot. A B<{> ends a key
++like a dot; a key containing one is written in brackets (C<["a{b"]>), and a
++mark after anything but B<*> is an error.
++
++=item B<Type> I<Type>
++
++The type from F<types.db>; it must have exactly one data source. Booleans
++read as 0 or 1; negative numbers are not dispatched for COUNTER or ABSOLUTE
++types. Required.
++
++=item B<TypeInstance> I<Instance>
++
++Default: the last key of B<Path> that is not B<*>, or empty when that key
++equals B<Type>.
++
++=item B<PluginInstance> I<Instance>
++
++Default: the query name.
++
++=back
++
++=item E<lt>B<Value> I<Name>E<gt>
++
++A lookup: a table of names for marks, refilled from each reply. It takes
++only a B<Path> with exactly one B<*> and no marks, and is not dispatched;
++the table maps the key the B<*> matched to the string found there. Lookup
++names cannot contain a dot. Example: host names from
++C<luci-rpc getHostHints>:
++
++  <Query "names">
++    Object "luci-rpc"
++    Method "getHostHints"
++    <Value name>
++      Path "*.name"
++    </Value>
++  </Query>
++
++=back
++
++=back
++
++Queries with the same B<Object>, B<Method>, B<Args> and interval share one
++call: the method is called once per interval and every one of them reads the
++reply. Characters other than letters, digits, C<.>, C<_> and C<-> in
++instances are replaced with C<_>. Give each value its own name: two values
++with the same name collide.
++
+ =head2 Plugin C<unixsock>
+ 
+ =over 4
+--- /dev/null
++++ b/src/ubus.c
+@@ -0,0 +1,969 @@
++/**
++ * collectd - src/ubus.c
++ * SPDX-License-Identifier: MIT
++ *
++ * Copyright (C) 2026  collectd-mod-ubus contributors
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ *
++ * Dispatches numbers from ubus method replies. rpcd's collectd.ubus (a
++ * ucode script shipped with this plugin) makes the calls and applies the
++ * paths.
++ **/
++
++#include "collectd.h"
++
++#include "plugin.h"
++#include "utils/common/common.h"
++#include "utils_complain.h"
++
++#include <libubox/blobmsg.h>
++#include <libubox/blobmsg_json.h>
++#include <libubus.h>
++
++#define RPC_OBJECT "collectd.ubus"
++
++/* blobmsg_check_attr()'s second argument. */
++#define ATTR_NAMED true
++#define ATTR_IN_ARRAY false
++
++/* A <Value>; a named <Value NAME> is a lookup, never dispatched. */
++typedef struct ubus_value_s {
++  char *leaf;
++  char *type;
++  char *type_instance;   /* NULL: rpcd's default (the last key) */
++  char *plugin_instance; /* NULL: the query name */
++  int ds_type;
++  char *name; /* lookups only */
++} ubus_value_t;
++
++typedef struct {
++  char *name;
++  char *object;
++  char *method;
++  char *root;
++  struct blob_buf args;
++  cdtime_t interval; /* 0: collectd's global interval */
++  ubus_value_t *values;
++  size_t values_num;
++  bool invalid; /* rpcd reported a path mistake: no longer read */
++} ubus_query_t;
++
++/* One call for all queries with the same Object, Method, Args and
++ * interval. */
++typedef struct {
++  ubus_query_t **queries; /* the first one's Object, Method, Args are used */
++  size_t queries_num;
++  char label[128]; /* for logs */
++  c_complain_t complaint;
++  int status;
++  bool late; /* the last reply was one rpcd kept from a slow call */
++} ubus_call_t;
++
++typedef struct {
++  ubus_query_t *query;
++  ubus_value_t *value;
++} ubus_slot_t;
++
++/* One read callback and one request per interval, for all its calls. */
++typedef struct {
++  cdtime_t interval;
++  ubus_call_t **calls;
++  size_t calls_num;
++  struct blob_buf msg;
++  ubus_call_t **sent; /* by call index in msg */
++  size_t sent_num;
++  ubus_slot_t *slots; /* by path index in msg */
++  size_t slots_num;
++  uint32_t object_id;   /* rpcd's object, from the last lookup ... */
++  uint64_t object_conn; /* ... on connection ubus_conn; 0: none */
++  bool dropped; /* the last reply dropped a query: rebuild the request */
++} ubus_read_t;
++
++/* read_once() result besides UBUS_STATUS_*: rpcd's object is missing. */
++#define CALL_NO_RPCD (-2)
++
++static char *conf_socket; /* NULL: the libubus default */
++static int conf_timeout_ms = 2000;
++static bool conf_failed;
++
++/* Allocated one by one: read callbacks keep pointers. */
++static ubus_query_t **queries;
++static size_t queries_num;
++
++/* Built at init; reads allocated one by one for the read callbacks. */
++static ubus_call_t **calls;
++static size_t calls_num;
++static ubus_read_t **reads;
++static size_t reads_num;
++
++/* One connection shared by all queries. A ubus_context is not safe for
++ * concurrent requests and collectd runs read callbacks on several threads,
++ * so every use of it holds ubus_lock. */
++static struct ubus_context *ubus_ctx;
++static pthread_mutex_t ubus_lock = PTHREAD_MUTEX_INITIALIZER;
++/* Counts (re)connections: a cached object id is valid on one. */
++static uint64_t ubus_conn;
++
++static const char *plural(size_t n, const char *one, const char *many) {
++  return n == 1 ? one : many;
++}
++
++static void connected_log(void) {
++  if (ubus_conn == 1)
++    INFO("ubus plugin: connected to ubus at %s",
++         conf_socket != NULL ? conf_socket : "its default socket");
++}
++
++static void value_free(ubus_value_t *v) {
++  sfree(v->name);
++  sfree(v->leaf);
++  sfree(v->type);
++  sfree(v->type_instance);
++  sfree(v->plugin_instance);
++}
++
++static bool attr_is_number(const struct blob_attr *attr) {
++  switch (blobmsg_type(attr)) {
++  case BLOBMSG_TYPE_INT8:
++  case BLOBMSG_TYPE_INT16:
++  case BLOBMSG_TYPE_INT32:
++  case BLOBMSG_TYPE_INT64:
++  case BLOBMSG_TYPE_DOUBLE:
++    return true;
++  default:
++    return false;
++  }
++}
++
++/* Returns -1 when the number does not fit ds_type. */
++static int value_convert(struct blob_attr *leaf, int ds_type, value_t *out) {
++  if (!attr_is_number(leaf))
++    return -1;
++
++  bool is_double = blobmsg_type(leaf) == BLOBMSG_TYPE_DOUBLE;
++  double d = is_double ? blobmsg_get_double(leaf) : 0.0;
++  int64_t i = is_double ? 0 : blobmsg_cast_s64(leaf);
++
++  if (ds_type == DS_TYPE_GAUGE) {
++    out->gauge = is_double ? d : (gauge_t)i;
++    return 0;
++  }
++
++  if (is_double) {
++    /* 2^63 is exactly representable; anything at or beyond it overflows. */
++    if (!isfinite(d) || d <= -9223372036854775808.0 ||
++        d >= 9223372036854775808.0)
++      return -1;
++    i = (int64_t)d;
++  }
++
++  switch (ds_type) {
++  case DS_TYPE_DERIVE:
++    out->derive = (derive_t)i;
++    return 0;
++  case DS_TYPE_COUNTER:
++    if (i < 0)
++      return -1;
++    out->counter = (counter_t)i;
++    return 0;
++  case DS_TYPE_ABSOLUTE:
++    if (i < 0)
++      return -1;
++    out->absolute = (absolute_t)i;
++    return 0;
++  default:
++    return -1;
++  }
++}
++
++static int query_args_set(ubus_query_t *q, const char *json) {
++  blob_buf_init(&q->args, 0);
++  if (!blobmsg_add_json_from_string(&q->args, json)) {
++    blob_buf_init(&q->args, 0);
++    return -1;
++  }
++  return 0;
++}
++
++static void query_free(ubus_query_t *q) {
++  if (q == NULL)
++    return;
++  for (size_t i = 0; i < q->values_num; i++)
++    value_free(&q->values[i]);
++  sfree(q->values);
++  blob_buf_free(&q->args);
++  sfree(q->root);
++  sfree(q->name);
++  sfree(q->object);
++  sfree(q->method);
++  sfree(q);
++}
++
++static int value_config(ubus_query_t *q, oconfig_item_t *ci) {
++  ubus_value_t v = {0};
++  int status = 0;
++
++  if (ci->values_num > 0) {
++    status = cf_util_get_string(ci, &v.name);
++    if (status != 0) {
++      ERROR("ubus plugin: query \"%s\": a lookup <Value> takes one name, "
++            "for example <Value \"name\">",
++            q->name);
++    } else if (v.name[0] == '\0' || strchr(v.name, '.') != NULL) {
++      ERROR("ubus plugin: query \"%s\": lookup name \"%s\" must not contain "
++            "a dot or be empty (marks refer to it as {%s.%s})",
++            q->name, v.name, q->name, v.name);
++      status = -1;
++    }
++  }
++
++  for (int i = 0; i < ci->children_num && status == 0; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Path", child->key) == 0)
++      status = cf_util_get_string(child, &v.leaf);
++    else if (strcasecmp("Type", child->key) == 0)
++      status = cf_util_get_string(child, &v.type);
++    else if (strcasecmp("TypeInstance", child->key) == 0)
++      status = cf_util_get_string(child, &v.type_instance);
++    else if (strcasecmp("PluginInstance", child->key) == 0)
++      status = cf_util_get_string(child, &v.plugin_instance);
++    else if (strcasecmp("Map", child->key) == 0) {
++      ERROR("ubus plugin: query \"%s\": unknown option \"Map\" in <Value>; "
++            "mark the \"*\" instead, for example Path "
++            "\"*.*{names.name}.signal\"",
++            q->name);
++      status = -1;
++    } else {
++      ERROR("ubus plugin: query \"%s\": unknown option \"%s\" in <Value>",
++            q->name, child->key);
++      status = -1;
++    }
++  }
++
++  if (status == 0 && v.name != NULL &&
++      (v.type != NULL || v.type_instance != NULL ||
++       v.plugin_instance != NULL)) {
++    ERROR("ubus plugin: query \"%s\": <Value \"%s\"> is a lookup: it takes "
++          "only a Path, and is not dispatched",
++          q->name, v.name);
++    status = -1;
++  }
++  if (status == 0 && v.name == NULL && v.type == NULL) {
++    ERROR("ubus plugin: query \"%s\": <Value> \"%s\" needs a Type", q->name,
++          v.leaf != NULL ? v.leaf : "");
++    status = -1;
++  }
++
++  ubus_value_t *values = NULL;
++  if (status == 0) {
++    values = realloc(q->values, (q->values_num + 1) * sizeof(*values));
++    if (values == NULL) {
++      ERROR("ubus plugin: realloc failed");
++      status = -1;
++    }
++  }
++  if (status != 0) {
++    value_free(&v);
++    return -1;
++  }
++  q->values = values;
++  q->values[q->values_num++] = v;
++  return 0;
++}
++
++/* An invalid query is dropped with an error; the others still run. */
++static int query_config(oconfig_item_t *ci) {
++  ubus_query_t *q = calloc(1, sizeof(*q));
++  int status = 0;
++
++  if (q == NULL) {
++    ERROR("ubus plugin: calloc failed");
++    return -1;
++  }
++  blob_buf_init(&q->args, 0);
++  if (cf_util_get_string(ci, &q->name) != 0) {
++    query_free(q);
++    return -1;
++  }
++
++  for (int i = 0; i < ci->children_num && status == 0; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Object", child->key) == 0)
++      status = cf_util_get_string(child, &q->object);
++    else if (strcasecmp("Method", child->key) == 0)
++      status = cf_util_get_string(child, &q->method);
++    else if (strcasecmp("Interval", child->key) == 0)
++      status = cf_util_get_cdtime(child, &q->interval);
++    else if (strcasecmp("Path", child->key) == 0)
++      status = cf_util_get_string(child, &q->root);
++    else if (strcasecmp("Value", child->key) == 0)
++      status = value_config(q, child);
++    else if (strcasecmp("Args", child->key) == 0) {
++      char *json = NULL;
++      status = cf_util_get_string(child, &json);
++      if (status == 0 && query_args_set(q, json) != 0) {
++        ERROR("ubus plugin: query \"%s\": invalid Args: expected a JSON "
++              "object, got: %s",
++              q->name, json);
++        status = -1;
++      }
++      sfree(json);
++    } else {
++      ERROR("ubus plugin: query \"%s\": unknown option \"%s\"", q->name,
++            child->key);
++      status = -1;
++    }
++  }
++
++  if (status == 0 && q->object == NULL) {
++    ERROR("ubus plugin: query \"%s\" needs an Object", q->name);
++    status = -1;
++  }
++  if (status == 0 && q->method == NULL) {
++    ERROR("ubus plugin: query \"%s\" needs a Method", q->name);
++    status = -1;
++  }
++  if (status == 0 && q->values_num == 0) {
++    ERROR("ubus plugin: query \"%s\" needs at least one <Value>", q->name);
++    status = -1;
++  }
++  for (size_t i = 0; i < q->values_num && status == 0; i++) {
++    const ubus_value_t *v = &q->values[i];
++    if (q->root == NULL && v->leaf == NULL) {
++      ERROR("ubus plugin: query \"%s\": <Value> needs a Path", q->name);
++      status = -1;
++    }
++  }
++  for (size_t i = 0; i < q->values_num && status == 0; i++) {
++    const ubus_value_t *a = &q->values[i];
++    for (size_t j = i + 1; j < q->values_num && a->name != NULL; j++) {
++      const ubus_value_t *b = &q->values[j];
++      if (b->name != NULL && strcmp(a->name, b->name) == 0) {
++        ERROR("ubus plugin: query \"%s\": two <Value \"%s\"> lookups", q->name,
++              a->name);
++        status = -1;
++      }
++    }
++  }
++  for (size_t i = 0; i < queries_num && status == 0; i++) {
++    if (strcmp(queries[i]->name, q->name) == 0) {
++      ERROR("ubus plugin: query \"%s\" is defined twice", q->name);
++      status = -1;
++    }
++  }
++
++  ubus_query_t **list = NULL;
++  if (status == 0) {
++    list = realloc(queries, (queries_num + 1) * sizeof(*list));
++    if (list == NULL) {
++      ERROR("ubus plugin: realloc failed");
++      status = -1;
++    }
++  }
++  if (status != 0) {
++    ERROR("ubus plugin: query \"%s\" ignored", q->name);
++    query_free(q);
++    return -1;
++  }
++  queries = list;
++  queries[queries_num++] = q;
++  return 0;
++}
++
++static int ubus_plugin_config(oconfig_item_t *ci) {
++  for (int i = 0; i < ci->children_num; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Socket", child->key) == 0) {
++      if (cf_util_get_string(child, &conf_socket) != 0)
++        conf_failed = true;
++    } else if (strcasecmp("Timeout", child->key) == 0) {
++      if (cf_util_get_int(child, &conf_timeout_ms) != 0 ||
++          conf_timeout_ms <= 0) {
++        ERROR("ubus plugin: Timeout must be a positive number of "
++              "milliseconds");
++        conf_failed = true;
++      }
++    } else if (strcasecmp("Query", child->key) == 0) {
++      query_config(child);
++    } else {
++      ERROR("ubus plugin: unknown option \"%s\"", child->key);
++      conf_failed = true;
++    }
++  }
++  return conf_failed ? -1 : 0;
++}
++
++/* What needs the type database and global interval, unknown at config. */
++static int query_init(ubus_query_t *q) {
++  for (size_t i = 0; i < q->values_num; i++) {
++    ubus_value_t *v = &q->values[i];
++
++    if (v->name != NULL)
++      continue;
++    const data_set_t *ds = plugin_get_ds(v->type);
++
++    if (ds == NULL) {
++      ERROR("ubus plugin: query \"%s\": unknown Type \"%s\"", q->name, v->type);
++      return -1;
++    }
++    if (ds->ds_num != 1) {
++      ERROR("ubus plugin: query \"%s\": Type \"%s\" has %" PRIsz
++            " data sources; only types with one are supported",
++            q->name, v->type, ds->ds_num);
++      return -1;
++    }
++    v->ds_type = ds->ds->type;
++  }
++
++  if (q->interval == 0)
++    q->interval = plugin_get_interval();
++  if (MS_TO_CDTIME_T(conf_timeout_ms) >= q->interval) {
++    ERROR("ubus plugin: query \"%s\": Timeout (%d ms) must be shorter than "
++          "the query's interval (%.3f s)",
++          q->name, conf_timeout_ms, CDTIME_T_TO_DOUBLE(q->interval));
++    return -1;
++  }
++  return 0;
++}
++
++static bool query_same_call(const ubus_query_t *a, const ubus_query_t *b) {
++  const struct blob_buf *aa = &a->args, *ba = &b->args;
++  size_t len = blob_raw_len(aa->head);
++
++  return strcmp(a->object, b->object) == 0 &&
++         strcmp(a->method, b->method) == 0 && a->interval == b->interval &&
++         len == blob_raw_len(ba->head) && memcmp(aa->head, ba->head, len) == 0;
++}
++
++static void call_free(ubus_call_t *c) {
++  if (c == NULL)
++    return;
++  sfree(c->queries);
++  sfree(c);
++}
++
++static void read_free(ubus_read_t *r) {
++  if (r == NULL)
++    return;
++  sfree(r->calls);
++  sfree(r->sent);
++  sfree(r->slots);
++  blob_buf_free(&r->msg);
++  sfree(r);
++}
++
++/* Leaves out dropped queries; keeps the old label if none is left. */
++static void call_label_build(ubus_call_t *c) {
++  char names[sizeof(c->label) - sizeof("queries ")] = "";
++  size_t n = 0;
++
++  for (size_t i = 0; i < c->queries_num; i++) {
++    const ubus_query_t *q = c->queries[i];
++    size_t len = strlen(names);
++    if (!q->invalid)
++      snprintf(names + len, sizeof(names) - len, "%s\"%s\"",
++               n++ > 0 ? ", " : "", q->name);
++  }
++  if (n > 0)
++    snprintf(c->label, sizeof(c->label), "%s %s", plural(n, "query", "queries"),
++             names);
++}
++
++static int reads_add(ubus_call_t *c) {
++  cdtime_t interval = c->queries[0]->interval;
++  ubus_read_t *r = NULL;
++
++  for (size_t i = 0; i < reads_num && r == NULL; i++)
++    if (reads[i]->interval == interval)
++      r = reads[i];
++  if (r == NULL) {
++    ubus_read_t **list = realloc(reads, (reads_num + 1) * sizeof(*list));
++    if (list == NULL)
++      return -1;
++    reads = list;
++    r = calloc(1, sizeof(*r));
++    if (r == NULL)
++      return -1;
++    r->interval = interval;
++    reads[reads_num++] = r;
++  }
++  ubus_call_t **cs = realloc(r->calls, (r->calls_num + 1) * sizeof(*cs));
++  if (cs == NULL)
++    return -1;
++  r->calls = cs;
++  r->calls[r->calls_num++] = c;
++  return 0;
++}
++
++static int calls_add(ubus_query_t *q) {
++  ubus_call_t *c = NULL;
++  bool added = false;
++
++  for (size_t i = 0; i < calls_num && c == NULL; i++)
++    if (query_same_call(calls[i]->queries[0], q))
++      c = calls[i];
++  if (c == NULL) {
++    ubus_call_t **list = realloc(calls, (calls_num + 1) * sizeof(*list));
++    if (list == NULL)
++      return -1;
++    calls = list;
++    c = calloc(1, sizeof(*c));
++    if (c == NULL)
++      return -1;
++    C_COMPLAIN_INIT(&c->complaint);
++    calls[calls_num++] = c;
++    added = true;
++  }
++  ubus_query_t **qs = realloc(c->queries, (c->queries_num + 1) * sizeof(*qs));
++  if (qs == NULL)
++    return -1;
++  c->queries = qs;
++  c->queries[c->queries_num++] = q;
++  call_label_build(c);
++  return added ? reads_add(c) : 0;
++}
++
++static void request_path(struct blob_buf *b, const ubus_query_t *q,
++                         const ubus_value_t *v) {
++  void *t = blobmsg_open_table(b, NULL);
++  if (q->root != NULL)
++    blobmsg_add_string(b, "root", q->root);
++  if (v->leaf != NULL)
++    blobmsg_add_string(b, "path", v->leaf);
++  if (v->name != NULL) {
++    char *lookup = ssnprintf_alloc("%s.%s", q->name, v->name);
++    blobmsg_add_string(b, "lookup", lookup != NULL ? lookup : "");
++    sfree(lookup);
++  } else {
++    blobmsg_add_string(
++        b, "base", v->plugin_instance != NULL ? v->plugin_instance : q->name);
++    blobmsg_add_string(b, "type", v->type);
++    if (v->type_instance != NULL)
++      blobmsg_add_string(b, "ti", v->type_instance);
++  }
++  blobmsg_close_table(b, t);
++}
++
++static void request_lookups(struct blob_buf *b) {
++  void *a = blobmsg_open_array(b, "lookups");
++  for (size_t i = 0; i < queries_num; i++) {
++    const ubus_query_t *q = queries[i];
++    for (size_t j = 0; j < q->values_num; j++) {
++      const ubus_value_t *v = &q->values[j];
++      if (v->name == NULL)
++        continue;
++      char *lookup = ssnprintf_alloc("%s.%s", q->name, v->name);
++      blobmsg_add_string(b, NULL, lookup != NULL ? lookup : "");
++      sfree(lookup);
++    }
++  }
++  blobmsg_close_array(b, a);
++}
++
++static size_t call_paths(const ubus_call_t *c) {
++  size_t n = 0;
++  for (size_t i = 0; i < c->queries_num; i++)
++    n += c->queries[i]->invalid ? 0 : c->queries[i]->values_num;
++  return n;
++}
++
++static void request_call(ubus_read_t *r, ubus_call_t *c) {
++  const ubus_query_t *first = c->queries[0];
++  const struct blob_buf *call_args = &first->args;
++  struct blob_attr *attr;
++  size_t rem;
++
++  void *t = blobmsg_open_table(&r->msg, NULL);
++  blobmsg_add_string(&r->msg, "object", first->object);
++  blobmsg_add_string(&r->msg, "method", first->method);
++  void *args = blobmsg_open_table(&r->msg, "args");
++  blob_for_each_attr(attr, call_args->head, rem) {
++    blob_put_raw(&r->msg, attr, (unsigned int)blob_pad_len(attr));
++  }
++  blobmsg_close_table(&r->msg, args);
++  void *a = blobmsg_open_array(&r->msg, "paths");
++  for (size_t i = 0; i < c->queries_num; i++) {
++    ubus_query_t *q = c->queries[i];
++    for (size_t j = 0; j < q->values_num && !q->invalid; j++) {
++      request_path(&r->msg, q, &q->values[j]);
++      r->slots[r->slots_num++] = (ubus_slot_t){q, &q->values[j]};
++    }
++  }
++  blobmsg_close_array(&r->msg, a);
++  blobmsg_close_table(&r->msg, t);
++}
++
++static int read_request_build(ubus_read_t *r) {
++  size_t paths = 0;
++
++  for (size_t i = 0; i < r->calls_num; i++) {
++    call_label_build(r->calls[i]);
++    paths += call_paths(r->calls[i]);
++  }
++  sfree(r->slots);
++  sfree(r->sent);
++  r->slots_num = r->sent_num = 0;
++  if (paths == 0)
++    return 0;
++  r->slots = calloc(paths, sizeof(*r->slots));
++  r->sent = calloc(r->calls_num, sizeof(*r->sent));
++  if (r->slots == NULL || r->sent == NULL)
++    return -1;
++
++  blob_buf_init(&r->msg, 0);
++  void *a = blobmsg_open_array(&r->msg, "calls");
++  for (size_t i = 0; i < r->calls_num; i++) {
++    ubus_call_t *c = r->calls[i];
++    if (call_paths(c) == 0)
++      continue;
++    request_call(r, c);
++    r->sent[r->sent_num++] = c;
++  }
++  blobmsg_close_array(&r->msg, a);
++  request_lookups(&r->msg);
++  /* rpcd answers within it; replies after it go to the next read. */
++  blobmsg_add_u32(&r->msg, "wait", (uint32_t)conf_timeout_ms);
++  return 0;
++}
++
++static bool entry_fields(struct blob_attr *entry, struct blob_attr **field,
++                         size_t n) {
++  struct blob_attr *attr;
++  size_t rem, i = 0;
++
++  if (!blobmsg_check_attr(entry, ATTR_IN_ARRAY) ||
++      blobmsg_type(entry) != BLOBMSG_TYPE_ARRAY)
++    return false;
++  blobmsg_for_each_attr(attr, entry, rem) {
++    /* Unnamed array elements; a string must end inside its attribute. */
++    if (!blobmsg_check_attr(attr, ATTR_IN_ARRAY) || i == n)
++      return false;
++    field[i++] = attr;
++  }
++  return i == n;
++}
++
++static const ubus_slot_t *entry_slot(const ubus_read_t *r,
++                                     struct blob_attr *index) {
++  if (!attr_is_number(index))
++    return NULL;
++  int64_t i = blobmsg_cast_s64(index);
++  return i >= 0 && (uint64_t)i < r->slots_num ? &r->slots[i] : NULL;
++}
++
++/* [ index, plugin_instance, type_instance, number ] */
++static void read_value(const ubus_read_t *r, struct blob_attr *entry) {
++  struct blob_attr *field[4];
++
++  if (!entry_fields(entry, field, 4) ||
++      blobmsg_type(field[1]) != BLOBMSG_TYPE_STRING ||
++      blobmsg_type(field[2]) != BLOBMSG_TYPE_STRING)
++    return;
++  const ubus_slot_t *slot = entry_slot(r, field[0]);
++  if (slot == NULL || slot->value->name != NULL)
++    return;
++  const ubus_value_t *v = slot->value;
++
++  value_list_t vl = VALUE_LIST_INIT;
++  value_t value;
++  if (value_convert(field[3], v->ds_type, &value) != 0)
++    return;
++  sstrncpy(vl.plugin, "ubus", sizeof(vl.plugin));
++  sstrncpy(vl.plugin_instance, blobmsg_get_string(field[1]),
++           sizeof(vl.plugin_instance));
++  sstrncpy(vl.type, v->type, sizeof(vl.type));
++  sstrncpy(vl.type_instance, blobmsg_get_string(field[2]),
++           sizeof(vl.type_instance));
++  vl.values = &value;
++  vl.values_len = 1;
++  vl.interval = r->interval;
++  plugin_dispatch_values(&vl);
++}
++
++/* [ index, message ]: drops that query. */
++static void read_error(ubus_read_t *r, struct blob_attr *entry) {
++  struct blob_attr *field[2];
++
++  if (!entry_fields(entry, field, 2) ||
++      blobmsg_type(field[1]) != BLOBMSG_TYPE_STRING)
++    return;
++  const ubus_slot_t *slot = entry_slot(r, field[0]);
++  if (slot == NULL || slot->query->invalid)
++    return;
++  ERROR("ubus plugin: query \"%s\": %s", slot->query->name,
++        blobmsg_get_string(field[1]));
++  ERROR("ubus plugin: query \"%s\" ignored", slot->query->name);
++  slot->query->invalid = true;
++  r->dropped = true;
++}
++
++/* [ status, late ] of call k. */
++static void read_call(ubus_read_t *r, size_t k, struct blob_attr *entry) {
++  struct blob_attr *field[2];
++
++  if (k >= r->sent_num || !entry_fields(entry, field, 2) ||
++      !attr_is_number(field[0]) || blobmsg_type(field[1]) != BLOBMSG_TYPE_BOOL)
++    return;
++  int64_t status = blobmsg_cast_s64(field[0]);
++  r->sent[k]->status = status >= 0 && status <= INT_MAX
++                           ? (int)status
++                           : UBUS_STATUS_UNKNOWN_ERROR;
++  r->sent[k]->late = blobmsg_get_bool(field[1]);
++}
++
++static void read_reply(struct ubus_request *req, int type,
++                       struct blob_attr *msg) {
++  ubus_read_t *r = req->priv;
++  struct blob_attr *attr, *entry;
++  size_t rem, rem2;
++
++  (void)type;
++  if (msg == NULL)
++    return;
++  blob_for_each_attr(attr, msg, rem) {
++    if (!blobmsg_check_attr(attr, ATTR_NAMED) ||
++        blobmsg_type(attr) != BLOBMSG_TYPE_ARRAY)
++      continue;
++    const char *name = blobmsg_name(attr);
++    size_t k = 0;
++    blobmsg_for_each_attr(entry, attr, rem2) {
++      if (strcmp(name, "values") == 0)
++        read_value(r, entry);
++      else if (strcmp(name, "errors") == 0)
++        read_error(r, entry);
++      else if (strcmp(name, "calls") == 0)
++        read_call(r, k++, entry);
++    }
++  }
++}
++
++/* A send to a dead ubusd returns UBUS_STATUS_INVALID_ARGUMENT but marks
++ * the socket eof. Must hold ubus_lock. */
++static bool connection_lost(void) {
++  const struct uloop_fd *sock = &ubus_ctx->sock;
++  return sock->eof;
++}
++
++/* Must hold ubus_lock. */
++static int read_lookup(ubus_read_t *r) {
++  uint32_t id;
++  int status = ubus_lookup_id(ubus_ctx, RPC_OBJECT, &id);
++
++  if (status == 0) {
++    r->object_id = id;
++    r->object_conn = ubus_conn;
++  }
++  return status == UBUS_STATUS_NOT_FOUND ? CALL_NO_RPCD : status;
++}
++
++/* Must hold ubus_lock. Returns 0, UBUS_STATUS_* or CALL_NO_RPCD. rpcd's
++ * id is kept, as ubus_lookup_id() has no timeout, and looked up again on
++ * "Not found" (rpcd restarted) and after a reconnect. */
++static int read_once(ubus_read_t *r) {
++  if (ubus_ctx == NULL) {
++    ubus_ctx = ubus_connect(conf_socket);
++    if (ubus_ctx == NULL)
++      return UBUS_STATUS_CONNECTION_FAILED;
++    ubus_conn++;
++    connected_log();
++  }
++
++  int status = 0;
++  for (int attempt = 0; attempt < 2; attempt++) {
++    bool looked_up = r->object_conn != ubus_conn;
++    if (looked_up)
++      status = read_lookup(r);
++    /* A call missing from the reply (rpcd from another version). */
++    for (size_t i = 0; i < r->sent_num; i++) {
++      r->sent[i]->status = UBUS_STATUS_NO_DATA;
++      r->sent[i]->late = false;
++    }
++    struct blob_buf *msg = &r->msg;
++    if (status == 0)
++      status = ubus_invoke(ubus_ctx, r->object_id, "read", msg->head,
++                           read_reply, r, conf_timeout_ms);
++    /* A cached id of an rpcd that restarted: look it up and call again. */
++    if (status != UBUS_STATUS_NOT_FOUND || looked_up || connection_lost())
++      break;
++    r->object_conn = 0;
++  }
++  return connection_lost() ? UBUS_STATUS_CONNECTION_FAILED : status;
++}
++
++static void call_log(ubus_call_t *c, int status) {
++  const ubus_query_t *q = c->queries[0];
++
++  /* A late reply: the object is still slow. */
++  if (status == 0 && c->late)
++    return;
++  if (status == 0)
++    c_release(LOG_INFO, &c->complaint, "ubus plugin: %s recovered", c->label);
++  else if (status == CALL_NO_RPCD)
++    c_complain_once(LOG_WARNING, &c->complaint,
++                    "ubus plugin: %s: rpcd object " RPC_OBJECT " not found: "
++                    "is collectd-mod-ubus's rpcd script installed and rpcd "
++                    "restarted?",
++                    c->label);
++  else if (status == UBUS_STATUS_TIMEOUT)
++    c_complain_once(LOG_WARNING, &c->complaint,
++                    "ubus plugin: %s: still waiting for the reply of %s %s; "
++                    "not calling again until it answers",
++                    c->label, q->object, q->method);
++  else
++    c_complain_once(LOG_WARNING, &c->complaint,
++                    "ubus plugin: %s: calling %s %s failed: %s", c->label,
++                    q->object, q->method, ubus_strerror(status));
++}
++
++static void queries_left_check(void) {
++  for (size_t i = 0; i < queries_num; i++)
++    if (!queries[i]->invalid)
++      return;
++  WARNING("ubus plugin: no valid <Query> configured");
++}
++
++static int ubus_plugin_read(user_data_t *ud) {
++  ubus_read_t *r = ud->data;
++  int status;
++
++  pthread_mutex_lock(&ubus_lock);
++  if (r->sent_num == 0) {
++    pthread_mutex_unlock(&ubus_lock);
++    return 0;
++  }
++  status = read_once(r);
++  /* libubus does not reconnect outside uloop: once per interval. */
++  if (status == UBUS_STATUS_CONNECTION_FAILED && ubus_ctx != NULL) {
++    if (ubus_reconnect(ubus_ctx, conf_socket) == 0) {
++      ubus_conn++;
++      status = read_once(r);
++    }
++  }
++  for (size_t i = 0; i < r->sent_num; i++)
++    call_log(r->sent[i], status != 0 ? status : r->sent[i]->status);
++  if (r->dropped) {
++    r->dropped = false;
++    if (read_request_build(r) != 0)
++      ERROR("ubus plugin: out of memory");
++    queries_left_check();
++  }
++  pthread_mutex_unlock(&ubus_lock);
++  /* Always 0: collectd suspends a failing read callback for growing
++   * periods, delaying recovery. */
++  return 0;
++}
++
++static int ubus_plugin_init(void) {
++  if (conf_failed)
++    return -1;
++
++  for (size_t i = 0; i < queries_num; i++) {
++    ubus_query_t *q = queries[i];
++
++    if (query_init(q) != 0) {
++      ERROR("ubus plugin: query \"%s\" ignored", q->name);
++      q->invalid = true;
++      continue;
++    }
++    if (calls_add(q) != 0) {
++      ERROR("ubus plugin: out of memory");
++      return -1;
++    }
++  }
++  if (calls_num == 0) {
++    queries_left_check();
++    return 0;
++  }
++
++  size_t valid = 0;
++  for (size_t i = 0; i < queries_num; i++)
++    valid += queries[i]->invalid ? 0 : 1;
++  INFO("ubus plugin: started: %zu %s in %zu %s, read through rpcd's " RPC_OBJECT
++       " in %zu %s (one per interval)",
++       valid, plural(valid, "query", "queries"), calls_num,
++       plural(calls_num, "call", "calls"), reads_num,
++       plural(reads_num, "request", "requests"));
++
++  for (size_t i = 0; i < calls_num; i++) {
++    const ubus_call_t *c = calls[i];
++    const ubus_query_t *q = c->queries[0];
++    if (c->queries_num > 1)
++      INFO("ubus plugin: %s share one call of %s %s", c->label, q->object,
++           q->method);
++  }
++  for (size_t i = 0; i < reads_num; i++) {
++    ubus_read_t *r = reads[i];
++    char name[DATA_MAX_NAME_LEN];
++
++    if (read_request_build(r) != 0) {
++      ERROR("ubus plugin: out of memory");
++      return -1;
++    }
++    snprintf(name, sizeof(name), "ubus-%s", r->calls[0]->queries[0]->name);
++    plugin_register_complex_read("ubus", name, ubus_plugin_read, r->interval,
++                                 &(user_data_t){.data = r});
++  }
++
++  pthread_mutex_lock(&ubus_lock);
++  ubus_ctx = ubus_connect(conf_socket);
++  bool connected = ubus_ctx != NULL;
++  if (connected) {
++    ubus_conn++;
++    connected_log();
++  }
++  pthread_mutex_unlock(&ubus_lock);
++  if (!connected)
++    WARNING("ubus plugin: cannot connect to ubus%s%s; retrying on every read",
++            conf_socket != NULL ? " at " : "",
++            conf_socket != NULL ? conf_socket : "");
++  return 0;
++}
++
++static int ubus_plugin_shutdown(void) {
++  pthread_mutex_lock(&ubus_lock);
++  if (ubus_ctx != NULL)
++    ubus_free(ubus_ctx);
++  ubus_ctx = NULL;
++  pthread_mutex_unlock(&ubus_lock);
++
++  for (size_t i = 0; i < reads_num; i++)
++    read_free(reads[i]);
++  sfree(reads);
++  reads_num = 0;
++  for (size_t i = 0; i < calls_num; i++)
++    call_free(calls[i]);
++  sfree(calls);
++  calls_num = 0;
++  for (size_t i = 0; i < queries_num; i++)
++    query_free(queries[i]);
++  sfree(queries);
++  queries_num = 0;
++  sfree(conf_socket);
++  return 0;
++}
++
++void module_register(void) {
++  plugin_register_complex_config("ubus", ubus_plugin_config);
++  plugin_register_init("ubus", ubus_plugin_init);
++  plugin_register_shutdown("ubus", ubus_plugin_shutdown);
++}
