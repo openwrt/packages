@@ -8,10 +8,11 @@
 # This script is parsed by dynamic_dns_functions.sh inside send_update() function
 #
 # using following options from /etc/config/ddns
-# option username   - keyname 
+# option username   - keyname
 # option password   - shared secret (base64 encoded)
 # option domain     - full qualified domain to update
 # option dns_server - DNS server to update
+# option param_opt  - additional comma-separated domains to update (optional)
 #
 # variable __IP already defined with the ip-address to use for update
 #
@@ -28,19 +29,22 @@ local __PROG=$(command -v nsupdate)			# BIND nsupdate ?
 [ $use_ipv6 -ne 0 ] && __RRTYPE="AAAA" || __RRTYPE="A"
 [ $force_dnstcp -ne 0 ] && __TCP="-v" || __TCP=""
 
-# create command file
-cat >$DATFILE <<-EOF
-server $dns_server
-key $username $password
-update del $domain $__RRTYPE
-update add $domain $__TTL $__RRTYPE $__IP
-show
-send
-answer
-quit
-EOF
+# handle additional comma-separated domains
+local domains="$domain"
+[ -n "$param_opt" ] && domains="$domains ${param_opt//,/ }"
 
-$__PROG -d $__TCP $DATFILE >$ERRFILE 2>&1
+# create command stream
+for domain in $domains; do
+	cat <<-EOF
+	server $dns_server
+	key $username $password
+	update del $domain $__RRTYPE
+	update add $domain $__TTL $__RRTYPE $__IP
+	show
+	send
+	answer
+	EOF
+done | $__PROG -d $__TCP >$ERRFILE 2>&1
 
 # nsupdate always return success
 write_log 7 "(k)nsupdate reports:${N}$(cat $ERRFILE)"
