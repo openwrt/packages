@@ -8,13 +8,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=freeradius3
-PKG_VERSION:=3.2.10
+PKG_VERSION:=3.2.11
 PKG_VERSION_UNDERSCORE:=$(subst .,_,${PKG_VERSION})
-PKG_RELEASE:=2
+PKG_RELEASE:=1
 
 PKG_SOURCE:=freeradius-server-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/FreeRADIUS/freeradius-server/releases/download/release_$(PKG_VERSION_UNDERSCORE)/
-PKG_HASH:=40e0cdfdcceb22cf0acb79bc29cf7c32995466a61fda09445ce5220608a55afd
+PKG_HASH:=6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=GPL-2.0
@@ -80,6 +80,7 @@ define Package/freeradius3-default
 +freeradius3-mod-eap-md5 \
 +freeradius3-mod-eap-mschapv2 \
 +freeradius3-mod-eap-peap \
++freeradius3-mod-eap-psk \
 +freeradius3-mod-eap-pwd \
 +freeradius3-mod-eap-tls \
 +freeradius3-mod-eap-ttls \
@@ -274,6 +275,12 @@ define Package/freeradius3-mod-eap-peap
   $(call Package/freeradius3/Default)
   DEPENDS:=freeradius3-mod-eap @FREERADIUS3_OPENSSL
   TITLE:=EAP/PEAP module
+endef
+
+define Package/freeradius3-mod-eap-psk
+  $(call Package/freeradius3/Default)
+  DEPENDS:=freeradius3-mod-eap @FREERADIUS3_OPENSSL
+  TITLE:=EAP/PSK module
 endef
 
 define Package/freeradius3-mod-eap-pwd
@@ -536,17 +543,6 @@ endef
 
 define Package/freeradius3-mod-rest/conffiles
 /etc/freeradius3/mods-available/rest
-endef
-
-define Package/freeradius3-mod-soh
-  $(call Package/freeradius3/Default)
-  DEPENDS:=freeradius3
-  TITLE:=SoH module
-endef
-
-define Package/freeradius3-mod-soh/conffiles
-/etc/freeradius3/mods-available/soh
-/etc/freeradius3/sites-available/soh
 endef
 
 define Package/freeradius3-mod-sometimes
@@ -858,6 +854,9 @@ ifneq ($(CONFIG_PACKAGE_freeradius3-mod-python3),)
   CONFIGURE_ARGS+= \
 		--with-modules="rlm_python3" \
 		--with-rlm-python3-config-bin="$(STAGING_DIR)/host/bin/python$(PYTHON3_VERSION)-config"
+  CONFIGURE_VARS+= \
+		PYTHON3_CFLAGS="-I$(PYTHON3_INC_DIR)" \
+		PYTHON3_LDFLAGS="-L$(STAGING_DIR)/usr/lib -lpython$(PYTHON3_VERSION)"
 else
   CONFIGURE_ARGS+= --without-rlm_python3
 endif
@@ -1078,6 +1077,7 @@ $(eval $(call BuildPlugin,freeradius3-mod-eap-gtc,rlm_eap_gtc,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-md5,rlm_eap_md5,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-mschapv2,rlm_eap_mschapv2,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-peap,rlm_eap_peap,))
+$(eval $(call BuildPlugin,freeradius3-mod-eap-psk,rlm_eap_psk,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-pwd,rlm_eap_pwd,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-sim,rlm_eap_sim,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-tls,rlm_eap_tls,))
@@ -1104,7 +1104,6 @@ $(eval $(call BuildPlugin,freeradius3-mod-redis,rlm_redis,))
 $(eval $(call BuildPlugin,freeradius3-mod-rediswho,rlm_rediswho,))
 $(eval $(call BuildPlugin,freeradius3-mod-replicate,rlm_replicate,))
 $(eval $(call BuildPlugin,freeradius3-mod-rest,rlm_rest,))
-$(eval $(call BuildPlugin,freeradius3-mod-soh,rlm_soh,))
 $(eval $(call BuildPlugin,freeradius3-mod-sometimes,rlm_sometimes,))
 $(eval $(call BuildPlugin,freeradius3-mod-sql,rlm_sql,))
 $(eval $(call BuildPlugin,freeradius3-mod-sql-map,rlm_sql_map,))
