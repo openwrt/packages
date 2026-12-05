@@ -1,0 +1,108 @@
+From 643325a13439e1fe127291663c2d56b58cf23382 Mon Sep 17 00:00:00 2001
+From: wywywywycloud <100153948+wywywywycloud@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 04:51:08 +0300
+Subject: [PATCH] weekly-upgrade: keep the standalone scheduler opt-in
+
+Disable both schedules until configured. Leave third-party feed recovery to downstream builds so official images only use owut.
+---
+ weekly-upgrade | 62 +++-----------------------------------------------
+ 1 file changed, 3 insertions(+), 59 deletions(-)
+
+diff --git a/weekly-upgrade b/weekly-upgrade
+index c8a8ef1..2afcbaa 100755
+--- a/weekly-upgrade
++++ b/weekly-upgrade
+@@ -2,25 +2,11 @@
+ set -eu
+ umask 077
+ . /etc/openwrt_release
+-state=/etc/weekly-upgrade
+ log() { logger -t weekly-upgrade "$*"; echo "$*"; }
+ exec 9>/var/lock/weekly-upgrade.lock
+ flock -n 9 || exit 0
+ trap 'rc=$?; if [ "$rc" != 0 ]; then log "Failed ($rc), see logread"; fi' EXIT
+ case "${1:-check}" in
+-restore)
+-    [ ! -e /tmp/weekly-upgrade-installing ] || exit 0
+-    [ -f "$state/target" ] || exit 0
+-    [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ] || exit 0
+-    log "Restoring signed v2rayBLISC packages"
+-    apk --update-cache add v2rayblisc luci-app-v2rayblisc
+-    if [ "$(uci -q get v2raya.config.enabled || :)" = 1 ]; then
+-        /etc/init.d/v2raya enable
+-        /etc/init.d/v2raya restart
+-    fi
+-    rm -f "$state/target"
+-    log "Package restore complete"
+-    exit 0 ;;
+ scheduled)
+     get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
+     now=$(date '+%M %H %d %m %w')
+@@ -49,9 +35,9 @@ scheduled)
+             if(day && field($1,t[1]+0,0,59) && field($2,t[2]+0,0,23) && field($4,t[4]+0,1,12)) print "yes"
+         }' | grep -qx yes
+     }
+-    if [ "$(get weekly 1)" = 1 ] && due "$(get release_cron '0 3 * * 1')"; then
++    if [ "$(get weekly 0)" = 1 ] && due "$(get release_cron '0 3 * * 1')"; then
+         set -- upgrade
+-    elif [ "$(get security_enabled 1)" = 1 ] && due "$(get security_cron '0 */4 * * *')"; then
++    elif [ "$(get security_enabled 0)" = 1 ] && due "$(get security_cron '0 */4 * * *')"; then
+         set -- security
+     else
+         exit 0
+@@ -79,26 +65,7 @@ else
+     target=$series.$patch
+     [ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
+ fi
+-[ ! -e /etc/v2rayblisc-update/transaction/pending ]
+-if [ -f "$state/target" ] && [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ]; then
+-    log "Waiting for package restoration"
+-    exit 1
+-fi
+ set -- -V "$target"
+-remove=
+-if apk info -e luci-app-weekly-upgrade >/dev/null; then
+-    remove=luci-app-weekly-upgrade/if-installed
+-fi
+-blisc=0
+-if apk info -e v2rayblisc >/dev/null; then
+-    blisc=1
+-    remove=v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed${remove:+,$remove}
+-fi
+-[ -z "$remove" ] || set -- "$@" -r "$remove"
+-if [ "$blisc" = 1 ]; then
+-    set -- "$@" \
+-        -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
+-fi
+ log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
+ case "$mode" in security*) set -- "$@" -v ;; esac
+ report=$(owut check "$@" 2>&1) || { echo "$report"; exit 1; }
+@@ -161,27 +128,4 @@ case "$mode" in security*)
+     [ "$mode" != security-preview ] || exit 0
+     ;;
+ esac
+-if [ "$blisc" = 1 ]; then
+-    [ -s /etc/apk/keys/blisc.pem.pub ]
+-    [ -s /etc/apk/repositories.d/v2rayblisc.list ]
+-    if nft list table inet v2raya_guard >/dev/null 2>&1; then
+-        log "Active forwarding guard: unattended flash deferred"
+-        exit 1
+-    fi
+-    apk --update-cache fetch --stdout v2rayblisc luci-app-v2rayblisc >/dev/null
+-    # Only arm recovery after owut verifies the image, even for the same release.
+-    hook=$(mktemp /tmp/weekly-hook.XXXXXX)
+-    printf '#!/bin/sh\nset -e\ntouch /tmp/weekly-upgrade-installing\necho %s > %s/target\n' "$target" "$state" > "$hook"
+-    chmod 700 "$hook"
+-    set -- "$@" -p "$hook"
+-fi
+-log "Starting owut for $target"
+-rc=0
+-owut upgrade "$@" || rc=$?
+-if [ "$blisc" = 1 ]; then
+-    rm -f "$hook"
+-    if [ "$rc" != 0 ] && [ -e /tmp/weekly-upgrade-installing ]; then
+-        rm -f "$state/target" /tmp/weekly-upgrade-installing
+-    fi
+-fi
+-exit "$rc"
++exec owut upgrade "$@"
