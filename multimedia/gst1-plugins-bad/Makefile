@@ -162,7 +162,7 @@ MESON_ARGS += \
 	\
 	-Dopencv=disabled \
 	-Dfaceoverlay=disabled \
-	-Dwayland=$(if $(CONFIG_PACKAGE_libgst1gl),en,dis)abled \
+	-Dwayland=$(if $(CONFIG_PACKAGE_libgst1wayland),en,dis)abled \
 	-Dx11=disabled \
 	\
 	-Daom=disabled \
@@ -347,6 +347,7 @@ $(eval $(call GstBuildLibrary,va,va,allocators video,+libdrm +libva @TARGET_x86)
 # qsv is the only user of va currently built, so remove va
 # from meta package if we're not on an appropriate target for qsv:
 GST_DEPENDS:=$(subst +libgst1va,+(TARGET_x86):libgst1va,$(GST_DEPENDS))
+$(eval $(call GstBuildLibrary,wayland,wayland,video,+libwayland))
 
 # 1: short name
 # 2: description
@@ -446,6 +447,7 @@ $(eval $(call GstBuildPlugin,videoframe_audiolevel,videoframe_audiolevel support
 $(eval $(call GstBuildPlugin,videoparsersbad,videoparsersbad support,codecparsers pbutils video,,))
 $(eval $(call GstBuildPlugin,videosignal,videosignal support,video,,))
 $(eval $(call GstBuildPlugin,vmnc,vmnc support,video,,))
+$(eval $(call GstBuildPlugin,waylandsink,wayland support,wayland,,))
 
 $(eval $(call GstBuildPlugin,bluez,bluez support,audio rtp,,+bluez-libs +glib2-gio))
 #$(eval $(call GstBuildPlugin,bz2,bzip2 support,,,+libbz2))
