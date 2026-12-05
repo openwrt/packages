@@ -1,0 +1,5 @@
+config schedule 'main'
+	option security_enabled '0'
+	option security_cron '0 */4 * * *'
+	option weekly '0'
+	option release_cron '0 3 * * 1'
