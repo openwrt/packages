@@ -263,9 +263,9 @@ MESON_ARGS += \
 	-Dintrospection=disabled \
 	-Dnls=enabled \
 	-Dorc=disabled \
-	-Dgobject-cast-checks=disabled \
-	-Dglib-asserts=disabled \
-	-Dglib-checks=disabled \
+	-Dglib_debug=disabled \
+	-Dglib_assert=false \
+	-Dglib_checks=false \
 	-Dextra-checks=disabled \
 	-Ddoc=disabled
 
