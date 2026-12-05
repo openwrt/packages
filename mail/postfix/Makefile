@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=postfix
 PKG_VERSION:=3.8.2
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=http://ftp.porcupine.org/mirrors/postfix-release/official/
@@ -118,7 +118,7 @@ define Package/postfix/config
 			addresses and UTF-8 message header values.
 endef
 
-CCARGS=-DNO_NIS -fcommon
+CCARGS=-DNO_NIS -fcommon -std=gnu17
 AUXLIBS=-L$(STAGING_DIR)/usr/lib
 
 ifdef CONFIG_POSTFIX_TLS
