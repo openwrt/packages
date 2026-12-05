@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xkcptun
-PKG_VERSION:=1.09.561
+PKG_VERSION:=1.12.587
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/liudf0716/xkcptun/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=55aa4df2c426a2c6b88dca30964689cf981d5260f33f7385292736411b0c7f92
+PKG_HASH:=1185f402cb09be4a2487a59e9c06a11f90b1cc7c6e2b81c48926124e792c7a23
 
 PKG_MAINTAINER:=Dengfeng Liu <liudf0716@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
