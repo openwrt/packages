@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
 PKG_VERSION:=5.12.0
-PKG_RELEASE:=59
+PKG_RELEASE:=60
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://collectd.org/files/ \
@@ -203,6 +203,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	thermal \
 	threshold \
 	ubi \
+	ubus \
 	unixsock \
 	uptime \
 	users \
@@ -391,6 +392,7 @@ define BuildPlugin
 		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
 			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
+	$$(call Plugin/$(1)/install,$$(1))
   endef
 
   $$(eval $$(call BuildPackage,collectd-mod-$(1)))
@@ -521,6 +523,23 @@ $(eval $(call BuildPlugin,tcpconns,TCP connection tracking input,tcpconns,))
 $(eval $(call BuildPlugin,thermal,system temperatures input,thermal,))
 $(eval $(call BuildPlugin,threshold,Notifications and thresholds,threshold,))
 $(eval $(call BuildPlugin,ubi,Unsorted block images,ubi,@NAND_SUPPORT))
+# The ubus plugin reads through rpcd: its ucode script publishes the
+# object collectd.ubus that calls the objects and applies the paths.
+define Plugin/ubus/install
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/ucode $(1)/usr/share/ucode/collectd
+	$(INSTALL_DATA) ./files/usr/share/rpcd/ucode/collectd-ubus $(1)/usr/share/rpcd/ucode/
+	$(INSTALL_DATA) ./files/usr/share/ucode/collectd/ubus.uc $(1)/usr/share/ucode/collectd/
+endef
+
+# rpcd loads ucode scripts when it starts; reload re-executes it and
+# keeps its sessions, so LuCI logins survive.
+define Package/collectd-mod-ubus/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd reload
+exit 0
+endef
+
+$(eval $(call BuildPlugin,ubus,ubus method values input,ubus,+PACKAGE_collectd-mod-ubus:libubus +PACKAGE_collectd-mod-ubus:libubox +PACKAGE_collectd-mod-ubus:libblobmsg-json +PACKAGE_collectd-mod-ubus:rpcd +PACKAGE_collectd-mod-ubus:rpcd-mod-ucode +PACKAGE_collectd-mod-ubus:ucode-mod-ubus +PACKAGE_collectd-mod-ubus:ucode-mod-uloop +PACKAGE_collectd-mod-ubus:ucode-mod-log))
 $(eval $(call BuildPlugin,unixsock,unix socket output,unixsock,))
 $(eval $(call BuildPlugin,uptime,uptime status input,uptime,))
 $(eval $(call BuildPlugin,users,user logged in status input,users,))
