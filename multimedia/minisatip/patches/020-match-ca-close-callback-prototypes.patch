@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:02:49 +0100
+Subject: [PATCH] Match the CA and adapter close callback prototypes
+
+Give the CA close callback and its implementations explicit void
+parameter lists for C23. Use a separate one-argument close stub
+for the DDCI adapter.
+
+This is a compatibility fix for the OpenWrt MiniSatIP 1.3.4 package.
+
+--- a/src/tables.h
++++ b/src/tables.h
+@@ -18,7 +18,7 @@
+ typedef int (*ca_pmt_action)(adapter *ad, SPMT *pmt);
+ typedef int (*ca_pid_action)(adapter *ad, SPMT *pmt, int pid);
+ typedef int (*ca_device_action)(adapter *ad);
+-typedef int (*ca_close_action)();
++typedef int (*ca_close_action)(void);
+ 
+ typedef struct struct_CA_op {
+     ca_pid_action ca_add_pid, ca_del_pid;
+--- a/src/ca.c
++++ b/src/ca.c
+@@ -2890,7 +2890,7 @@ int dvbca_close_dev(adapter *ad) {
+     return 1;
+ }
+ 
+-int dvbca_close() {
++int dvbca_close(void) {
+     int i;
+     for (i = 0; i < MAX_ADAPTERS; i++)
+         if (ca_devices[i] && ca_devices[i]->enabled) {
+--- a/src/ddci.c
++++ b/src/ddci.c
+@@ -259,7 +259,8 @@ int ddci_close_all() {
+     return 0;
+ }
+ 
+-int ddci_close(adapter *a) { return 0; }
++int ddci_close(void) { return 0; }
++int ddci_close_adapter(adapter *a) { return 0; }
+ 
+ // return 0 if
+ int create_channel_for_pmt(Sddci_channel *c, SPMT *pmt) {
+@@ -1411,7 +1412,7 @@ void find_ddci_adapter(adapter **a) {
+                 ad->tune = NULL;
+                 ad->delsys = ddci_delsys;
+                 ad->post_init = ddci_post_init;
+-                ad->close = ddci_close;
++                ad->close = ddci_close_adapter;
+                 ad->get_signal = NULL;
+                 ad->set_pid = ddci_set_pid;
+                 ad->del_filters = ddci_del_filters;

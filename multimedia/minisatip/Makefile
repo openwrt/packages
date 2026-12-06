@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=minisatip
 PKG_VERSION:=1.3.4
-PKG_RELEASE:=2
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/catalinii/minisatip/tar.gz/v$(PKG_VERSION)?
@@ -49,6 +49,11 @@ CONFIGURE_ARGS += \
 	--enable-dvbcsa \
 	--$(if $(CONFIG_MINISATIP_AES),en,dis)able-dvbca \
 	--$(if $(CONFIG_MINISATIP_CLIENT),en,dis)able-satipc
+
+MAKE_FLAGS += \
+	MAJOR="$(basename $(PKG_VERSION))." \
+	MINOR="$(lastword $(subst ., ,$(PKG_VERSION)))" \
+	REVISION=
 
 define Package/minisatip/install
 	$(INSTALL_DIR) $(1)/usr/bin

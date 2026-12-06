@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cqueues
 PKG_VERSION:=20200726
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_MAINTAINER:=Siger Yang <siger.yang@outlook.com>
 
 PKG_MIRROR_HASH:=214a09c250e92d12cd63cdaedce9491f874a920e8222cc4faf10a978ec7bd1bd
@@ -38,7 +38,8 @@ define Package/cqueues/default/description
  notification framework for Lua on Unix. 
 endef
 
-TARGET_CFLAGS += $(FPIC)
+# The upstream DNS dispatcher uses unprototyped callbacks and GNU C99.
+TARGET_CFLAGS += $(FPIC) -std=gnu99
 TARGET_LDFLAGS += $(FPIC)
 
 define Package/cqueues

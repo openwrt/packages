@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:11:33 +0100
+Subject: [PATCH] Append caller build flags to the configured defaults
+
+The makefile sets CFLAGS and LDFLAGS internally. Keep its feature flags
+and allow the toolchain options to be appended.
+
+--- a/GNUmakefile
++++ b/GNUmakefile
+@@ -75,6 +75,9 @@ ifneq ($(PIE),)
+ CFLAGS+=-fPIC -fpie
+ endif
+ 
++CFLAGS+=$(EXTRA_CFLAGS)
++LDFLAGS+=$(EXTRA_LDFLAGS)
++
+ acc: acc.c
+ 	$(CC) -o $@ $< $(CFLAGS) $(LDFLAGS) -lowfat
+ 

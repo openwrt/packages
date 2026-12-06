@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wifidog
 PKG_VERSION:=1.3.0
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/wifidog/wifidog-gateway
@@ -24,6 +24,8 @@ PKG_FIXUP:=autoreconf
 PKG_INSTALL:=0
 
 include $(INCLUDE_DIR)/package.mk
+
+TARGET_CFLAGS += -std=gnu17
 
 define Package/wifidog/Default
   SUBMENU:=Captive Portals
