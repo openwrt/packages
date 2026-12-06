@@ -464,6 +464,8 @@ Please note: `first:` only fits formats where the source IP is genuinely the fir
 
 You find the `Log Terms` option in LuCI under the `Log Settings` tab. Feel free to add more log terms to meet your needs and protect additional services.
 
+Please note: banIP accepts packets of already established sessions before the Sets are evaluated, therefore a ban as such only applies to new connections. This is sufficient for SSH, e.g. dropbear logs `Exit before auth from` when the session ends and closes a connection after 10 failed attempts anyway. Services that accept many login attempts within one persistent connection, e.g. LuCI or other web applications with HTTP keep-alive exposed to the internet, could still be used over a connection that was established before the ban. Therefore the log monitor flushes all conntrack entries of a banned IP right away (via `/proc/net/nf_conntrack`, provided by an OpenWrt kernel patch), so that the next packet of such a session hits the regular inbound rules and gets dropped.
+
 **Allow-/Blocklist handling**  
 banIP supports local allow- and block-lists, MAC/IPv4/IPv6 addresses (incl. ranges in CIDR notation) or domain names. These files are located in /etc/banip/banip.allowlist and /etc/banip/banip.blocklist.
 Unsuccessful login attempts or suspicious requests will be tracked and added to the local blocklist (see the `ban_autoblocklist` option). The blocklist behaviour can be further tweaked with the `ban_nftexpiry` option.

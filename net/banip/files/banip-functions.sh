@@ -3250,6 +3250,14 @@ f_monitor() {
 						f_log "debug" "f_monitor ::: refreshed local monitor cache at ${date_stamp}"
 					fi
 					block_cache="${block_cache} ${ip} "
+
+					# flush the conntrack entries of this IP, the established/related shortcut keeps running sessions alive otherwise.
+					#
+					case "${ip}" in
+					*.* | *:*)
+						printf '%s\n' "${ip}" 2>/dev/null >"/proc/net/nf_conntrack"
+						;;
+					esac
 					f_log "info" "add IP '${ip}' (cnt: ${ban_logcount}, expiry: ${ban_nftexpiry:-"0"}) to blocklist${proto} Set"
 				else
 					f_log "info" "failed to add IP '${ip}' to blocklist${proto} Set with rc '${?}'"
