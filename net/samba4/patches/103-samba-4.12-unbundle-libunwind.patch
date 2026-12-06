@@ -1,0 +1,40 @@
+From 10bf39c0a2f5e7995f9701ce48c8eb12b14b401e Mon Sep 17 00:00:00 2001
+From: Andy Walsh <andy.walsh44+github@gmail.com>
+Date: Wed, 10 Jun 2020 09:00:00 +0000
+Subject: [PATCH] Unbundle libunwind
+
+Build against the system libunwind and remove the bundled copy.
+
+Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
+---
+--- a/lib/util/wscript_configure
++++ b/lib/util/wscript_configure
+@@ -28,17 +28,17 @@
+         Logs.info("Building without Jansson JSON log support")
+ 
+ conf.SET_TARGET_TYPE('LIBUNWIND', 'EMPTY')
+-if Options.options.with_libunwind:
+-    if conf.check_cfg(package='libunwind-generic',
+-                      args='--cflags --libs',
+-                      msg='Checking for libunwind',
+-                      uselib_store='LIBUNWIND',
+-                      mandatory=False):
+-        if conf.CHECK_HEADERS('libunwind.h'):
+-            conf.SET_TARGET_TYPE('LIBUNWIND', 'SYSLIB')
+-    else:
+-        raise Errors.WafError('--with-libunwind specified but libunwind not found')
+-elif Options.options.with_libunwind == None:
++#if Options.options.with_libunwind:
++    #if conf.check_cfg(package='libunwind-generic',
++                      #args='--cflags --libs',
++                      #msg='Checking for libunwind',
++                      #uselib_store='LIBUNWIND',
++                      #mandatory=False):
++        #if conf.CHECK_HEADERS('libunwind.h'):
++            #conf.SET_TARGET_TYPE('LIBUNWIND', 'SYSLIB')
++    #else:
++        #raise Errors.WafError('--with-libunwind specified but libunwind not found')
++if Options.options.with_libunwind == None:
+     if not conf.CONFIG_SET('HAVE_BACKTRACE_SYMBOLS') \
+        and not Options.options.disable_fault_handling:
+         raise Errors.WafError(
