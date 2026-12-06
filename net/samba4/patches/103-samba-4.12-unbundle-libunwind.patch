@@ -9,7 +9,7 @@ Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
 ---
 --- a/lib/util/wscript_configure
 +++ b/lib/util/wscript_configure
-@@ -28,17 +28,17 @@
+@@ -28,17 +28,17 @@ if Options.options.with_json is not Fals
          Logs.info("Building without Jansson JSON log support")
  
  conf.SET_TARGET_TYPE('LIBUNWIND', 'EMPTY')
