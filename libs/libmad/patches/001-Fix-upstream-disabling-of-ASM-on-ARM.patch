@@ -1,0 +1,22 @@
+From b47fa8c9a9fccdd542ebdbd2cc77f1a4ae3aeaf8 Mon Sep 17 00:00:00 2001
+From: James Buren <braewoods+gl@braewoods.net>
+Date: Sun, 6 Dec 2026 22:14:03 -0600
+Subject: [PATCH] Fix upstream disabling of ASM on ARM
+
+Upstream now disables ASM on ARM by default but their implemented
+solution was causing builds to fail on ARM. So fix that for now.
+---
+ CMakeLists.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -83,7 +83,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "(
+ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES ".*(arm|ARM).*")
+   message(STATUS "Using ARM fixed point math")
+   option (FPM_ARM "ARM fixed point math" ON)
+-  if(ASO and FALSE)
++  if(ASO AND FALSE)
+     enable_language(ASM)
+     list(APPEND MAD_CONFIG_DEFS ASO_INTERLEAVE1 ASO_IMDCT)
+     if (BUILD_SHARED_LIBS)
