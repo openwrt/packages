@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gensio
-PKG_VERSION:=2.8.4
+PKG_VERSION:=3.0.5
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=@SF/ser2net
-PKG_HASH:=28807dce0373f04271d44e1cdd38aa9486f3dd3060867b9acd370ece10404f62
+PKG_HASH:=8e25f62e7fe3873daad8f81dd9a3e2a73dc6fb5337e17716b57f3bc3323d999e
 
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
@@ -46,7 +46,12 @@ CONFIGURE_ARGS += \
 	--$(if $(CONFIG_GENSIO_PTHREADS),with,without)-pthreads \
 	--$(if $(CONFIG_GENSIO_GLIB),with,without)-glib \
 	--$(if $(CONFIG_GENSIO_TCL),with,without)-tcl \
-	--without-afskmdm \
+	--without-fsk \
+	--without-hdlc \
+	--without-convcode \
+	--without-axfec \
+	--without-soapy \
+	--without-libsoapy \
 	--without-alsa \
 	--without-ax25 \
 	--without-cm108gpio \
