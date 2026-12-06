@@ -133,7 +133,15 @@ bundle_dhcp_networks() {
       case $ifsubnet in
         "${ifdashname}"@*)
           # Special GLA protection for local block; ULA protected default
-          UB_LIST_NETW_LAN="$UB_LIST_NETW_LAN $ifsubnet"
+          case " $UB_LIST_NETW_LAN " in
+            *" $ifsubnet "*)
+              # already added via iface_lan or dhcp
+              ;;
+
+            *)
+              UB_LIST_NETW_LAN="$UB_LIST_NETW_LAN $ifsubnet"
+              ;;
+          esac
           ;;
       esac
     done
@@ -155,7 +163,15 @@ bundle_lan_networks() {
       case $ifsubnet in
         "${ifdashname}"@*)
           # Special GLA protection for local block; ULA protected default
-          UB_LIST_NETW_LAN="$UB_LIST_NETW_LAN $ifsubnet"
+          case " $UB_LIST_NETW_LAN " in
+            *" $ifsubnet "*)
+              # already added via iface_lan or dhcp
+              ;;
+
+            *)
+              UB_LIST_NETW_LAN="$UB_LIST_NETW_LAN $ifsubnet"
+              ;;
+          esac
           ;;
       esac
     done
@@ -174,9 +190,9 @@ bundle_wan_networks() {
 
   if [ -n "$ifdashname" ] && [ -n "$UB_LIST_NETW_ALL" ] ; then
     for ifsubnet in $UB_LIST_NETW_ALL ; do
-      case $UB_LIST_NETW_LAN in
-        *"${ifsubnet}"*)
-          # If LAN, then not WAN ... scripts might become complex
+      case " $UB_LIST_NETW_LAN $UB_LIST_NETW_WAN " in
+        *" $ifsubnet "*)
+          # If LAN, then not WAN, and each WAN subnet only once
           ;;
 
         *)
