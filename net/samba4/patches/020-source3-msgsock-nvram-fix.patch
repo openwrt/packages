@@ -1,6 +1,16 @@
+From 170a462676d06fd2078131b116776c29b3d54d2a Mon Sep 17 00:00:00 2001
+From: Andy Walsh <andy.walsh44+github@gmail.com>
+Date: Mon, 16 Dec 2019 02:00:00 +0000
+Subject: [PATCH] source3: store msg.sock under the lock directory
+
+Use lock_path() instead of private_path() for the messaging socket so it
+is placed in the per-instance lock directory.
+
+Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
+---
 --- a/source3/lib/messages.c
 +++ b/source3/lib/messages.c
-@@ -501,7 +501,7 @@ static NTSTATUS messaging_init_internal(
+@@ -573,7 +573,7 @@
  		return NT_STATUS_ACCESS_DENIED;
  	}
  
@@ -9,7 +19,7 @@
  	if (priv_path == NULL) {
  		return NT_STATUS_NO_MEMORY;
  	}
-@@ -664,7 +664,7 @@ NTSTATUS messaging_reinit(struct messagi
+@@ -811,7 +811,7 @@
  		msg_ctx->per_process_talloc_ctx,
  		msg_ctx->event_ctx,
  		&msg_ctx->id.unique_id,
