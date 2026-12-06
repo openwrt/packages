@@ -120,8 +120,8 @@
  !NO!SUBS!
  
          case "$osname" in
-@@ -1130,8 +1131,8 @@ pod/perl5400delta.pod: pod/perldelta.pod
- 	$(LNS) perldelta.pod pod/perl5400delta.pod
+@@ -1130,8 +1131,8 @@ pod/perl5405delta.pod: pod/perldelta.pod
+ 	$(LNS) perldelta.pod pod/perl5405delta.pod
  
  extra.pods: $(MINIPERL_EXE)
 -	-@test ! -f extra.pods || rm -f `cat extra.pods`
