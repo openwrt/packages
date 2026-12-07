@@ -458,6 +458,8 @@ haproxy5 : 'first:haproxy\[.* SSL handshake failure .*error:.*:bad key share'
 
 Please note: the log terms are POSIX basic regular expressions (as used by `logread -e`), i.e. `+`, `?`, `|` and `{}` are plain characters - use e.g. `[A-Z][A-Z]*` instead of `[A-Z]+`. haproxy logs IPv6 client addresses without brackets (`<ip>:<port>`), so the port can't be separated reliably from the address - with haproxy only IPv4 client addresses are extracted reliably.
 
+The log terms are checked on start of the log monitor: invalid terms, terms with back-references (e.g. `\(a\)\1`) and terms matching an empty line (e.g. `.*` or `a\|`) are skipped with an info message in the system log, all other terms stay active.
+
 The `first:`/`last:` prefix is parsed off before matching and applies only to that single term, so terms with different anchors can be mixed freely.
 
 Please note: `first:` only fits formats where the source IP is genuinely the first address in the line. Do **not** use it for Suricata fast.log (its leading `[1:2013:7]` signature id) or netfilter `LOG` lines (their leading `MAC=` field), as that leading field would be picked instead of the source — keep those on the default `last`.  
