@@ -3010,7 +3010,7 @@ f_exit() {
 f_monitor() {
 	local nft_expiry ip proto rdap_log rdap_rc rdap_start rdap_end rdap_range rdap_regex rdap_country rdap_nic rdap_info log_type allow_v4 allow_v6 block_v4 block_v6
 	local file cache_ts date_stamp time_now time_elapsed cache_interval rdap_interval rdap_tsfile rdap_lock rdap_jobs
-	local rdap_ts block_cache block_cache_limit block_cache_cnt monitor_set
+	local rdap_ts block_cache block_cache_limit block_cache_cnt monitor_set rs us term_map term_rec term_pat term_cnt term_err term_rc
 
 	# intervals for periodic cache refresh and RDAP queries
 	#
@@ -3033,6 +3033,39 @@ f_monitor() {
 		log_type="tail"
 	elif [ -x "${ban_logreadcmd}" ] && [ "${ban_logreadcmd##*/}" = "logread" ]; then
 		log_type="logread"
+	fi
+
+	# validate the log terms, 'logread -e' silently drops its filter if the combined regex can't be compiled,
+	# terms matching an empty line (e.g. '.*' or 'a\|') would pass every log line, back-references get renumbered in the combined regex
+	#
+	if [ -n "${ban_logterm_map}" ]; then
+		rs="$(printf '\036')"
+		us="$(printf '\037')"
+		term_map="${ban_logterm_map}"
+		term_cnt="0"
+		ban_logterm=""
+		ban_logterm_map=""
+		while [ -n "${term_map}" ]; do
+			term_rec="${term_map%%"${rs}"*}"
+			term_map="${term_map#*"${rs}"}"
+			term_pat="${term_rec#*"${us}"}"
+			term_cnt="$((term_cnt + 1))"
+			term_err="$(printf '\n' | "${ban_grepcmd}" -q -e "${term_pat}" 2>&1)"
+			term_rc="${?}"
+			if [ -n "${term_err}" ]; then
+				f_log "info" "skip invalid log term #${term_cnt} '${term_pat}'"
+				continue
+			elif [ "${term_rc}" = "0" ]; then
+				f_log "info" "skip log term #${term_cnt} '${term_pat}', it matches an empty line"
+				continue
+			fi
+			if printf '%s' "${term_pat}" | "${ban_grepcmd}" -qE '(^|[^\\])(\\\\)*\\[1-9]'; then
+				f_log "info" "skip log term #${term_cnt} '${term_pat}', back-references are not supported"
+				continue
+			fi
+			ban_logterm="${ban_logterm:+${ban_logterm}\\|}${term_pat}"
+			ban_logterm_map="${ban_logterm_map}${term_rec}${rs}"
+		done
 	fi
 
 	# start log monitoring
@@ -3128,6 +3161,71 @@ f_monitor() {
 				return res
 			}
 			function anchor_for(line, k) { for (k = 1; k <= nterm; k++) if (line ~ pat[k]) return anc[k]; return "last" }
+			# translate a log term (POSIX BRE incl. the \| \+ \? extensions, as used by logread/grep -e)
+			# into a gawk ERE, returns "" for back-references and unterminated bracket expressions,
+			# both are already rejected by the log term validation
+			#
+			function bre2ere(b, e, i, j, k, n, c, d, st) {
+				e = ""
+				n = length(b)
+				i = 1
+				st = 1
+				while (i <= n) {
+					c = substr(b, i, 1)
+					if (c == "[") {
+						j = i + 1
+						if (substr(b, j, 1) == "^") j++
+						if (substr(b, j, 1) == "]") j++
+						while (j <= n && substr(b, j, 1) != "]") {
+							d = substr(b, j + 1, 1)
+							if (substr(b, j, 1) == "[" && d != "" && index(":.=", d)) {
+								k = index(substr(b, j + 2), d "]")
+								j = k ? j + k + 3 : n + 1
+							} else {
+								j++
+							}
+						}
+						if (j > n) return ""
+						d = substr(b, i, j - i + 1)
+						gsub(/\\/, "\\\\", d)
+						e = e d
+						i = j + 1
+						st = 0
+						continue
+					}
+					if (c == "\\") {
+						d = substr(b, i + 1, 1)
+						if (d == "" || d ~ /[1-9]/) return ""
+						if (index("(){}|+?", d)) {
+							e = e d
+							st = (d == "(" || d == "|")
+						} else {
+							e = e c d
+							st = 0
+						}
+						i += 2
+						continue
+					}
+					if (c == "^") {
+						e = e (st ? "^" : "\\^")
+						i++
+						continue
+					}
+					if (c == "*" && st) {
+						e = e "\\*"
+					} else if (c == "$") {
+						d = substr(b, i + 1, 2)
+						e = e ((i == n || d == "\\)" || d == "\\|") ? "$" : "\\$")
+					} else if (index("+?|{}()", c)) {
+						e = e "\\" c
+					} else {
+						e = e c
+					}
+					st = 0
+					i++
+				}
+				return e
+			}
 			BEGIN {
 				unique = 0
 				map = ENVIRON["ban_logterm_map"]
@@ -3137,9 +3235,11 @@ f_monitor() {
 				for (i = 1; i <= n; i++) {
 					if (recs[i] == "") continue
 					split(recs[i], f, "\037")
+					ere = bre2ere(f[2])
+					if (ere == "") continue
 					nterm++
 					anc[nterm] = f[1]
-					pat[nterm] = f[2]
+					pat[nterm] = ere
 					if (f[1] != "last") all_last = 0
 				}
 			}
