@@ -107,7 +107,7 @@
 +
 --- a/src/types.db
 +++ b/src/types.db
-@@ -148,6 +148,7 @@ invocations             value:DERIVE:0:U
+@@ -154,6 +154,7 @@ invocations             value:DERIVE:0:U
  io_octets               rx:DERIVE:0:U, tx:DERIVE:0:U
  io_ops                  read:DERIVE:0:U, write:DERIVE:0:U
  io_packets              rx:DERIVE:0:U, tx:DERIVE:0:U
@@ -117,7 +117,7 @@
  ipt_packets             value:DERIVE:0:U
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -1239,6 +1239,12 @@ ipstats_la_SOURCES = src/ipstats.c
+@@ -1270,6 +1270,12 @@ ipstats_la_SOURCES = src/ipstats.c
  ipstats_la_LDFLAGS = $(PLUGIN_LDFLAGS)
  endif
  
@@ -132,7 +132,7 @@
  ipvs_la_SOURCES = src/ipvs.c
 --- a/configure.ac
 +++ b/configure.ac
-@@ -7091,6 +7091,7 @@ AC_PLUGIN([ipc],                 [$plugi
+@@ -7275,6 +7275,7 @@ AC_PLUGIN([ipc],                 [$plugi
  AC_PLUGIN([ipmi],                [$plugin_ipmi],              [IPMI sensor statistics])
  AC_PLUGIN([iptables],            [$with_libiptc],             [IPTables rule counters])
  AC_PLUGIN([ipstats],             [$plugin_ipstats],           [IP packet statistics])
@@ -140,7 +140,7 @@
  AC_PLUGIN([ipvs],                [$plugin_ipvs],              [IPVS connection statistics])
  AC_PLUGIN([irq],                 [$plugin_irq],               [IRQ statistics])
  AC_PLUGIN([iwinfo],              [$with_iwinfo],              [Common iwinfo wireless statistics])
-@@ -7542,6 +7543,7 @@ AC_MSG_RESULT([    ipc . . . . . . . . .
+@@ -7731,6 +7732,7 @@ AC_MSG_RESULT([    ipc . . . . . . . . .
  AC_MSG_RESULT([    ipmi  . . . . . . . . $enable_ipmi])
  AC_MSG_RESULT([    iptables  . . . . . . $enable_iptables])
  AC_MSG_RESULT([    ipstats . . . . . . . $enable_ipstats])
@@ -150,7 +150,7 @@
  AC_MSG_RESULT([    iwinfo  . . . . . . . $enable_iwinfo])
 --- a/src/collectd.conf.in
 +++ b/src/collectd.conf.in
-@@ -145,6 +145,7 @@
+@@ -146,6 +146,7 @@
  #@BUILD_PLUGIN_IPC_TRUE@LoadPlugin ipc
  #@BUILD_PLUGIN_IPMI_TRUE@LoadPlugin ipmi
  #@BUILD_PLUGIN_IPSTATS_TRUE@LoadPlugin ipstats

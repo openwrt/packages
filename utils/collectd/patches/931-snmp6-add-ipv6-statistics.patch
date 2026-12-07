@@ -20,7 +20,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
 
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -1964,6 +1964,14 @@ TESTS += test_plugin_snmp_agent
+@@ -2033,6 +2033,14 @@ TESTS += test_plugin_snmp_agent
  
  endif
  
@@ -35,9 +35,9 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  if BUILD_PLUGIN_STATSD
  pkglib_LTLIBRARIES += statsd.la
  statsd_la_SOURCES = src/statsd.c
---- a/README
-+++ b/README
-@@ -422,6 +422,10 @@ Features
+--- a/README.md
++++ b/README.md
+@@ -447,6 +447,10 @@ Features
        network devices such as switches, routers, thermometers, rack monitoring
        servers, etc. See collectd-snmp(5).
  
@@ -50,7 +50,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
        clients and calculating rates and other aggregates out of these values.
 --- a/configure.ac
 +++ b/configure.ac
-@@ -7162,6 +7162,7 @@ AC_PLUGIN([slurm],               [$with_
+@@ -7348,6 +7348,7 @@ AC_PLUGIN([slurm],               [$with_
  AC_PLUGIN([smart],               [$plugin_smart],             [SMART statistics])
  AC_PLUGIN([snmp],                [$with_libnetsnmp],          [SNMP querying plugin])
  AC_PLUGIN([snmp_agent],          [$with_libnetsnmpagent],     [SNMP agent plugin])
@@ -58,7 +58,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_PLUGIN([statsd],              [yes],                       [StatsD plugin])
  AC_PLUGIN([swap],                [$plugin_swap],              [Swap usage statistics])
  AC_PLUGIN([synproxy],            [$plugin_synproxy],          [Synproxy stats plugin])
-@@ -7611,6 +7612,7 @@ AC_MSG_RESULT([    slurm . . . . . . . .
+@@ -7802,6 +7803,7 @@ AC_MSG_RESULT([    slurm . . . . . . . .
  AC_MSG_RESULT([    smart . . . . . . . . $enable_smart])
  AC_MSG_RESULT([    snmp  . . . . . . . . $enable_snmp])
  AC_MSG_RESULT([    snmp_agent  . . . . . $enable_snmp_agent])
@@ -68,7 +68,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_MSG_RESULT([    synproxy  . . . . . . $enable_synproxy])
 --- a/src/collectd.conf.in
 +++ b/src/collectd.conf.in
-@@ -207,6 +207,7 @@
+@@ -208,6 +208,7 @@
  #@BUILD_PLUGIN_SMART_TRUE@LoadPlugin smart
  #@BUILD_PLUGIN_SNMP_TRUE@LoadPlugin snmp
  #@BUILD_PLUGIN_SNMP_AGENT_TRUE@LoadPlugin snmp_agent
@@ -76,7 +76,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  #@BUILD_PLUGIN_STATSD_TRUE@LoadPlugin statsd
  #@BUILD_PLUGIN_SWAP_TRUE@LoadPlugin swap
  #@BUILD_PLUGIN_SYSEVENT_TRUE@LoadPlugin sysevent
-@@ -1718,6 +1719,11 @@
+@@ -1746,6 +1747,11 @@
  #  </Table>
  #</Plugin>
  
@@ -228,7 +228,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
 +} /* void module_register */
 --- a/src/types.db
 +++ b/src/types.db
-@@ -132,6 +132,8 @@ if_dropped              rx:DERIVE:0:U, t
+@@ -138,6 +138,8 @@ if_dropped              rx:DERIVE:0:U, t
  if_errors               rx:DERIVE:0:U, tx:DERIVE:0:U
  if_multicast            value:DERIVE:0:U
  if_octets               rx:DERIVE:0:U, tx:DERIVE:0:U
