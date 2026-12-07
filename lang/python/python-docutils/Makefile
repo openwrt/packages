@@ -1,11 +1,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-docutils
-PKG_VERSION:=0.23
-PKG_RELEASE:=2
+PKG_VERSION:=0.23.1
+PKG_RELEASE:=1
 
 PYPI_NAME:=docutils
-PKG_HASH:=746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e
+PKG_HASH:=8a83ac8810e41228b6f20e96a183abd2460a1757f78e2603e3d4b31fe7d29622
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=Public-Domain BSD-2-Clause Python-2.0.1 GPL-3.0-or-later
