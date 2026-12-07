@@ -259,6 +259,14 @@ boot() {
 	rc_procd start_service 'on_boot' && service_started 'on_boot'
 }
 
+# A reboot leaves the DoH servers of dnsmasq in place, as a power cut or a sysupgrade does:
+# restoring them here would send DNS to the ISP from the next boot until the proxies run.
+# A disabled service is stopped and restored as before.
+shutdown() {
+	enabled && return 0
+	stop
+}
+
 load_package_config() {
 	local param="$1"
 	config_load "$packageName"
