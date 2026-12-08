@@ -484,31 +484,39 @@ start_service() {
 	[ "$snmp_enabled" -eq 0 ] && return
 
 	local pid_file="/var/run/snmpd.pid"
+	local snmp_version
+	config_get snmp_version general snmp_version
 
 	procd_open_instance
 
 	config_foreach snmpd_agent_add agent
 	config_foreach snmpd_agentx_add agentx
 	config_foreach snmpd_system_add system
-	config_foreach snmpd_com2sec_add com2sec
-	config_foreach snmpd_com2sec6_add com2sec6
+	if [ "$snmp_version" != "v3" ]; then
+		config_foreach snmpd_com2sec_add com2sec
+		config_foreach snmpd_com2sec6_add com2sec6
+	fi
 	config_foreach snmpd_group_add group
 	config_foreach snmpd_view_add view
 	config_foreach snmpd_access_add access
-	config_foreach snmpd_trap_hostname_add trap_HostName
-	config_foreach snmpd_trap_ip_add trap_HostIP
-	config_foreach snmpd_access_default_add access_default
-	config_foreach snmpd_access_HostName_add access_HostName
-	config_foreach snmpd_access_HostIP_add access_HostIP
+	if [ "$snmp_version" != "v3" ]; then
+		config_foreach snmpd_trap_hostname_add trap_HostName
+		config_foreach snmpd_trap_ip_add trap_HostIP
+		config_foreach snmpd_access_default_add access_default
+		config_foreach snmpd_access_HostName_add access_HostName
+		config_foreach snmpd_access_HostIP_add access_HostIP
+	fi
 	config_foreach snmpd_pass_add pass
 	config_foreach snmpd_exec_add exec
 	config_foreach snmpd_extend_add extend
 	config_foreach snmpd_disk_add disk
 	config_foreach snmpd_engineid_add engineid
-	append_parm trapcommunity community trapcommunity
-	config_foreach snmpd_sink_add trapsink trapsink
-	config_foreach snmpd_sink_add trap2sink trap2sink
-	config_foreach snmpd_sink_add informsink informsink
+	if [ "$snmp_version" != "v3" ]; then
+		append_parm trapcommunity community trapcommunity
+		config_foreach snmpd_sink_add trapsink trapsink
+		config_foreach snmpd_sink_add trap2sink trap2sink
+		config_foreach snmpd_sink_add informsink informsink
+	fi
 	append_authtrapenable authtrapenable enable authtrapenable
 	append_parm v1trapaddress host v1trapaddress
 	append_parm trapsess trapsess trapsess
