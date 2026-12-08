@@ -629,6 +629,9 @@ snmpd_configure_logging() {
 start_service() {
 	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
 
+	(umask 077; : > "$CONFIGFILE")
+	chmod 0600 "$CONFIGFILE"
+
 	config_load snmpd
 
 	config_get_bool snmp_enabled general enabled 1
