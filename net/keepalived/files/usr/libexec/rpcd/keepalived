@@ -27,19 +27,25 @@ foreach_extra() {
 }
 
 keepalived_dump() {
-	local stats_file pids
+	local stats_file pids i=0
 
 	stats_file="/tmp/keepalived.json"
+	json_init
 
 	[ -f "$stats_file" ] && rm -f "$stats_file"
 
 	pids=$(pidof /usr/sbin/keepalived)
 	if [ -n "$pids" ]; then
 		kill -"$(/usr/sbin/keepalived --signum=JSON)" "$pids" > /dev/null 2>&1
-		sleep 1
-		json_load "{ \"status\" :  $(cat $stats_file) }"
-	else
-		json_init
+		while [ "$i" -lt 10 ]; do
+			ucode -e "sleep(25);"
+			if [ -s "$stats_file" ]; then
+				json_load "{ \"status\" : $(cat "$stats_file") }" 2>/dev/null
+				json_is_a status array && break
+				json_init
+			fi
+			i=$((i + 1))
+		done
 	fi
 
 	json_dump
