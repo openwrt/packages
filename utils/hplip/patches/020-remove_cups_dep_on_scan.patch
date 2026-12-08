@@ -1,11 +1,11 @@
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -82,7 +82,7 @@ else
+@@ -88,7 +88,7 @@ else
  libsane_hpaio_la_LDFLAGS = -version-info 1:0:0
  endif
  # The following is a interlibrary dependency that must be compiled first.
 -libsane_hpaio_la_LIBADD = libhpip.la libhpmud.la libhpipp.la $(DBUS_LIBS) -lcups -ldl
-+libsane_hpaio_la_LIBADD = libhpip.la libhpmud.la libhpipp.la $(DBUS_LIBS) -ldl
++libsane_hpaio_la_LIBADD = libhpip.la libhpmud.la $(DBUS_LIBS) -ldl
  #libsane_hpaio_la_CFLAGS = -DWITH_NONAMESPACES -DSOAP_DEBUG
  libsane_hpaio_la_CFLAGS = $(DBUS_CFLAGS) -Iprotocol $(SECURITY_CFLAGS)
  libsane_hpaio_la_LDFLAGS += $(SECURITY_LDFLAGS)
@@ -19,7 +19,7 @@
  #include "hpmud.h"
  
  #ifdef HAVE_LIBAVAHI
-@@ -150,98 +149,6 @@ static int GetUriLine(char *buf, char *u
+@@ -151,98 +150,6 @@ static int GetUriLine(char *buf, char *u
     return i;
  }
  
@@ -118,7 +118,7 @@
  static int AddDevice(char *uri)
  {
      struct hpmud_model_attributes ma;
-@@ -294,7 +201,6 @@ static int DevDiscovery(int localOnly)
+@@ -295,7 +202,6 @@ static int DevDiscovery(int localOnly)
      char uri[HPMUD_LINE_SIZE];
      char *tail = message;
      int i, scan_type, cnt=0, total=0, bytes_read;
@@ -126,7 +126,7 @@
      char* token = NULL;
      enum HPMUD_RESULT stat;
  
-@@ -308,38 +214,6 @@ static int DevDiscovery(int localOnly)
+@@ -309,38 +215,6 @@ static int DevDiscovery(int localOnly)
          GetUriLine(tail, uri, &tail);
          total += AddDevice(uri);
      }
