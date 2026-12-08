@@ -1,6 +1,6 @@
 --- a/src/main/process.cc
 +++ b/src/main/process.cc
-@@ -680,7 +680,7 @@ int DisplayBanner()
+@@ -698,7 +698,7 @@ int DisplayBanner()
  #endif
      LogMessage("           Using DAQ version %s\n", daq_version_string());
  #ifdef HAVE_HYPERSCAN
