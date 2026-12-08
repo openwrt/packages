@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=strongswan
-PKG_VERSION:=6.1.0
-PKG_RELEASE:=4
+PKG_VERSION:=6.2.0
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://download.strongswan.org/ https://download2.strongswan.org/
-PKG_HASH:=fe6c97481298767213cfc2e9a1da29fdd8018d481ff4cb9cf0283099654f20d4
+PKG_HASH:=d67e527b9d5c4293e5f018e58736e2617f51a2c1761665ca1b6ff34cf3a0421c
 
 PKG_MAINTAINER:=Philip Prindeville <philipp@redfish-solutions.com>, Noel Kuntze <noel.kuntze@thermi.consulting>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -419,6 +419,7 @@ endef
 endef
 
 CONFIGURE_ARGS+= \
+	--disable-compsigs \
 	--disable-scripts \
 	--disable-static \
 	--enable-ikev1 \
@@ -621,7 +622,7 @@ $(eval $(call BuildPlugin,lookip,enable fast virtual IP lookup and notification,
 $(eval $(call BuildPlugin,md4,MD4 crypto,))
 $(eval $(call BuildPlugin,md5,MD5 crypto,))
 $(eval $(call BuildPlugin,mgf1,MGF1 crypto,))
-$(eval $(call BuildPlugin,ml,ML-KEM key exchange,+strongswan-mod-random +strongswan-mod-sha3))
+$(eval $(call BuildPlugin,ml,ML-KEM and ML-DSA crypto,+strongswan-mod-random +strongswan-mod-sha1 +strongswan-mod-sha3))
 $(eval $(call BuildPlugin,mysql,MySQL database interface,+strongswan-mod-sql +PACKAGE_strongswan-mod-mysql:libmysqlclient-r))
 $(eval $(call BuildPlugin,openssl,OpenSSL crypto,+PACKAGE_strongswan-mod-openssl:libopenssl))
 $(eval $(call BuildPlugin,pem,PEM decoding,))
