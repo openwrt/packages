@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-socketio
-PKG_VERSION:=5.17.0
+PKG_VERSION:=5.19.0
 PKG_RELEASE:=1
 
 PYPI_NAME:=python-socketio
 PYPI_SOURCE_NAME:=python_socketio
-PKG_HASH:=c3bbfc4937dcfea7c4d1b182afa94d4a30335d153987e8f2078b344beacf95a0
+PKG_HASH:=86a7119eb8c96ce647c12270bae3e7c6d7738cdfcd59715be1a4c18d1f57f8a5
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=MIT
