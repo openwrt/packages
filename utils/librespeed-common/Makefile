@@ -9,20 +9,29 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=librespeed-common
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=9
+PKG_RELEASE:=10
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
 
 include $(INCLUDE_DIR)/package.mk
+include ../../lang/golang/golang-values.mk
+
+LIBRESPEED_GO_ARCHES:=$(patsubst @%,%,$(GO_ARCH_DEPENDS))
 
 define Package/librespeed-common
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=LibreSpeed measurement orchestration
-  DEPENDS:=librespeed-cli +rpcd-mod-ucode +jsonfilter +ucode +ucode-mod-fs \
+  # Use the Go client unless the Rust client is already selected at the
+  # required level. On PowerPC the Rust client is the only provider.
+  DEPENDS:=@($(LIBRESPEED_GO_ARCHES)||((powerpc||powerpc64)&&!USE_RUST_TOOLCHAIN)) \
+	@+($(LIBRESPEED_GO_ARCHES)&&PACKAGE_librespeed-cli-rust<PACKAGE_librespeed-common):PACKAGE_librespeed-cli \
+	@+(powerpc||powerpc64):PACKAGE_librespeed-cli-rust \
+	+rpcd-mod-ucode +jsonfilter +ucode +ucode-mod-fs \
 	+ucode-mod-uci +jshn
+  EXTRA_DEPENDS:=librespeed-client$(if $(CONFIG_USE_APK), (>=0))
   PKGARCH:=all
 endef
 
