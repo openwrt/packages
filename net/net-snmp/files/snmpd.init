@@ -264,6 +264,16 @@ snmpd_sink_add() {
 }
 
 snmpd_snmpv3_add_with_security_level() {
+	local cfg="$1"
+	local security_level="$2"
+	local username="$3"
+	local useraccess="$4"
+	local auth_type="$5"
+	local auth_pass="$6"
+	local privacy_type="$7"
+	local privacy_pass="$8"
+	local oid_val="$9"
+
 	case "$security_level" in
 		noAuthNoPriv)
 			echo "createUser $username" >> "$CONFIGFILE"
@@ -369,7 +379,10 @@ snmpd_snmpv3_add() {
 			#Fallthrough if not set and use behaviour as before
 			;;
 		noAuthNoPriv|authPriv|authNoPriv)
-			snmpd_snmpv3_add_with_security_level
+			snmpd_snmpv3_add_with_security_level \
+				"$cfg" "$security_level" "$username" \
+				"$useraccess" "$auth_type" "$auth_pass" \
+				"$privacy_type" "$privacy_pass" "$oid_val"
 			return
 			;;
 		*)
