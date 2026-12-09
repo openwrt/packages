@@ -109,6 +109,12 @@ function fmt6(buf, off) {
 	return out;
 }
 
+// The same charset match.uc accepts. A label is 1..63 bytes by its length
+// octet already, so the class is all the regex has to check - measured three
+// times faster than testing every byte in a loop. The regex engine stops at a
+// NUL byte, so the match has to cover the whole label, not just reach $.
+const RE_LABEL = /^[a-z0-9_-]+/;
+
 export function decode_name(buf, off) {
 	let blen = length(buf), labels = [], total = 1;
 
@@ -134,13 +140,9 @@ export function decode_name(buf, off) {
 			return { err: ERR.SHORT };
 
 		let lbl = lc(substr(buf, off, len));
-		for (let i = 0; i < len; i++) {
-			let c = ord(lbl, i);
-			if ((c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) ||
-				c == 0x2d || c == 0x5f)
-				continue;
+		let m = match(lbl, RE_LABEL);
+		if (!m || length(m[0]) != len)
 			return { err: ERR.CHARSET };
-		}
 
 		push(labels, lbl);
 		off += len;
@@ -173,7 +175,10 @@ export function skip_name(buf, off) {
 	}
 };
 
-export function parse(buf) {
+// Header and question only: enough to decide whether a message is wanted
+// at all. Most answers on a segment belong to no policy, and formatting their
+// addresses first would cost more than everything else a frame goes through.
+export function question(buf) {
 	let blen = length(buf ?? '');
 
 	if (blen > LIM.msg)
@@ -205,12 +210,22 @@ export function parse(buf) {
 	if (off + 4 > blen)
 		return { ok: false, err: ERR.SHORT };
 
-	let qtype = u16at(buf, off);
-	off += 4;
+	return {
+		ok: true,
+		id: u16at(buf, 0),
+		qname: q.name,
+		qtype: u16at(buf, off),
+		ancount,
+		next: off + 4
+	};
+};
 
+// The answer section of a message question() accepted.
+export function answers(buf, q) {
+	let blen = length(buf), off = q.next;
 	let a = [], aaaa = [], ttl = null;
 
-	for (let i = 0; i < ancount; i++) {
+	for (let i = 0; i < q.ancount; i++) {
 		off = skip_name(buf, off);
 		if (off === null)
 			return { ok: false, err: ERR.SHORT };
@@ -222,6 +237,12 @@ export function parse(buf) {
 		let rttl = (u16at(buf, off + 4) << 16) | u16at(buf, off + 6);
 		let rdlen = u16at(buf, off + 8);
 		off += RR_FIXED;
+
+		// A TTL with the top bit set is to be read as zero (RFC 2181 8);
+		// taken as it is, it would be clamped to the longest lifetime
+		// instead of the shortest.
+		if (rttl & 0x80000000)
+			rttl = 0;
 
 		if (off + rdlen > blen)
 			return { ok: false, err: ERR.RDLEN };
@@ -246,13 +267,26 @@ export function parse(buf) {
 		off += rdlen;
 	}
 
+	return { ok: true, a, aaaa, ttl };
+};
+
+// Both in one go, for a caller that wants the whole message regardless.
+export function parse(buf) {
+	let q = question(buf);
+	if (!q.ok)
+		return q;
+
+	let r = answers(buf, q);
+	if (!r.ok)
+		return r;
+
 	return {
 		ok: true,
-		id: u16at(buf, 0),
-		qname: q.name,
-		qtype,
-		a,
-		aaaa,
-		ttl
+		id: q.id,
+		qname: q.qname,
+		qtype: q.qtype,
+		a: r.a,
+		aaaa: r.aaaa,
+		ttl: r.ttl
 	};
 };

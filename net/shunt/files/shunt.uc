@@ -99,13 +99,6 @@ function report(kind, issues) {
 		log('warn', sprintf('%s: %J', kind, i));
 }
 
-// The one remaining child process besides `nft -f -`: nft's own existence
-// check for the table. Not called `run` - that name is the daemon's own
-// entry point.
-function quiet(argv) {
-	return system([ '/bin/sh', '-c', 'exec "$0" "$@" 2>/dev/null', ...argv ]);
-}
-
 let rtnl_mod = null;
 
 // Routes and rules go over rtnetlink through ucode-mod-rtnl. Without the
@@ -135,8 +128,10 @@ function rt_quiet(ops) {
 		rt_exec(rt, op);
 }
 
+// Started from an argument array: no /bin/sh between the daemon and nft.
+// stderr stays inherited, so nft's own complaints still reach the log.
 function nft_pipe(batch, what) {
-	let fh = popen('nft -f -', 'w');
+	let fh = popen([ 'nft', '-f', '-' ], 'w');
 
 	if (!fh) {
 		log('err', sprintf('%s: cannot spawn nft: %s', what, fs_error()));
@@ -163,9 +158,25 @@ function mono() {
 	return clock(true)[0];
 }
 
-// shunt's table check
+// shunt's table check, once per poll cycle. `list tables` answers with the
+// names only and exits 0 whether the table is there or not, so there is no
+// error on stderr to hide and no shell needed to hide it - unlike `list table`,
+// which fails loudly on a missing one.
 function table_present() {
-	return quiet([ 'nft', '-t', 'list', 'table', ...split(TABLE, ' ') ]) == 0;
+	let fh = popen([ 'nft', 'list', 'tables', split(TABLE, ' ')[0] ], 'r');
+
+	if (!fh)
+		return false;
+
+	let out = fh.read('all') ?? '';
+
+	fh.close();
+
+	for (let l in split(out, '\n'))
+		if (trim(l) == `table ${TABLE}`)
+			return true;
+
+	return false;
 }
 
 // A write from snoop carries the TTL of the answer it was learned from; one
@@ -846,7 +857,13 @@ function run() {
 			length(kept.writes), kept.dropped));
 	}
 
-	poll_cycle();
+	// The first cycle runs from the loop, not from here: resolv.query()
+	// blocks for up to its timeout, and called here it would hold back the
+	// ubus object and the observer behind it - LuCI would see a ruleset with
+	// no service, and the answers of those seconds would go unseen. At boot,
+	// with the resolver not up yet, that is the common case. The socket
+	// buffers what arrives meanwhile. A pending timer keeps itself alive.
+	uloop.timer(0, () => poll_cycle());
 	uloop.interval(state.cfg.global.poll_interval * 1000, tick);
 
 	if (resolv && length(targets))

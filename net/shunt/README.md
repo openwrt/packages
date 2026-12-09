@@ -685,7 +685,7 @@ One external command remains:
 
 Routes and rules go over rtnetlink through `ucode-mod-rtnl`, the same binding the rpcd backend reads them with, so there is no `ip` process per command and no `ip` dependency. A route on a device that does not exist yet is reported by the kernel's own reason rather than an exit code, and `rp_filter_manage` writes the `/proc/sys` value directly instead of calling `sysctl`.
 
-Nothing is ever handed to a shell for parsing: `system()` takes an argument array and only ever runs `nft`, and `popen()` only ever runs fixed command lines - `nft -f -` in the daemon and `nft -j list table` in the rpcd backend - so no configuration value or captured data reaches a command line.
+Nothing is ever handed to a shell for parsing: the daemon starts `nft -f -` and its table check `nft list tables` from argument arrays without any shell, the rpcd backend checks the table the same way, and the two remaining command lines - the tproxy probe `nft -c -f -` and `nft -j list` in the rpcd backend, both for their stderr redirection - are built from constants and set names nft itself reported, so no configuration value or captured data reaches a command line.
 
 <a id="what-shunt-creates-on-the-system"></a>
 ## What shunt creates on the system
@@ -791,15 +791,15 @@ Most DNS answers on a network are of no use to a routing policy, so snoop counts
 | Verdict | Meaning |
 | :--- | :--- |
 | inbound | the frame came in from the segment instead of leaving the router - not an answer any client got |
-| qtype | the question was not for an address at all |
-| noaddr | an address was asked for, the answer carried none |
-| nomatch | the name belongs to no policy |
-| dns:E_* | the message did not parse, e.g. `E_RCODE` for NXDOMAIN |
 | frame:E_* | the packet did not decode, e.g. `E_FRAG` for a fragment |
+| dns:E_* | the message did not parse, e.g. `E_RCODE` for NXDOMAIN |
+| qtype | the question was not for an address at all |
+| nomatch | the name belongs to no policy |
+| noaddr | a policy's name was asked for an address, the answer carried none |
 
-`qtype` is usually the largest category and that is expected: current browsers and operating systems ask for **HTTPS records (type 65)** alongside every A and AAAA. `noaddr` is the other half of that distinction: the question *was* A or AAAA, the reply is well formed, and the answer section still holds no address - NODATA.
+`qtype` is usually the largest category and that is expected: current browsers and operating systems ask for **HTTPS records (type 65)** alongside every A and AAAA. `noaddr` is the other half of that distinction: the question *was* A or AAAA for a name a policy wants, the reply is well formed, and the answer section still holds no address - NODATA.
 
-The checks run in order and the **first** one wins, so these are "first reason to discard" rather than independent counters: a PTR query for a name you route counts as `qtype`, never as `nomatch`.
+The checks run in order and the **first** one wins, so these are "first reason to discard" rather than independent counters: a PTR query for a name you route counts as `qtype`, never as `nomatch`. The header and the question are checked first; the answer section is read only for a name a policy wants, so an answer for any other name counts as `nomatch` even when its answer section would not have parsed, and `noaddr` never counts names no policy wants.
 
 A high discard count is therefore not a fault. The one number that says whether the observer is doing its job is the matched count next to them.
 
