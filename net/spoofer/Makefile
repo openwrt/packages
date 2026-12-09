@@ -1,17 +1,17 @@
 #
-# Copyright (C) 2018-2020 The Regents of the University of California
+# Copyright (C) 2018-2026 The Regents of the University of California
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=spoofer
-PKG_VERSION:=1.4.13
+PKG_VERSION:=1.5.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.caida.org/projects/spoofer/downloads
-PKG_HASH:=9f7076c807246dc9b6932bf94330468789ef29ad12ffe11b182c5ed1ec961b55
+PKG_HASH:=6da8e6494fa7ea5efc0b79409c62d4fc73a9bbcafb392110b480eb2dcdb34180
 
 PKG_MAINTAINER:=Ken Keys <spoofer-info@caida.org>
 PKG_LICENSE:=GPL-3.0-or-later
