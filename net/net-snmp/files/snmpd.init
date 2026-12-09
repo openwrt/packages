@@ -267,7 +267,7 @@ snmpd_snmpv3_add_with_security_level() {
 	case "$security_level" in
 		noAuthNoPriv)
 			echo "createUser $username" >> "$CONFIGFILE"
-			echo "$useraccess $username noauth $oid" >> "$CONFIGFILE"
+			echo "$useraccess $username noauth $oid_val" >> "$CONFIGFILE"
 			;;
 		authNoPriv)
 			[ -z "$auth_type" ] && {
@@ -281,7 +281,7 @@ snmpd_snmpv3_add_with_security_level() {
 			}
 
 			echo "createUser $username $auth_type \"$auth_pass\"" >> "$CONFIGFILE"
-			echo "$useraccess $username auth $oid" >> "$CONFIGFILE"
+			echo "$useraccess $username auth $oid_val" >> "$CONFIGFILE"
 			;;
 		authPriv)
 			[ -z "$auth_type" ] && {
@@ -305,7 +305,7 @@ snmpd_snmpv3_add_with_security_level() {
 			}
 
 			echo "createUser $username $auth_type \"$auth_pass\" $privacy_type \"$privacy_pass\"" >> "$CONFIGFILE"
-			echo "$useraccess $username priv $oid" >> "$CONFIGFILE"
+			echo "$useraccess $username priv $oid_val" >> "$CONFIGFILE"
 			;;
 	esac
 }
@@ -322,6 +322,7 @@ snmpd_snmpv3_add() {
 	local privacy_pass
 	local allow_write
 	local oid
+	local restrict
 	local security_level
 
 	config_get version "$cfg2" snmp_version
@@ -342,9 +343,26 @@ snmpd_snmpv3_add() {
 	config_get privacy_pass "$cfg" privacy_pass
 	config_get security_level "$cfg" security_level
 	config_get oid "$cfg" RestrictedOID
+	config_get restrict "$cfg" RestrictOID
+	if [ -z "$restrict" ]; then
+		# not set: restrict whenever an OID is configured, as before
+		[ -n "$oid" ] && restrict=1 || restrict=0
+	else
+		# unrecognised values fail closed
+		config_get_bool restrict "$cfg" RestrictOID 1
+	fi
 	config_get_bool allow_write "$cfg" allow_write 0
 	local useraccess="rouser"
 	[ "$allow_write" -eq 1 ] && useraccess="rwuser"
+
+	local oid_val=""
+	if [ "$restrict" -eq 1 ]; then
+		[ -n "$oid" ] || {
+			echo "skipping section '$cfg' 'RestrictOID' enabled but 'RestrictedOID' missing"
+			return 0
+		}
+		oid_val="$oid"
+	fi
 
 	case "$security_level" in
 		"")
@@ -362,7 +380,7 @@ snmpd_snmpv3_add() {
 
 	if [ -z "$auth_pass" ]; then
 		echo "createUser $username" >> "$CONFIGFILE"
-		echo "$useraccess $username noauth $oid" >> "$CONFIGFILE"
+		echo "$useraccess $username noauth $oid_val" >> "$CONFIGFILE"
 		return
 	fi
 
@@ -384,10 +402,10 @@ snmpd_snmpv3_add() {
 		}
 
 		echo "createUser $username $auth_type \"$auth_pass\" $privacy_type \"$privacy_pass\"" >> "$CONFIGFILE"
-		echo "$useraccess $username priv $oid" >> "$CONFIGFILE"
+		echo "$useraccess $username priv $oid_val" >> "$CONFIGFILE"
 	else
 		echo "createUser $username $auth_type \"$auth_pass\"" >> "$CONFIGFILE"
-		echo "$useraccess $username auth $oid" >> "$CONFIGFILE"
+		echo "$useraccess $username auth $oid_val" >> "$CONFIGFILE"
 	fi
 }
 
