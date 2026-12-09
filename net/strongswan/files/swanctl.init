@@ -1433,6 +1433,8 @@ reload_service() {
 	# Stop a running daemon if the service has been globally disabled
 	is_enabled || {
 		running && stop
+		# re-register the reload trigger removed by stop
+		start
 		return
 	}
 
