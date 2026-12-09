@@ -13,14 +13,14 @@ trm_ntplock="/var/run/travelmate/travelmate.ntp.lock"
 #
 [ ! -d "${trm_ntplock%/*}" ] && mkdir -p "${trm_ntplock%/*}"
 
-# check for ntp hotplug event and travelmate service autostart condition
+# check for ntp hotplug event and an enabled or running travelmate service
 #
 case "${stratum}" in
 "") ;;
 *[!0-9]*) exit 0 ;;
 *) [ "${stratum}" -lt "16" ] || exit 0 ;;
 esac
-if [ "${ACTION}" = "stratum" ] && "${trm_init}" enabled; then
+if [ "${ACTION}" = "stratum" ] && { "${trm_init}" enabled || "${trm_init}" running; }; then
 	if mkdir "${trm_ntplock}" 2>/dev/null; then
 		logger -p user.info -t "trm-ntp" "get ntp time sync (stratum: ${stratum:-"-"})"
 	fi

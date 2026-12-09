@@ -179,11 +179,24 @@ function rp_filter_strict() {
 	return strict;
 }
 
-// Whether the table is in the kernel, and nothing more: terse, so nft does
-// not fetch a single element for an answer of one bit.
+// Whether the table is in the kernel, and nothing more: `list tables` names
+// the tables without a single set or element, and exits 0 either way - no
+// error to hide, so no shell.
 function nft_applied() {
-	return system([ '/bin/sh', '-c', 'exec "$0" "$@" >/dev/null 2>&1',
-		'nft', '-t', 'list', 'table', TABLE_FAMILY, TABLE_NAME ]) == 0;
+	let fh = popen([ 'nft', 'list', 'tables', TABLE_FAMILY ], 'r');
+
+	if (!fh)
+		return false;
+
+	let out = fh.read('all') ?? '';
+
+	fh.close();
+
+	for (let l in split(out, '\n'))
+		if (trim(l) == `table ${TABLE_FAMILY} ${TABLE_NAME}`)
+			return true;
+
+	return false;
 }
 
 // How many elements of one set a report carries. A set filled from a

@@ -99,13 +99,6 @@ function report(kind, issues) {
 		log('warn', sprintf('%s: %J', kind, i));
 }
 
-// The one remaining child process besides `nft -f -`: nft's own existence
-// check for the table. Not called `run` - that name is the daemon's own
-// entry point.
-function quiet(argv) {
-	return system([ '/bin/sh', '-c', 'exec "$0" "$@" 2>/dev/null', ...argv ]);
-}
-
 let rtnl_mod = null;
 
 // Routes and rules go over rtnetlink through ucode-mod-rtnl. Without the
@@ -135,8 +128,10 @@ function rt_quiet(ops) {
 		rt_exec(rt, op);
 }
 
+// Started from an argument array: no /bin/sh between the daemon and nft.
+// stderr stays inherited, so nft's own complaints still reach the log.
 function nft_pipe(batch, what) {
-	let fh = popen('nft -f -', 'w');
+	let fh = popen([ 'nft', '-f', '-' ], 'w');
 
 	if (!fh) {
 		log('err', sprintf('%s: cannot spawn nft: %s', what, fs_error()));
@@ -163,9 +158,25 @@ function mono() {
 	return clock(true)[0];
 }
 
-// shunt's table check
+// shunt's table check, once per poll cycle. `list tables` answers with the
+// names only and exits 0 whether the table is there or not, so there is no
+// error on stderr to hide and no shell needed to hide it - unlike `list table`,
+// which fails loudly on a missing one.
 function table_present() {
-	return quiet([ 'nft', '-t', 'list', 'table', ...split(TABLE, ' ') ]) == 0;
+	let fh = popen([ 'nft', 'list', 'tables', split(TABLE, ' ')[0] ], 'r');
+
+	if (!fh)
+		return false;
+
+	let out = fh.read('all') ?? '';
+
+	fh.close();
+
+	for (let l in split(out, '\n'))
+		if (trim(l) == `table ${TABLE}`)
+			return true;
+
+	return false;
 }
 
 // A write from snoop carries the TTL of the answer it was learned from; one
@@ -191,10 +202,10 @@ function queue_writes(st, writes, now) {
 		if (!d)
 			continue;
 
-		// Anybody on an observed segment can put a frame on the wire that
-		// reads as a DNS answer, so what a set learns is bounded - see
-		// dedupe.uc. Counted per policy, both families together, and said
-		// once per set and poll interval.
+		// snoop cannot tell a forged answer the router passes on from a
+		// real one, so what a set learns is bounded - see dedupe.uc.
+		// Counted per policy, both families together, and said once per
+		// set and poll interval.
 		if (d == 'full') {
 			let pname = substr(w.set, 3);
 
@@ -712,6 +723,13 @@ function run() {
 
 	let unresolved = {};
 
+	// Set when the last cycle did not resolve every name: the query failed
+	// or a name came back empty. At boot the first cycle runs before the
+	// uplink is up and every name comes back empty; waiting a full
+	// poll_interval for the next try leaves the policy without addresses
+	// for minutes, so an ifup polls again while this is set.
+	let poll_retry = false;
+
 	let wq = { state, cache, stats, pending: {}, lost: false,
 		interval: WRITE_MIN, timer: null, fresh_at: 0, fresh_wait: false,
 		later: null, full_warned: {} };
@@ -750,13 +768,17 @@ function run() {
 		state.cfg.policies = f.policies;
 		state.matcher = match_compile(state.cfg.policies);
 
+		// The new rendering goes in before the fill: a fill refused because
+		// the table is gone has ensure_table() re-create it from
+		// state.nft.setup, and that has to carry the new file contents, not
+		// the ones read at start or by the previous refresh.
 		if (state.cfg.global.enabled) {
 			let n = nft_compile(state.cfg.policies, state.opts);
 
+			state.nft = n;
+
 			if (length(n.fill) && !nft_pipe(n.fill, 'refresh'))
 				ensure_table(wq);
-
-			state.nft = n;
 		}
 
 		stats.files = { count: f.files, entries: f.entries,
@@ -776,6 +798,7 @@ function run() {
 		let res = resolv.query(targets, { type: [ 'A', 'AAAA' ],
 			timeout: 2000, retries: 1 });
 		if (!res) {
+			poll_retry = true;
 			log('warn', 'poll: query failed');
 			return;
 		}
@@ -799,6 +822,8 @@ function run() {
 						? sprintf(' (policy %s)', join(', ', owners)) : ''));
 			}
 		}
+
+		poll_retry = length(filter(targets, (n) => unresolved[n])) > 0;
 
 		drain_fresh(wq, queue_writes(wq, poll_plan(res, state.matcher,
 			targets), mono()));
@@ -832,7 +857,13 @@ function run() {
 			length(kept.writes), kept.dropped));
 	}
 
-	poll_cycle();
+	// The first cycle runs from the loop, not from here: resolv.query()
+	// blocks for up to its timeout, and called here it would hold back the
+	// ubus object and the observer behind it - LuCI would see a ruleset with
+	// no service, and the answers of those seconds would go unseen. At boot,
+	// with the resolver not up yet, that is the common case. The socket
+	// buffers what arrives meanwhile. A pending timer keeps itself alive.
+	uloop.timer(0, () => poll_cycle());
 	uloop.interval(state.cfg.global.poll_interval * 1000, tick);
 
 	if (resolv && length(targets))
@@ -842,7 +873,7 @@ function run() {
 	let c = ubus();
 
 	if (c) {
-		let pending = null;
+		let pending = null, ifup_seen = false;
 
 		function rebuild_routes() {
 			pending = null;
@@ -894,6 +925,15 @@ function run() {
 							h.rebind = true;
 							h.dev = mb.dev;
 						}
+
+			// After the routes, so a policy name resolved over the new
+			// uplink is written into a table that already routes it.
+			if (ifup_seen && poll_retry) {
+				log('info', 'poll: names without address after ifup - polling again');
+				poll_cycle();
+			}
+
+			ifup_seen = false;
 		}
 
 		c.listener('network.interface', (type, msg) => {
@@ -902,6 +942,9 @@ function run() {
 
 			log('info', sprintf('%s %s - rebuilding routes',
 				msg.action, msg.interface ?? '?'));
+
+			if (msg.action == 'ifup')
+				ifup_seen = true;
 
 			if (pending)
 				pending.set(500);
@@ -998,9 +1041,19 @@ function run() {
 			// Each handler closes over its own socket; binding the loop
 			// variable would leave them all reading the last one opened.
 			uloop.handle(sock, () => {
-				let frame, fresh = 0;
+				let frame, fresh = 0, from = {};
 
-				while ((frame = sock.recv(RECV_LEN, socket.MSG_DONTWAIT)) != null) {
+				while ((frame = sock.recv(RECV_LEN, socket.MSG_DONTWAIT, from)) != null) {
+					// Every answer a client gets crosses the device on its
+					// way out of the router - from the router's own resolver
+					// or forwarded from another one. A frame that came in
+					// was sent by a host on the segment, and anybody there
+					// can make one look like an answer.
+					if (from.packet_type != socket.PACKET_OUTGOING) {
+						stats.drops.inbound = (stats.drops.inbound ?? 0) + 1;
+						continue;
+					}
+
 					let v = observe(frame, state.matcher);
 
 					if (v.drop != null) {

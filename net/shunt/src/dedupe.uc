@@ -8,9 +8,11 @@
 
 // `limit` is how many pairs one set may have on record - the global option
 // learn_limit. Nothing a network asks for should come near it; it is there
-// because snoop cannot tell a DNS answer from a frame made to look like one,
-// and without a bound a host on an observed segment could grow the sets, and
-// this table with them, until the router is out of memory. Counted per set,
+// because snoop cannot tell a DNS answer from a frame made to look like one.
+// It takes only what leaves the router, but a bridge port carries frames of
+// the other ports outwards too, and the router forwards between segments -
+// without a bound such a frame could grow the sets, and this table with
+// them, until the router is out of memory. Counted per set,
 // so that filling one leaves every other policy, and the other address
 // family of the same one, learning as before.
 //

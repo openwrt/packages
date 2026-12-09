@@ -17,6 +17,7 @@ start_ddns() {
 	procd_open_instance "$cfg"
 	procd_set_param command $PROG
 	procd_append_param command -S "$cfg"
+	procd_set_param file /etc/config/ddns
 	procd_set_param respawn
 	procd_close_instance
 }
