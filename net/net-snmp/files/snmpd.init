@@ -263,6 +263,11 @@ snmpd_sink_add() {
 	echo "$section $host$port $community" >> $CONFIGFILE
 }
 
+# escape backslashes and double quotes for net-snmp's quoted config words
+snmpd_quote() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 snmpd_snmpv3_add_with_security_level() {
 	local cfg="$1"
 	local security_level="$2"
@@ -273,6 +278,8 @@ snmpd_snmpv3_add_with_security_level() {
 	local privacy_type="$7"
 	local privacy_pass="$8"
 	local oid_val="$9"
+	local auth_pass_quoted="$(snmpd_quote "$auth_pass")"
+	local privacy_pass_quoted="$(snmpd_quote "$privacy_pass")"
 
 	case "$security_level" in
 		noAuthNoPriv)
@@ -290,7 +297,7 @@ snmpd_snmpv3_add_with_security_level() {
 				return
 			}
 
-			echo "createUser $username $auth_type \"$auth_pass\"" >> "$CONFIGFILE"
+			echo "createUser $username $auth_type \"$auth_pass_quoted\"" >> "$CONFIGFILE"
 			echo "$useraccess $username auth $oid_val" >> "$CONFIGFILE"
 			;;
 		authPriv)
@@ -314,7 +321,7 @@ snmpd_snmpv3_add_with_security_level() {
 				return 0
 			}
 
-			echo "createUser $username $auth_type \"$auth_pass\" $privacy_type \"$privacy_pass\"" >> "$CONFIGFILE"
+			echo "createUser $username $auth_type \"$auth_pass_quoted\" $privacy_type \"$privacy_pass_quoted\"" >> "$CONFIGFILE"
 			echo "$useraccess $username priv $oid_val" >> "$CONFIGFILE"
 			;;
 	esac
@@ -328,8 +335,10 @@ snmpd_snmpv3_add() {
 	local username
 	local auth_type
 	local auth_pass
+	local auth_pass_quoted
 	local privacy_type
 	local privacy_pass
+	local privacy_pass_quoted
 	local allow_write
 	local oid
 	local restrict
@@ -391,6 +400,9 @@ snmpd_snmpv3_add() {
 			;;
 	esac
 
+	auth_pass_quoted="$(snmpd_quote "$auth_pass")"
+	privacy_pass_quoted="$(snmpd_quote "$privacy_pass")"
+
 	if [ -z "$auth_pass" ]; then
 		echo "createUser $username" >> "$CONFIGFILE"
 		echo "$useraccess $username noauth $oid_val" >> "$CONFIGFILE"
@@ -414,10 +426,10 @@ snmpd_snmpv3_add() {
 			return 0
 		}
 
-		echo "createUser $username $auth_type \"$auth_pass\" $privacy_type \"$privacy_pass\"" >> "$CONFIGFILE"
+		echo "createUser $username $auth_type \"$auth_pass_quoted\" $privacy_type \"$privacy_pass_quoted\"" >> "$CONFIGFILE"
 		echo "$useraccess $username priv $oid_val" >> "$CONFIGFILE"
 	else
-		echo "createUser $username $auth_type \"$auth_pass\"" >> "$CONFIGFILE"
+		echo "createUser $username $auth_type \"$auth_pass_quoted\"" >> "$CONFIGFILE"
 		echo "$useraccess $username auth $oid_val" >> "$CONFIGFILE"
 	fi
 }
