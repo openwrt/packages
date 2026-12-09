@@ -9,12 +9,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=debootstrap
-PKG_VERSION:=1.0.144
+PKG_VERSION:=1.0.145
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-udeb_$(PKG_VERSION)_all.udeb
 PKG_SOURCE_URL:=@DEBIAN/pool/main/d/debootstrap
-PKG_HASH:=b12dfc209cb9128b7456de96da93312ec27ab1b89ff81db1e4fc411b89167c9e
+PKG_HASH:=d94c7e115507b9bdb1f32c615464ce1c6cb14be611fe3b4bff535332079976bf
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=Unique
