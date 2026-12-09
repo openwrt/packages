@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=glib-networking
-PKG_VERSION:=2.80.1
+PKG_VERSION:=2.90.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=@GNOME/$(PKG_NAME)/$(basename $(PKG_VERSION))
-PKG_HASH:=b80e2874157cd55071f1b6710fa0b911d5ac5de106a9ee2a4c9c7bee61782f8e
+PKG_HASH:=ea95636590098355a05e3027579dba1a9a950b05e456b2488ea03d82e4b6c18a
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=LGPL-2.1-or-later
@@ -24,6 +24,7 @@ MESON_ARGS += \
 	-Dlibproxy=disabled \
 	-Dgnome_proxy=disabled \
 	-Dinstalled_tests=false \
+	-Dtests=false \
 	-Ddebug_logs=false
 
 define Package/libgio-gnutls
