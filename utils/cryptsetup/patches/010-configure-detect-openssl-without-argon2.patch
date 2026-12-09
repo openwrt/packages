@@ -19,7 +19,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/configure.ac
 +++ b/configure.ac
-@@ -345,7 +345,13 @@ AC_DEFUN([CONFIGURE_OPENSSL], [
+@@ -353,7 +353,13 @@ AC_DEFUN([CONFIGURE_OPENSSL], [
  
  	saved_LIBS=$LIBS
  	AC_CHECK_DECLS([OSSL_get_max_threads], [], [], [#include <openssl/thread.h>])
@@ -36,7 +36,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
 --- a/meson.build
 +++ b/meson.build
-@@ -518,9 +518,12 @@ elif get_option('crypto-backend') == 'op
+@@ -523,9 +523,12 @@ elif get_option('crypto-backend') == 'op
              dependencies: crypto_backend_library))
      # LibreSSL defines OSSL_KDF_PARAM_ARGON2_VERSION in core_names.h but does
      # not implement the EVP_KDF API. Check for both the symbol and the function.
