@@ -26,29 +26,7 @@ include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/nls.mk
 include $(INCLUDE_DIR)/meson.mk
 
-PKG_CONFIG_DEPENDS:= \
-	CONFIG_PACKAGE_gst1-device-monitor \
-	CONFIG_PACKAGE_gst1-mod-alsa \
-	CONFIG_PACKAGE_gst1-mod-app \
-	CONFIG_PACKAGE_gst1-mod-audioconvert \
-	CONFIG_PACKAGE_gst1-mod-audiorate \
-	CONFIG_PACKAGE_gst1-mod-audioresample \
-	CONFIG_PACKAGE_gst1-mod-audiotestsrc \
-	CONFIG_PACKAGE_gst1-mod-encoding \
-	CONFIG_PACKAGE_gst1-mod-playback \
-	CONFIG_PACKAGE_gst1-mod-gio \
-	CONFIG_PACKAGE_gst1-mod-ogg \
-	CONFIG_PACKAGE_gst1-mod-opengl \
-	CONFIG_PACKAGE_gst1-mod-opus \
-	CONFIG_PACKAGE_gst1-mod-tcp \
-	CONFIG_PACKAGE_gst1-mod-theora \
-	CONFIG_PACKAGE_gst1-mod-typefind \
-	CONFIG_PACKAGE_gst1-mod-videoconvertscale \
-	CONFIG_PACKAGE_gst1-mod-videorate \
-	CONFIG_PACKAGE_gst1-mod-videotestsrc \
-	CONFIG_PACKAGE_gst1-mod-volume \
-	CONFIG_PACKAGE_gst1-mod-vorbis \
-	CONFIG_PACKAGE_libgst1app
+PKG_CONFIG_DEPENDS += MESON_ARGS
 
 GST_BASE_LIBS:=
 GST_BASE_MODULES:=
