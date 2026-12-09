@@ -17,7 +17,7 @@ append_dns() {
 }
 
 start_instance() {
-	local cfg="$1" enabled device ifname default_lifetime valid_lifetime preferred_lifetime max_router_adv_interval min_router_adv_interval
+	local cfg="$1" enabled device ifname default_lifetime valid_lifetime preferred_lifetime max_router_adv_interval min_router_adv_interval adv_link_mtu pref64
 
 	ARGS=""
 
@@ -29,6 +29,8 @@ start_instance() {
 	config_get preferred_lifetime $cfg 'preferred_lifetime'
 	config_get max_router_adv_interval $cfg 'max_router_adv_interval'
 	config_get min_router_adv_interval $cfg 'min_router_adv_interval'
+	config_get adv_link_mtu $cfg 'adv_link_mtu'
+	config_get pref64 $cfg 'pref64'
 
 	if [ "$enabled" != "1" ]; then
 		echo "Disabled in /etc/config/uradvd" >&2
@@ -72,6 +74,14 @@ start_instance() {
 
 	if [ -n "$min_router_adv_interval" ]; then
 		ARGS="$ARGS --min-router-adv-interval $min_router_adv_interval"
+	fi
+
+	if [ -n "$adv_link_mtu" ]; then
+		ARGS="$ARGS --adv-link-mtu $adv_link_mtu"
+	fi
+
+	if [ -n "$pref64" ]; then
+		ARGS="$ARGS --pref64 $pref64"
 	fi
 
 	ARGS="$ARGS -i $ifname"
