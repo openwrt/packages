@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-gevent
 PKG_VERSION:=26.4.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PYPI_NAME:=gevent
 PKG_HASH:=288d03addfccf0d1c67268358b6759b04392bf3bc35d26f3d9a45c82899c292d
@@ -33,6 +33,9 @@ define Package/python3-gevent
 	+python3-light \
 	+python3-cffi \
 	+python3-greenlet \
+	+python3-multiprocessing \
+	+python3-urllib \
+	+python3-zope-event \
 	+python3-zope-interface \
 	+libcares \
 	+libev \
