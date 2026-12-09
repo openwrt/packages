@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=msmtp
 PKG_VERSION:=1.8.34
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://marlam.de/msmtp/releases
@@ -49,6 +49,7 @@ $(call Package/msmtp/Default)
   TITLE+= (with SSL support)
   VARIANT:=ssl
   DEFAULT_VARIANT:=1
+  CONFLICTS:=msmtp-nossl msmtp-openssl
 endef
 
 define Package/msmtp/conffiles
@@ -58,6 +59,20 @@ endef
 define Package/msmtp/description
 $(call Package/msmtp/Default/description)
  This package is built with SSL support.
+endef
+
+define Package/msmtp-openssl
+$(call Package/msmtp/Default)
+  DEPENDS+= +libopenssl +ca-bundle
+  TITLE+= (with OpenSSL support)
+  VARIANT:=openssl
+  CONFLICTS:=msmtp-nossl
+  PROVIDES:=msmtp
+endef
+
+define Package/msmtp-openssl/description
+  $(call Package/msmtp/Default/description)
+  This package is built with OpenSSL support.
 endef
 
 define Package/msmtp-nossl
@@ -109,6 +124,8 @@ CONFIGURE_ARGS += \
 
 ifeq ($(BUILD_VARIANT),ssl)
 	CONFIGURE_ARGS += --with-tls=gnutls
+else ifeq ($(BUILD_VARIANT),openssl)
+	CONFIGURE_ARGS += --with-tls=openssl
 else
 	CONFIGURE_ARGS += --without-tls
 endif
@@ -125,6 +142,8 @@ define Package/msmtp-mta/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/lib
 endef
 
+Package/msmtp-openssl/conffiles = $(Package/msmtp/conffiles)
+Package/msmtp-openssl/install = $(Package/msmtp/install)
 Package/msmtp-nossl/conffiles = $(Package/msmtp/conffiles)
 Package/msmtp-nossl/install = $(Package/msmtp/install)
 
@@ -135,6 +154,7 @@ define Package/msmtp-queue/install
 endef
 
 $(eval $(call BuildPackage,msmtp))
+$(eval $(call BuildPackage,msmtp-openssl))
 $(eval $(call BuildPackage,msmtp-nossl))
 $(eval $(call BuildPackage,msmtp-queue))
 $(eval $(call BuildPackage,msmtp-mta))
