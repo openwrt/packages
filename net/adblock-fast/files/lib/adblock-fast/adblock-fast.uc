@@ -2547,7 +2547,7 @@ function start(args) {
 	}
 
 	if (action == 'download') {
-		if (!cfg.blocked_url && !cfg.blocked_domain) {
+		if (!cfg.blocked_url && !cfg.blocked_domain && !cfg.dnsmasq_config_file_url) {
 			status_data.status = 'statusFail';
 			push(status_data.errors, { code: 'errorNothingToDo', info: '' });
 		} else {
