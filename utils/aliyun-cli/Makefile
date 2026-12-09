@@ -3,15 +3,15 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=aliyun-cli
-PKG_VERSION:=3.4.0
+PKG_VERSION:=3.6.1
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/aliyun/aliyun-cli.git
 PKG_SOURCE_VERSION:=v$(PKG_VERSION)
-PKG_MIRROR_HASH:=56ae160a8dc9a14b9bd1b4c11bd43d5dc714a14516f2773a676d34feeaea85d8
+PKG_MIRROR_HASH:=57c9d07473a72c3e257deed9f78ffeaca5e55b37a7c55d55a9dea31c89e2e326
 
-PKG_LICENSE=Apache-2.0
+PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Bruce Chen <a805899926@gmail.com>
 
@@ -20,6 +20,8 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=github.com/aliyun/aliyun-cli/v3
+GO_PKG_GO_GENERATE:=1
+GO_PKG_TAGS:=aliyun_cli_packed_meta
 GO_PKG_LDFLAGS_X:=$(GO_PKG)/cli.Version=$(PKG_VERSION)
 
 include $(INCLUDE_DIR)/package.mk
