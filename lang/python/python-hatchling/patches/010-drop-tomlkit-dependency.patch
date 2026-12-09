@@ -15,7 +15,7 @@ Signed-off-by: Alexandru Ardelean <alex@shruggie.ro>
 ---
 --- a/pyproject.toml
 +++ b/pyproject.toml
-@@ -38,7 +38,6 @@
+@@ -39,7 +39,6 @@
    "packaging>=24.2",
    "pathspec>=0.10.1",
    "pluggy>=1.0.0",
