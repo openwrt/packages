@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-flask-socketio
-PKG_VERSION:=5.7.0
+PKG_VERSION:=5.7.2
 PKG_RELEASE:=1
 
 PYPI_NAME:=Flask-SocketIO
 PYPI_SOURCE_NAME:=flask_socketio
-PKG_HASH:=aa01e50106962808dadc245407c3b6354295b1526e888bd154dc7ff4801a7c88
+PKG_HASH:=6b2f967f24f693f2316d108b2d2125642db856b2681c12e60ded9bff1b8035e0
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=MIT
