@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: MIT
+//
+// rpcd script of collectd-mod-ubus: object "collectd.ubus", one read per
+// interval for all the collectd plugin's calls.
+//   read { calls: [ { object, method, args, paths } ], lookups, wait }
+//     -> { values: [ [ index, plugin_instance, type_instance, n ] ],
+//          errors: [ [ index, message ] ], calls: [ [ status, late ] ] }
+// index: a path's place across all calls. At most one call per object,
+// method and args runs; a read answers when its calls are done or just
+// before wait (ms) ends; a reply no read waits for goes to the next read
+// (late).
+'use strict';
+
+import { connect, error, guard as ubus_guard } from 'ubus';
+import { timer, guard as uloop_guard } from 'uloop';
+import { syslog, LOG_ERR } from 'log';
+import { prepare, apply, caller_allowed, call_refused } from 'collectd.ubus';
+
+// Without a guard, an exception in a callback ends rpcd's loop.
+function report(e) {
+	let at = e?.stacktrace?.[0];
+	syslog(LOG_ERR, '%s', `collectd.ubus: ${e?.type ?? 'Exception'}: ${e?.message} (${at?.filename ?? '?'}:${at?.line ?? '?'})`);
+}
+ubus_guard(report);
+uloop_guard(report);
+
+// rpcd's own socket is not passed to scripts.
+let ubus = null;
+
+function connection() {
+	if (ubus == null)
+		ubus = connect(getenv('UBUS_SOCKET'));
+	return ubus;
+}
+
+let tables = {};
+
+let cache = {}, cached = 0;
+
+function prepared(entry, known, lookups) {
+	let key = sprintf('%J', [ entry, lookups ]), p = cache[key];
+	if (p == null) {
+		p = type(entry) == 'object' ? prepare(entry, known) : { error: 'invalid path entry' };
+		if (cached < 1024) {
+			cache[key] = p;
+			cached++;
+		}
+	}
+	return p;
+}
+
+// Per object, method, args: running, waiters [ read, call index, started
+// by it ], late reply.
+let calls = {};
+
+// Calls not done are reported as UBUS_STATUS_TIMEOUT and left running.
+function finish(r) {
+	if (r.finished)
+		return;
+	r.finished = true;
+	r.timer?.cancel();
+	let status = [], values = [];
+	for (let i, e in r.entries) {
+		let done = r.done[i];
+		if (done == null) {
+			e.state.waiters = filter(e.state.waiters, (w) => w[0] != r);
+			push(status, [ UBUS_STATUS_TIMEOUT, false ]);
+		} else
+			push(status, [ done.code, done.late ]);
+	}
+	for (let pass in [ 'lookups', 'values' ]) {
+		for (let i, e in r.entries) {
+			if (r.done[i]?.code !== 0)
+				continue;
+			for (let v in apply(r.done[i].reply ?? {}, e[pass], tables)) {
+				v[0] += e.offset;
+				push(values, v);
+			}
+		}
+	}
+	let reply = { values, calls: status };
+	if (length(r.errors))
+		reply.errors = r.errors;
+	if (!r.deferred)
+		return reply;
+	r.request.reply(reply, 0);
+}
+
+function completed(state, code, reply) {
+	let waiters = state.waiters;
+
+	state.running = false;
+	state.waiters = [];
+	if (!length(waiters)) {
+		state.late = { code, reply };
+		return;
+	}
+	for (let w in waiters) {
+		let r = w[0];
+		r.done[w[1]] = { code, reply, late: !w[2] };
+		if (--r.pending == 0 && !r.starting)
+			finish(r);
+	}
+}
+
+function start(state, c) {
+	let done = (code, reply) => completed(state, code, reply);
+	state.running = true;
+	let deferred = connection()?.defer(c.object, c.method, c.args ?? {}, done);
+	// ubusd restarted: connect again once.
+	if (deferred == null && ubus != null && error(true) != UBUS_STATUS_NOT_FOUND) {
+		ubus = null;
+		deferred = connection()?.defer(c.object, c.method, c.args ?? {}, done);
+	}
+	if (deferred != null)
+		return 0;
+	state.running = false;
+	return error(true) || UBUS_STATUS_NOT_FOUND;
+}
+
+let valid = (c) => type(c) == 'object' && type(c.object) == 'string' &&
+	type(c.method) == 'string' && type(c.paths) == 'array';
+
+return {
+	'collectd.ubus': {
+		read: {
+			args: { calls: [], lookups: [], wait: 0 },
+			call: function(request) {
+				let a = request.args, known = {}, index = 0;
+				if (!caller_allowed(request))
+					exit(UBUS_STATUS_PERMISSION_DENIED);
+				if (type(a.calls) != 'array' || !length(a.calls) ||
+				    length(filter(a.calls, (c) => !valid(c))))
+					exit(UBUS_STATUS_INVALID_ARGUMENT);
+				for (let l in a.lookups ?? [])
+					known[l] = true;
+
+				// defer() runs arriving replies while it looks an object up:
+				// answer only after all calls are started.
+				let r = { request, entries: [], done: [], errors: [], pending: 0, starting: true };
+				for (let i, c in a.calls) {
+					let e = { offset: index, lookups: [], values: [] };
+					let refused = call_refused(c.object, c.method);
+					for (let entry in c.paths) {
+						let p = refused ? { error: refused } : prepared(entry, known, a.lookups);
+						if (p.error)
+							push(r.errors, [ index, p.error ]);
+						let ok = p.error ? null : p;
+						push(e.lookups, ok?.lookup != null ? ok : null);
+						push(e.values, ok?.lookup == null ? ok : null);
+						index++;
+					}
+					push(r.entries, e);
+					if (refused) {
+						r.done[i] = { code: UBUS_STATUS_PERMISSION_DENIED, late: false };
+						continue;
+					}
+					let key = sprintf('%J', [ c.object, c.method, c.args ?? {} ]);
+					let state = e.state = calls[key] ??= { running: false, waiters: [], late: null };
+					if (state.late != null) {
+						r.done[i] = { ...state.late, late: true };
+						state.late = null;
+						continue;
+					}
+					let started = !state.running;
+					push(state.waiters, [ r, i, started ]);
+					r.pending++;
+					let code = started ? start(state, c) : 0;
+					if (code != 0) {
+						pop(state.waiters);
+						r.pending--;
+						r.done[i] = { code, late: false };
+					}
+				}
+				r.starting = false;
+				if (r.pending == 0)
+					return finish(r);
+				let wait = type(a.wait) == 'int' && a.wait > 0 ? a.wait : 2000;
+				r.timer = timer(wait - min(100, wait / 4), () => finish(r));
+				r.deferred = true;
+				return request.defer();
+			}
+		}
+	}
+};
