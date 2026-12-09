@@ -68,10 +68,15 @@ $(eval $(call BuildPackage,arp-scan))
 define Package/arp-scan-database
 $(call Package/arp-scan/default)
   TITLE:=MAC database for ARP scanner
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uclient +ucode-mod-uloop
 endef
 
 define Package/arp-scan-database/description
     MAC database for ARP scanner
+
+    Includes arp-scan-update-oui, which refreshes the vendor database
+    from the IEEE registry on the device (needs a libustream TLS
+    library).
 endef
 
 define Package/arp-scan-database/install
@@ -79,6 +84,8 @@ define Package/arp-scan-database/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ieee-oui.txt $(1)/usr/share/arp-scan/
 	$(INSTALL_DIR) $(1)/etc/arp-scan
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/mac-vendor.txt $(1)/etc/arp-scan/
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/arp-scan-update-oui $(1)/usr/sbin/
 endef
 
 define Package/arp-scan-database/postrm
