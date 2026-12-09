@@ -1,0 +1,12 @@
+#!/bin/sh
+# snmpd runs with -C, which skips the persistent file. Copy only the engine
+# state from it, then run the snmpd command line given as arguments. procd
+# runs this on every (re)spawn, so engineBoots keeps increasing after a
+# crash; users and access rules come from UCI only.
+
+PERSISTENT_FILE="/usr/lib/snmp/snmpd.conf"
+ENGINE_FILE="/var/run/snmpd-engine.conf"
+
+grep -E '^(oldEngineID|engineBoots) ' "$PERSISTENT_FILE" > "$ENGINE_FILE" 2>/dev/null
+
+exec "$@"
