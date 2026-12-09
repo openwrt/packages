@@ -18,7 +18,7 @@ PKG_HASH:=5bae043042c19c31f77eb8464e56a01a5454e0b39fa07cf7ad0f1bfc9c3a09d6
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>, Hannu Nyman <hannu.nyman@iki.fi>
+PKG_MAINTAINER:=
 PKG_CPE_ID:=cpe:/a:collectd:collectd
 PKG_LICENSE:=MIT GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
