@@ -271,7 +271,6 @@ shutdown() {
 load_package_config() {
 	local param="$1"
 	config_load "$packageName"
-	config_load "$packageName"
 	config_get_bool canary_domains_icloud  'config' 'canary_domains_icloud' '1'
 	config_get_bool canary_domains_mozilla 'config' 'canary_domains_mozilla' '1'
 	config_get_bool force_dns              'config' 'force_dns' '1'
@@ -404,6 +403,15 @@ start_instance() {
 	fi
 }
 
+# Expects the package config loaded by load_package_config.
+has_instances() {
+	local count=0
+# shellcheck disable=SC2317,SC2329
+	_count_instance() { count=$((count+1)); }
+	config_foreach _count_instance "$packageName"
+	[ "$count" -gt 0 ]
+}
+
 start_service() {
 	local param="$1"
 	local canaryDomains
@@ -414,7 +422,14 @@ start_service() {
 
 	output "Starting $serviceName instances ${param:+${param} }"
 	load_package_config "$param"
-	dhcp_backup 'create'
+	# With no instances configured, run dnsmasq as if the service were stopped:
+	# restore its servers from the backup instead of leaving it without any.
+	if has_instances; then
+		dhcp_backup 'create'
+	else
+		output "(no instances configured) "
+		dhcp_backup 'restore'
+	fi
 	config_load "$packageName"
 	config_foreach start_instance "$packageName" "$param"
 	output "\\n"
