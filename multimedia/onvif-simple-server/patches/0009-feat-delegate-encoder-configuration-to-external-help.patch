@@ -1,7 +1,7 @@
-From 135cec8b6b04670f0c533150d35eee0a267721bd Mon Sep 17 00:00:00 2001
+From 470ecf1c9e0dd2b6ef7967ed22b374d84a56f215 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 10:57:48 +0100
-Subject: [PATCH 09/15] feat: delegate encoder configuration to external
+Subject: [PATCH 09/20] feat: delegate encoder configuration to external
  helpers
 
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
@@ -64,8 +64,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
@@ -83,8 +83,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
@@ -698,7 +698,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  #include "media_profiles.h"
  #include "media_options.h"
  #include "media2_service.h"
-@@ -548,6 +549,8 @@ int main(int argc, char ** argv)
+@@ -555,6 +556,8 @@ int main(int argc, char ** argv)
                  }
              }
          } else if (strcasecmp("media_service", prog_name) == 0) {
@@ -707,7 +707,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              if (strcasecmp(method, "GetServiceCapabilities") == 0) {
                  media_get_service_capabilities();
              } else if (strcasecmp(method, "GetVideoSources") == 0) {
-@@ -634,6 +637,8 @@ int main(int argc, char ** argv)
+@@ -643,6 +646,8 @@ int main(int argc, char ** argv)
                  }
              }
          } else if ((service_ctx.adv_enable_media2 == 1) && (strcasecmp("media2_service", prog_name) == 0)) {
@@ -716,7 +716,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              if (strcasecmp(method, "GetServiceCapabilities") == 0) {
                  media2_get_service_capabilities();
              } else if (strcasecmp(method, "GetProfiles") == 0) {
-@@ -778,6 +783,7 @@ int main(int argc, char ** argv)
+@@ -855,6 +860,7 @@ int main(int argc, char ** argv)
          }
      }
  

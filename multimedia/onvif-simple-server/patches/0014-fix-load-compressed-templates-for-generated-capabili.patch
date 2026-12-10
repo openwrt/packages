@@ -1,7 +1,7 @@
-From 50e936982397939701fe7a5422729aa6793662c2 Mon Sep 17 00:00:00 2001
+From fef4bba5ffdf1bb6c9a47fa3b2f32684e58eea97 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 11:57:08 +0100
-Subject: [PATCH 14/15] fix: load compressed templates for generated
+Subject: [PATCH 14/20] fix: load compressed templates for generated
  capabilities
 
 Share template opening between text substitution and XML generation so USE_ZLIB deployments continue to work with compressed templates alone.
@@ -9,7 +9,7 @@ Share template opening between text substitution and XML generation so USE_ZLIB 
 Fixes: b3028a5c57d9 ("feat: expose camera imaging through optional control helpers")
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
- device_advertisement.c  |  2 +-
+ device_advertisement.c  |  9 +++++++--
  media_capabilities.c    |  2 +-
  soap.c                  | 13 +++++++++++++
  soap.h                  |  1 +
@@ -18,20 +18,29 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  test/test_compressed.py | 27 +++++++++++++++++++++++++++
  utils.c                 | 40 ++++++++++++++++++++--------------------
  utils.h                 |  1 +
- 9 files changed, 69 insertions(+), 24 deletions(-)
+ 9 files changed, 75 insertions(+), 25 deletions(-)
  create mode 100644 test/test_compressed.py
 
 --- a/device_advertisement.c
 +++ b/device_advertisement.c
-@@ -147,7 +147,7 @@ int device_advertisement_send(int servic
-         return send_fault("device_service", "Receiver", "ter:ActionNotSupported", "ter:NoSuchService",
-                           "No such service", "The requested service category is unavailable");
-     }
--    envelope = ezxml_parse_file(filename);
-+    envelope = soap_template_load(filename);
-     if (!envelope || *ezxml_error(envelope)) {
-         ezxml_free(envelope);
+@@ -127,10 +127,15 @@ int device_advertisement_send(int servic
+     build_imaging_capability(imaging_capability, sizeof(imaging_capability), imaging);
+     build_analytics_capability(analytics_capability, sizeof(analytics_capability), analytics);
+     build_media2_configurations(media2_configurations, sizeof(media2_configurations));
+-    file = fopen(filename, "r");
++    file = template_open(filename);
+     if (!file)
          return send_action_failed_fault("device_service", -1);
+-    size = fread(template, 1, sizeof(template) - 1, file);
++    fseek(file, 0, SEEK_END);
++    size = ftell(file);
++    rewind(file);
++    if (size >= sizeof(template))
++        size = sizeof(template) - 1;
++    size = fread(template, 1, size, file);
+     fclose(file);
+     template[size] = '\0';
+     template_substitute(template, "%DEVICE_SERVICE_ADDRESS%", device);
 --- a/media_capabilities.c
 +++ b/media_capabilities.c
 @@ -59,7 +59,7 @@ int media_capabilities_send(int version)
@@ -136,7 +145,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    unittest.main()
 --- a/utils.c
 +++ b/utils.c
-@@ -346,6 +346,25 @@ long cat_soap_fault(char* out, const cha
+@@ -347,6 +347,25 @@ long cat_soap_fault(char* out, size_t ca
   * @param ... The argument list to replace: src1, dst1, src2, dst2, etc...
   * @return the number of processed bytes
   */
@@ -159,10 +168,10 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    return file;
 +}
 +
- long cat(char *out, char *filename, int num, ...)
- {
-     va_list valist;
-@@ -360,26 +379,7 @@ long cat(char *out, char *filename, int
+ // Core of cat()/cat_n(). When out is a buffer, at most cap bytes (including the
+ // terminating NUL) are written. The return value is the full length either way,
+ // so a result >= cap means the output was truncated.
+@@ -370,26 +389,7 @@ static long vcat(char *out, size_t cap,
      // Reset SOAP fault flag for normal file operations
      g_last_response_was_soap_fault = 0;
  
@@ -192,11 +201,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
          // Return ONVIF-compliant SOAP fault instead of empty response
 --- a/utils.h
 +++ b/utils.h
-@@ -79,6 +79,7 @@ void *create_shared_memory(int create);
+@@ -96,6 +96,7 @@ void *create_shared_memory(int create);
  void destroy_shared_memory(void *shared_area, int destroy_all);
  int sem_memory_wait();
  int sem_memory_post();
 +FILE *template_open(char *filename);
  long cat(char *out, char *filename, int num, ...);
- long cat_soap_fault(char* out, const char* fault_subcode, const char* fault_reason, const char* fault_detail);
- void output_http_headers(long content_length);
+ long cat_n(char *out, size_t cap, char *filename, int num, ...);
+ 

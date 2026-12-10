@@ -1,7 +1,7 @@
-From 973144da3b43ce26330899a58f22050c76009802 Mon Sep 17 00:00:00 2001
+From dff34368322e24f4507258f45e4a80390639d383 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 11:59:44 +0100
-Subject: [PATCH 15/15] fix: validate encoder changes before invoking control
+Subject: [PATCH 15/20] fix: validate encoder changes before invoking control
  helpers
 
 Reject unsupported metadata and coding changes, validate token and scalar limits, and preserve live settings when optional fields are omitted.
@@ -9,32 +9,40 @@ Reject unsupported metadata and coding changes, validate token and scalar limits
 Fixes: 135cec8b6b04 ("feat: delegate encoder configuration to external helpers")
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
- CONTROL_HELPERS.md     |   3 +
+ CONTROL_HELPERS.md     |   7 +-
  README.md              |   7 ++
  conf.c                 |  10 ++-
  control_helper.c       |   4 +-
- device_advertisement.c |  27 +++++---
+ device_advertisement.c |   9 ++-
  encoder_control.c      | 148 ++++++++++++++++++++++++++++++++++++-----
  media_profiles.c       |   3 +-
  onvif_simple_server.h  |   1 +
  test/test_cgi.py       |  32 +++++++++
- 9 files changed, 207 insertions(+), 28 deletions(-)
+ 9 files changed, 197 insertions(+), 24 deletions(-)
 
 --- a/CONTROL_HELPERS.md
 +++ b/CONTROL_HELPERS.md
-@@ -56,6 +56,9 @@ effective `configuration` after applying
+@@ -22,8 +22,8 @@ includes both communication and child co
+ are terminated and reaped. Helpers must remain synchronous and must not
+ daemonise or leave background work behind.
+ 
+-Operation-specific encoder and imaging contracts are described alongside
+-their service implementations. A helper is responsible for serialising
++The operation-specific encoder contract is described alongside
++its service implementation. A helper is responsible for serialising
+ changes to shared camera resources and for returning success only after a
+ change is applied. The server does not commit its generated configuration.
+ 
+@@ -56,3 +56,6 @@ effective `configuration` after applying
  true, as required by the current Media specification; Media2 also persists
  encoder changes. Rejected changes must leave the camera unchanged. Setters
  remain unavailable when no encoder helper is configured.
 +Omitted optional rate-control and GOP/profile members retain live values.
 +Name, use count, multicast and session metadata remain read-only. Requests
 +to change these or unsupported coding features return a fault.
- 
- ## Imaging operations
- 
 --- a/README.md
 +++ b/README.md
-@@ -396,6 +396,13 @@ Usage: /tmp/sd/yi-hack/bin/onvif_notify_
+@@ -486,6 +486,13 @@ Usage: /tmp/sd/yi-hack/bin/onvif_notify_
  | debug | debug level from 0 to 5 | 0 |
  
  ## Compatibility
@@ -50,7 +58,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  - Synology Surveillance Station (DSM 6.x and 7.x)
 --- a/conf.c
 +++ b/conf.c
-@@ -25,6 +25,7 @@
+@@ -26,6 +26,7 @@
  #include <errno.h>
  #include <net/if.h>
  #include <math.h>
@@ -58,7 +66,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  #include <json-c/json.h>
  #include "conf.h"
-@@ -66,11 +67,13 @@ static int profiles_validate(void)
+@@ -152,11 +153,13 @@ static int profiles_validate(void)
          return -2;
      for (i = 0; i < service_ctx.profiles_num; i++) {
          profile = &service_ctx.profiles[i];
@@ -74,7 +82,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              return -2;
          for (j = 0; j < i; j++)
              if (!strcmp(profile->name, service_ctx.profiles[j].name))
-@@ -82,6 +85,9 @@ static int profiles_validate(void)
+@@ -168,6 +171,9 @@ static int profiles_validate(void)
              strcmp(profile->encoding_profile, "Extended") &&
              strcmp(profile->encoding_profile, "High"))
              return -2;
@@ -99,7 +107,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      json_object *request, *reply, *value;
 --- a/device_advertisement.c
 +++ b/device_advertisement.c
-@@ -98,13 +98,19 @@ int device_advertisement_send(int servic
+@@ -74,9 +74,12 @@ int device_advertisement_send(int servic
      port[0] = '\0';
      if (service_ctx.port != 80)
          snprintf(port, sizeof(port), ":%d", service_ctx.port);
@@ -113,42 +121,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    snprintf(media2, sizeof(media2), "http://%s%s/onvif/media2_service",
 +             service_ctx.address_url, port);
      snprintf(ptz, sizeof(ptz), "http://%s%s/onvif/ptz_service", service_ctx.address_url, port);
--    snprintf(events, sizeof(events), "http://%s%s/onvif/events_service", service_ctx.address_url, port);
--    snprintf(deviceio, sizeof(deviceio), "http://%s%s/onvif/deviceio_service", service_ctx.address_url, port);
--    snprintf(imaging, sizeof(imaging), "http://%s%s/onvif/imaging_service", service_ctx.address_url, port);
-+    snprintf(events, sizeof(events), "http://%s%s/onvif/events_service",
-+             service_ctx.address_url, port);
-+    snprintf(deviceio, sizeof(deviceio), "http://%s%s/onvif/deviceio_service",
-+             service_ctx.address_url, port);
-+    snprintf(imaging, sizeof(imaging), "http://%s%s/onvif/imaging_service",
-+             service_ctx.address_url, port);
-     audio_input = 0;
-     audio_output = 0;
-     for (i = 0; i < service_ctx.profiles_num; i++) {
-@@ -114,7 +120,8 @@ int device_advertisement_send(int servic
-     snprintf(audio_sources, sizeof(audio_sources), "%d", audio_input);
-     snprintf(audio_outputs, sizeof(audio_outputs), "%d", audio_output);
-     snprintf(relay_outputs, sizeof(relay_outputs), "%d", service_ctx.relay_outputs_num);
--    if (service_ctx.events_enable == EVENTS_BASESUBSCRIPTION || service_ctx.events_enable == EVENTS_BOTH)
-+    if (service_ctx.events_enable == EVENTS_BASESUBSCRIPTION ||
-+        service_ctx.events_enable == EVENTS_BOTH)
-         values[6].value = "true";
-     if (service_ctx.events_enable == EVENTS_PULLPOINT || service_ctx.events_enable == EVENTS_BOTH)
-         values[7].value = "true";
-@@ -142,9 +149,11 @@ int device_advertisement_send(int servic
-     } else if (!strcmp(category, "Device") || !strcmp(category, "Media") ||
-                !strcmp(category, "Events") ||
-                (!strcmp(category, "PTZ") && service_ctx.ptz_node.enable)) {
--        snprintf(filename, sizeof(filename), "device_service_files/Get%sCapabilities.xml", category);
-+        snprintf(filename, sizeof(filename), "device_service_files/Get%sCapabilities.xml",
-+                 category);
-     } else {
--        return send_fault("device_service", "Receiver", "ter:ActionNotSupported", "ter:NoSuchService",
-+        return send_fault("device_service", "Receiver", "ter:ActionNotSupported",
-+                          "ter:NoSuchService",
-                           "No such service", "The requested service category is unavailable");
-     }
-     envelope = soap_template_load(filename);
+     snprintf(events, sizeof(events), "http://%s%s/onvif/events_service", service_ctx.address_url, port);
+     snprintf(deviceio, sizeof(deviceio), "http://%s%s/onvif/deviceio_service", service_ctx.address_url, port);
 --- a/encoder_control.c
 +++ b/encoder_control.c
 @@ -1,5 +1,6 @@
@@ -402,7 +376,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  #define DAEMON_NO_CLOSE_FILES    02 /* Don't close all open files */
 --- a/test/test_cgi.py
 +++ b/test/test_cgi.py
-@@ -235,6 +235,38 @@ class CGITests(unittest.TestCase):
+@@ -184,6 +184,38 @@ class CGITests(unittest.TestCase):
          for service in ['media', 'media2']:
              self.assertEqual(request(service, 'GetSnapshotUri',
                                       '<ProfileToken>Profile_0</ProfileToken>')[0], 500)
