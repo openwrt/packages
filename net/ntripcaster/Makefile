@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ntripcaster
 PKG_VERSION:=0.1.5
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/nunojpg/ntripcaster/tar.gz/v$(PKG_VERSION)?
@@ -21,6 +21,9 @@ PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=Nuno Goncalves <nunojpg@gmail.com>
 
 include $(INCLUDE_DIR)/package.mk
+
+# old K&R style code, does not build as C23 (GCC 15 default)
+TARGET_CFLAGS += -std=gnu17
 
 define Package/ntripcaster
   SECTION:=net
