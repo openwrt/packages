@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roberto Andrei Bolda <rbolda@taladin.ro>
+Date: Thu, 10 Dec 2026 15:00:00 +0200
+Subject: [PATCH] nd-util: include <sstream>
+
+nd-util.h uses std::ostringstream without including <sstream>,
+which libstdc++ 15 no longer pulls in through other headers.
+
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/include/nd-util.h
++++ b/include/nd-util.h
+@@ -17,6 +17,8 @@
+ #ifndef _ND_UTIL_H
+ #define _ND_UTIL_H
+ 
++#include <sstream>
++
+ #define ND_SHA1_BUFFER      4096
+ 
+ #define ND_C_RESET          "\033[0m"
