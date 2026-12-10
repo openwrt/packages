@@ -21,10 +21,14 @@ include $(INCLUDE_DIR)/cmake.mk
 
 CMAKE_OPTIONS += -DZLOG_WERROR=OFF
 
+# 64-bit atomics need libatomic on some 32-bit targets
+TARGET_LDFLAGS += -latomic
+
 define Package/zlog
   SECTION:=libs
   CATEGORY:=Libraries
   TITLE:=Pure C logging library
+  DEPENDS:=+libatomic
   URL:=https://hardysimpson.github.io/zlog/
 endef
 
