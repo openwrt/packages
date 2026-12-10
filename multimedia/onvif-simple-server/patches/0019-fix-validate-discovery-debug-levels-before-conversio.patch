@@ -1,7 +1,7 @@
-From d5e3c45c758d84c23bbcde1affbb45b81aa3c5d3 Mon Sep 17 00:00:00 2001
+From 800d695d82a9496c826e682ce027877ebca77d88 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 17:25:26 +0100
-Subject: [PATCH 19/19] fix: validate discovery debug levels before conversion
+Subject: [PATCH 19/20] fix: validate discovery debug levels before conversion
 
 The debug argument was narrowed to int before checking its range,
 allowing large values to wrap into accepted levels. Validate strtol
@@ -16,7 +16,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/wsd_simple_server.c
 +++ b/wsd_simple_server.c
-@@ -311,13 +311,13 @@ static void handle_probe(struct discover
+@@ -338,13 +338,13 @@ static void handle_probe(struct discover
   * ---------------------------------------------------------------------- */
  int main(int argc, char **argv)
  {
@@ -31,7 +31,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      char recv_buffer[RECV_BUFFER_LEN];
  
      if_name = pid_file = xaddr_s = NULL;
-@@ -371,13 +371,13 @@ int main(int argc, char **argv)
+@@ -405,13 +405,13 @@ int main(int argc, char **argv)
              break;
          case 'f': foreground = 1; break;
          case 'd':

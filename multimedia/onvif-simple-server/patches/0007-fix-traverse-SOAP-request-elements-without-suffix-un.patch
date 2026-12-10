@@ -1,7 +1,7 @@
-From 8b9126c995558885a2ffd1e922bde12002a6a595 Mon Sep 17 00:00:00 2001
+From 80e8b11cf21c9a7d418910587aca2a776e34dea1 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 10:46:00 +0100
-Subject: [PATCH 07/15] fix: traverse SOAP request elements without suffix
+Subject: [PATCH 07/20] fix: traverse SOAP request elements without suffix
  underflow
 
 Match local names without subtracting unchecked lengths and advance
@@ -13,20 +13,20 @@ Fixes: d2f362bdb0dc ("Add new functions to ezxml_wrapper")
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
  Makefile              |   9 +-
- ezxml_wrapper.c       | 385 +++++++++++-------------------------------
+ ezxml_wrapper.c       | 350 ++++++++++++------------------------------
  ezxml_wrapper.h       |   2 +
- onvif_simple_server.c |  37 +++-
+ onvif_simple_server.c |  37 ++++-
  test/test_cgi.py      |   9 +-
  test/test_xml.c       |  33 ++++
- 6 files changed, 182 insertions(+), 293 deletions(-)
+ 6 files changed, 181 insertions(+), 259 deletions(-)
  create mode 100644 test/test_xml.c
 
 --- a/Makefile
 +++ b/Makefile
-@@ -59,9 +59,15 @@ test-cgi: onvif_simple_server
- 
+@@ -60,9 +60,15 @@ test-cgi: onvif_simple_server
  # Build and run unit tests using the native host compiler.
  # Uses stub mbedTLS headers from test/ so no crypto library is required.
+ # The analytics description file tests need json-c.
 -test: test/test_utils test/test_faults
 +test: test/test_utils test/test_faults test/test_xml
  	./test/test_utils
@@ -40,7 +40,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  test/test_faults: test/test_faults.c test/stubs.c fault.c utils.c log.c
  	cc -I. -Itest -DHAVE_MBEDTLS -D_GNU_SOURCE -std=c99 \
-@@ -79,6 +85,7 @@ clean:
+@@ -80,6 +86,7 @@ clean:
  	rm -f wsd_simple_server
  	rm -f test/test_utils
  	rm -f test/test_faults
@@ -50,7 +50,14 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	rm -f $(OBJECTS_W)
 --- a/ezxml_wrapper.c
 +++ b/ezxml_wrapper.c
-@@ -14,340 +14,149 @@
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (c) 2026 roleo.
++ * Copyright (c) 2024 roleo.
+  *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License as published by
+@@ -14,307 +14,149 @@
   * along with this program. If not, see <http://www.gnu.org/licenses/>.
   */
  
@@ -125,7 +132,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -    snprintf(first_node, sizeof(first_node), "%s", ":Body");
 -    while (xml) {
 -        len = strlen(xml->name);
--        if (strcmp(first_node, &(xml->name)[len - 5]) == 0) break;
+-        if ((len >= 5) && (strcmp(first_node, &(xml->name)[len - 5]) == 0)) break;
 -        xml = xml->ordered;
 -    }
 -    if ((xml) && (xml->child)) {
@@ -161,12 +168,6 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +static ezxml_t child_find(ezxml_t node, const char *name)
 +{
 +    ezxml_t child;
-+
-+    for (child = node ? node->child : NULL; child; child = child->ordered)
-+        if (!strcmp(local_name(child), name))
-+            return child;
-+    return NULL;
-+}
  
 -/**
 - * Internal recursive function: get the 1st element with name "name" starting from "first_node"
@@ -176,6 +177,12 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 - * @return A pointer to the value of the element, NULL if not found
 - */
 -const char *get_element_rec(ezxml_t xml, char *name, char *first_node)
++    for (child = node ? node->child : NULL; child; child = child->ordered)
++        if (!strcmp(local_name(child), name))
++            return child;
++    return NULL;
++}
++
 +static ezxml_t descendant_find(ezxml_t node, const char *name)
  {
 -    const char *ret;
@@ -189,7 +196,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        px = xml->child;
 -        snprintf(name_copy, sizeof(name_copy), "%s", first_node);
 -        while (px) {
--            if (strcmp(first_node, &(px->name)[strlen(px->name) - strlen(first_node)]) == 0) {
+-            if ((strlen(px->name) >= strlen(first_node)) &&
+-                    (strcmp(first_node, &(px->name)[strlen(px->name) - strlen(first_node)]) == 0)) {
 -                ret = get_element_rec(px, name, first_node);
 -                return ret;
 -            } else {
@@ -206,7 +214,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        // Check if this node is "<something:name>"
 -        name_copy[0] = ':';
 -        snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--        if (strcmp(name_copy, &(xml->name)[strlen(xml->name) - strlen(name_copy)]) == 0) {
+-        if ((strlen(xml->name) >= strlen(name_copy)) &&
+-                (strcmp(name_copy, &(xml->name)[strlen(xml->name) - strlen(name_copy)]) == 0)) {
 -            return xml->txt;
 -        }
 -
@@ -299,7 +308,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        px = xml->child;
 -        snprintf(name_copy, sizeof(name_copy), "%s", first_node);
 -        while (px) {
--            if (strcmp(first_node, &(px->name)[strlen(px->name) - strlen(first_node)]) == 0) {
+-            if ((strlen(px->name) >= strlen(first_node)) &&
+-                    (strcmp(first_node, &(px->name)[strlen(px->name) - strlen(first_node)]) == 0)) {
 -                ret = get_element_rec_ptr(px, name, first_node);
 -                return ret;
 -            } else {
@@ -316,7 +326,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        // Check if this node is "<something:name>"
 -        name_copy[0] = ':';
 -        snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--        if (strcmp(name_copy, &(xml->name)[strlen(xml->name) - strlen(name_copy)]) == 0) {
+-        if ((strlen(xml->name) >= strlen(name_copy)) &&
+-                (strcmp(name_copy, &(xml->name)[strlen(xml->name) - strlen(name_copy)]) == 0)) {
 -            return xml;
 -        }
 -
@@ -348,14 +359,6 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    if (!body || !body->child)
 +        return NULL;
 +    return skip_prefix ? local_name(body->child) : body->child->name;
-+}
-+
-+const char *get_method_namespace(void)
-+{
-+    ezxml_t body;
-+
-+    body = child_find(root_xml, "Body");
-+    return body ? xml_namespace_get(body->child) : NULL;
  }
  
 -/**
@@ -365,24 +368,44 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 - * @param first_node The 1st level node where to find the element
 - * @return ezxml_t type pointing to the element, NULL if not found
 - */
- ezxml_t get_element_ptr(ezxml_t start_from, char *name, char *first_node)
+-ezxml_t get_element_ptr(ezxml_t start_from, char *name, char *first_node)
++const char *get_method_namespace(void)
  {
 -    ezxml_t ret;
-+    if (!start_from)
-+        start_from = child_find(root_xml, first_node);
-+    return descendant_find(start_from, name);
-+}
- 
+-
 -    go_to_parent = 0;
 -    if (start_from == NULL)
 -        ret = get_element_rec_ptr(root_xml, name, first_node);
 -    else
 -        ret = get_element_rec_ptr(start_from, name, first_node);
++    ezxml_t body;
+ 
+-    return ret;
++    body = child_find(root_xml, "Body");
++    return body ? xml_namespace_get(body->child) : NULL;
+ }
+ 
+-/**
+- * Check whether an element tag is "<name>" or "<prefix:name>".
+- */
+-static int tag_matches(const char *tag, const char *name)
++ezxml_t get_element_ptr(ezxml_t start_from, char *name, char *first_node)
+ {
+-    size_t tag_len = strlen(tag);
+-    size_t name_len = strlen(name);
++    if (!start_from)
++        start_from = child_find(root_xml, first_node);
++    return descendant_find(start_from, name);
++}
+ 
+-    if (strcmp(tag, name) == 0)
+-        return 1;
 +const char *get_element(char *name, char *first_node)
 +{
 +    ezxml_t node;
  
--    return ret;
+-    return tag_len > name_len && tag[tag_len - name_len - 1] == ':' &&
+-            strcmp(&tag[tag_len - name_len], name) == 0;
 +    node = get_element_ptr(NULL, name, first_node);
 +    return node ? trim_mf(node->txt) : NULL;
  }
@@ -395,40 +418,14 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 - */
  const char *get_element_in_element(const char *name, ezxml_t father)
  {
--    char name_copy[256];
--    ezxml_t child = father->child;
 -    ezxml_t pk;
--
--    if (child != NULL) {
--        // Check if this node is "<name>"
--        if (strcmp(name, child->name) == 0) {
--            return child->txt;
--        }
--
--        // Check if this node is "<something:name>"
--        name_copy[0] = ':';
--        snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--        if (strcmp(name_copy, &(child->name)[strlen(child->name) - strlen(name_copy)]) == 0) {
--            return child->txt;
--        }
--
--        // Check brothers
--        while((pk = child->ordered)) {
--            // Check if this node is "<name>"
--            if (strcmp(name, pk->name) == 0) {
--                return pk->txt;
--            }
--
--            // Check if this node is "<something:name>"
--            name_copy[0] = ':';
--            snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--            if (strcmp(name_copy, &(pk->name)[strlen(pk->name) - strlen(name_copy)]) == 0) {
--                return pk->txt;
--            }
--        }
--    }
 +    ezxml_t node;
  
+-    for (pk = father->child; pk != NULL; pk = pk->ordered) {
+-        if (tag_matches(pk->name, name))
+-            return pk->txt;
+-    }
+-
 -    return NULL;
 +    node = child_find(father, name);
 +    return node ? node->txt : NULL;
@@ -442,37 +439,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 - */
  ezxml_t get_element_in_element_ptr(const char *name, ezxml_t father)
  {
--    char name_copy[256];
--    ezxml_t child = father->child;
 -    ezxml_t pk;
 -
--    if (child != NULL) {
--        // Check if this node is "<name>"
--        if (strcmp(name, child->name) == 0) {
--            return child;
--        }
--
--        // Check if this node is "<something:name>"
--        name_copy[0] = ':';
--        snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--        if (strcmp(name_copy, &(child->name)[strlen(child->name) - strlen(name_copy)]) == 0) {
--            return child;
--        }
--
--        // Check brothers
--        while((pk = child->ordered)) {
--            // Check if this node is "<name>"
--            if (strcmp(name, pk->name) == 0) {
--                return pk;
--            }
--
--            // Check if this node is "<something:name>"
--            name_copy[0] = ':';
--            snprintf(&name_copy[1], sizeof(name_copy) - 1, "%s", name);
--            if (strcmp(name_copy, &(pk->name)[strlen(pk->name) - strlen(name_copy)]) == 0) {
--                return pk;
--            }
--        }
+-    for (pk = father->child; pk != NULL; pk = pk->ordered) {
+-        if (tag_matches(pk->name, name))
+-            return pk;
 -    }
 -
 -    return NULL;
@@ -503,7 +474,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  const char *get_element_in_element(const char *name, ezxml_t father);
 --- a/onvif_simple_server.c
 +++ b/onvif_simple_server.c
-@@ -148,6 +148,30 @@ void print_usage(char *progname)
+@@ -150,6 +150,30 @@ void print_usage(char *progname)
      fprintf(stderr, "\t\tprint this help\n");
  }
  
@@ -534,7 +505,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int main(int argc, char ** argv)
  {
      char *tmp;
-@@ -342,10 +366,11 @@ int main(int argc, char ** argv)
+@@ -346,10 +370,11 @@ int main(int argc, char ** argv)
      }
      int input_size;
      // Use static buffer instead of malloc to avoid heap issues
@@ -548,7 +519,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      if (input_size == 0) {
          log_fatal("Error: input is empty");
          fclose(fLog);
-@@ -371,6 +396,14 @@ int main(int argc, char ** argv)
+@@ -375,6 +400,14 @@ int main(int argc, char ** argv)
  
      log_debug("Method: %s", method);
  

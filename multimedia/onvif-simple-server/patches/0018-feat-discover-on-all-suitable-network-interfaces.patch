@@ -1,7 +1,7 @@
-From 1c8c946367f85387610ed9e0a9fb08f760d31566 Mon Sep 17 00:00:00 2001
+From 4d9bbc930ae5c889dfb5012e35f3b10b8328d2d3 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 17:24:53 +0100
-Subject: [PATCH 18/19] feat: discover on all suitable network interfaces
+Subject: [PATCH 18/20] feat: discover on all suitable network interfaces
 
 Join discovery groups on active multicast-capable interfaces and send
 announcements from each usable IPv4 and IPv6 address. Track Linux link
@@ -14,13 +14,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  Makefile                     |   8 +-
  Makefile.static              |   2 +-
  README.md                    |  27 +-
- discovery_net.c              | 495 +++++++++++++++++++++++++++++++++++
+ discovery_net.c              | 495 ++++++++++++++++++++++++++++++++++
  discovery_net.h              |  36 +++
  test/README.md               |   5 +
  test/test_discovery.py       |  89 +++++++
  test/test_discovery_netns.py |  94 +++++++
- wsd_simple_server.c          | 469 ++++++++++-----------------------
- 9 files changed, 875 insertions(+), 350 deletions(-)
+ wsd_simple_server.c          | 496 +++++++++++------------------------
+ 9 files changed, 886 insertions(+), 366 deletions(-)
  create mode 100644 discovery_net.c
  create mode 100644 discovery_net.h
  create mode 100644 test/test_discovery.py
@@ -30,7 +30,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +++ b/Makefile
 @@ -3,7 +3,7 @@
  
- OBJECTS_O = media_capabilities.o device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+ OBJECTS_O = media_capabilities.o device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
 -OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
 +OBJECTS_W = wsd_simple_server.o discovery_net.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
@@ -54,7 +54,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +++ b/Makefile.static
 @@ -3,7 +3,7 @@
  
- OBJECTS_O = media_capabilities.o device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+ OBJECTS_O = media_capabilities.o device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
 -OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
 +OBJECTS_W = wsd_simple_server.o discovery_net.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
@@ -63,8 +63,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  LIBS_O = -Wl,--gc-sections extras/wolfssl/src/.libs/libwolfssl.a extras/zlib/libz.a extras/json-c/build/libjson-c.a -lpthread -lrt
 --- a/README.md
 +++ b/README.md
-@@ -323,7 +323,7 @@ each device instance. Omitting it retain
- Usage: /tmp/sd/yi-hack/bin/wsd_simple_server [-i INTERFACE] -x XADDR [-m MODEL] [-n MANUFACTURER] -p PID_FILE [-u UUID] [-t TEMPLATE_DIR] [-f] [-d LEVEL]
+@@ -401,7 +401,7 @@ each device instance. Omitting it retain
+ Usage: /tmp/sd/yi-hack/bin/wsd_simple_server [-i INTERFACE] -x XADDR [-m MODEL] [-n MANUFACTURER] [-s SCOPES] -p PID_FILE [-u UUID] [-t TEMPLATE_DIR] [-f] [-d LEVEL]
  
          -i, --if_name
 -                network interface (auto-detected; use -i to force a specific interface)
@@ -72,16 +72,16 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
          -x, --xaddr
                  resource address template (use %s as placeholder for the detected IP;
                  IPv6 is auto-detected and the address is bracketed automatically)
-@@ -346,7 +346,7 @@ Usage: /tmp/sd/yi-hack/bin/wsd_simple_se
+@@ -426,7 +426,7 @@ Usage: /tmp/sd/yi-hack/bin/wsd_simple_se
  ```
  | Option | Description | Example |
  | --- | --- | --- |
 -| if_name | network interface (optional; auto-detected if omitted) | eth0 |
 +| if_name | optional restriction to one kernel network interface | eth0 |
  | xaddr | resource address for the ONVIF server | http://%s/onvif/device_service |
+ | scopes | space-separated scopes sent in Hello and ProbeMatches; replaces the default list | "onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/name/Camera" |
  | pid_file | is the pid file created by the daemon | /var/run/wsd_simple_server.pid |
- | template_dir | the folder containing template files | /etc/wsd_simple_server |
-@@ -357,18 +357,17 @@ Usage: /tmp/sd/yi-hack/bin/wsd_simple_se
+@@ -446,18 +446,17 @@ The templates are sent as they are, comm
  
  #### IPv6 / dual-stack WS-Discovery
  
@@ -852,6 +852,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    unittest.main()
 --- a/wsd_simple_server.c
 +++ b/wsd_simple_server.c
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (c) 2026 roleo.
++ * Copyright (c) 2024 roleo.
+  *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License as published by
 @@ -36,6 +36,7 @@
  #include "utils.h"
  #include "log.h"
@@ -860,7 +867,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  #define MULTICAST_ADDRESS    "239.255.255.250"
  #define MULTICAST_ADDRESS_V6 "FF02::C"
-@@ -60,24 +61,13 @@
+@@ -73,24 +74,13 @@
  int debug;
  FILE *fLog;
  char template_file[1024];
@@ -888,8 +895,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int msg_number;
  char uuid[UUID_LEN + 1];
  char msg_uuid[UUID_LEN + 1];
-@@ -86,38 +76,6 @@ char model[64];
- char hardware[64];
+@@ -101,38 +91,6 @@ char scopes[1024];       /* Hello and By
+ char scopes_probe[1024]; /* ProbeMatches */
  
  /* -------------------------------------------------------------------------
 - * IPv4 interface auto-detection: connect a UDP socket (no packet sent) to
@@ -927,14 +934,18 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
   * Daemon / PID helpers
   * ---------------------------------------------------------------------- */
  int daemonize(int flags)
-@@ -171,48 +129,101 @@ int create_pid(char *file_name)
+@@ -186,64 +144,118 @@ int create_pid(char *file_name)
  /* -------------------------------------------------------------------------
   * WSD message helpers
   * ---------------------------------------------------------------------- */
 -static int send_wsd_msg(int s, const char *buf, size_t len,
 -                        const struct sockaddr *dst, socklen_t dst_len)
 +static void identity_resolve(const struct discovery_address *local)
-+{
+ {
+-    if (len > WSD_MAX_MSG_LEN)
+-        log_warn("WSD message is %zu bytes (limit %d) and may be fragmented.",
+-                 len, WSD_MAX_MSG_LEN);
+-    return (sendto(s, buf, len, 0, dst, dst_len) < 0) ? -1 : 0;
 +    char interface[IFNAMSIZ];
 +    uint8_t mac[6];
 +
@@ -944,11 +955,12 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +        gen_uuid_v5_mac(uuid, mac);
 +    else
 +        gen_uuid(uuid);
-+}
-+
+ }
+ 
+-static void send_bye(int s, const struct sockaddr *dst, socklen_t dst_len,
+-                     const char *xaddr_str)
 +static int local_url(const struct discovery_address *local, char *url, size_t length)
  {
--    return (sendto(s, buf, len, 0, dst, dst_len) < 0) ? -1 : 0;
 +    char host[INET6_ADDRSTRLEN + sizeof("[]")];
 +    char address[INET6_ADDRSTRLEN];
 +    const struct sockaddr_in6 *ipv6;
@@ -968,13 +980,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    }
 +    size = snprintf(url, length, xaddr_format, host);
 +    return size < 0 || (size_t)size >= length ? -1 : 0;
- }
- 
--static void send_bye(int s, const struct sockaddr *dst, socklen_t dst_len,
--                     const char *xaddr_str)
++}
++
 +static void announcement_send(struct discovery_network *context,
 +                              const struct discovery_address *local, void *data)
- {
++{
 +    struct sockaddr_in6 destination6;
 +    struct sockaddr_in destination4;
 +    const struct sockaddr *destination;
@@ -1009,8 +1019,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -    snprintf(template_file, sizeof(template_file), "%s/Bye.xml", template_dir);
 +    snprintf(template_file, sizeof(template_file), "%s/%s.xml", template_dir, kind);
-     size = cat(NULL, template_file, 12,
+     size = cat(NULL, template_file, 14,
                 "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+                "%SCOPES%", scopes,
                 "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr_str);
 -    message = (char *) malloc((size + 1) * sizeof(char));
 -    if (!message) { log_fatal("Malloc error."); return; }
@@ -1021,12 +1032,16 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +        log_error("Cannot allocate announcement.");
 +        return;
 +    }
-     cat(message, template_file, 12,
+     cat_n(message, size + 1, template_file, 14,
          "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+         "%SCOPES%", scopes,
          "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr_str);
 -
 -    if (send_wsd_msg(s, message, strlen(message), dst, dst_len) < 0)
 -        log_fatal("Error sending Bye message.");
++    if (strlen(message) > WSD_MAX_MSG_LEN)
++        log_warn("WSD message is %zu bytes (limit %d) and may be fragmented.",
++                 strlen(message), WSD_MAX_MSG_LEN);
 +    if (discovery_network_send(context, local, destination, destination_length,
 +                               message, strlen(message)))
 +        log_error("Cannot send %s: %s", kind, strerror(errno));
@@ -1049,9 +1064,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      exit_main = 1;
  }
  
-@@ -221,10 +232,10 @@ void print_usage(char *progname)
-     fprintf(stderr, "\nUsage: %s [-i INTERFACE] -x XADDR [-m MODEL] [-n MANUFACTURER] "
-             "-p PID_FILE [-u UUID] [-t TEMPLATE_DIR] [-f] [-d LEVEL]\n\n", progname);
+ void print_usage(char *progname)
+ {
+-    fprintf(stderr, "\nUsage: %s [-i INTERFACE] -x XADDR [-m MODEL] [-n MANUFACTURER] [-s SCOPES] -p PID_FILE [-u UUID] [-t TEMPLATE_DIR] [-f] [-d LEVEL]\n\n", progname);
++    fprintf(stderr, "\nUsage: %s [-i INTERFACE] -x XADDR [-m MODEL] [-n MANUFACTURER] "
++            "[-s SCOPES] -p PID_FILE [-u UUID] [-t TEMPLATE_DIR] [-f] [-d LEVEL]\n\n", progname);
      fprintf(stderr, "\t-i, --if_name\n");
 -    fprintf(stderr, "\t\tnetwork interface (auto-detected; use -i to force a specific interface)\n");
 +    fprintf(stderr, "\t\tnetwork interface restriction (default: all suitable interfaces)\n");
@@ -1062,7 +1079,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      fprintf(stderr, "\t-m, --model\n");
      fprintf(stderr, "\t\tmodel name\n");
      fprintf(stderr, "\t-n, --hardware\n");
-@@ -243,18 +254,22 @@ void print_usage(char *progname)
+@@ -264,18 +276,22 @@ void print_usage(char *progname)
      fprintf(stderr, "\t\tprint this help\n");
  }
  
@@ -1089,24 +1106,27 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      if (!method || strcasecmp("Probe", method) != 0) {
          log_debug("This is not a Probe message");
          close_xml(); return;
-@@ -267,7 +282,6 @@ static void handle_probe(int s, struct s
- 
-     relates_to_uuid = get_element("MessageID", "Header");
-     if (!relates_to_uuid) { log_error("Cannot find MessageID."); close_xml(); return; }
--    close_xml();
- 
-     log_info("Sending ProbeMatches message.");
+@@ -293,22 +309,28 @@ static void handle_probe(int s, struct s
      snprintf(template_file, sizeof(template_file), "%s/ProbeMatches.xml", template_dir);
-@@ -276,17 +290,20 @@ static void handle_probe(int s, struct s
-                "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+     size = cat(NULL, template_file, 16,
+                "%MSG_UUID%", msg_uuid, "%REL_TO_UUID%", relates_to_uuid,
+-               "%MSG_NUMBER%", s_tmp, "%UUID%", uuid, "%SCOPES%", scopes_probe,
++               "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
++               "%SCOPES%", scopes_probe,
                 "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr_str);
      message_loop = (char *) malloc((size + 1) * sizeof(char));
--    if (!message_loop) { log_error("Malloc error."); return; }
-+    if (!message_loop) { log_error("Malloc error."); close_xml(); return; }
-     cat(message_loop, template_file, 14,
+     if (!message_loop) { log_error("Malloc error."); close_xml(); return; }
+     cat_n(message_loop, size + 1, template_file, 16,
          "%MSG_UUID%", msg_uuid, "%REL_TO_UUID%", relates_to_uuid,
-         "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+-        "%MSG_NUMBER%", s_tmp, "%UUID%", uuid, "%SCOPES%", scopes_probe,
++        "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
++        "%SCOPES%", scopes_probe,
          "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr_str);
+-    /* relates_to_uuid points into the parsed document */
+-    close_xml();
++    if (strlen(message_loop) > WSD_MAX_MSG_LEN)
++        log_warn("WSD message is %zu bytes (limit %d) and may be fragmented.",
++                 strlen(message_loop), WSD_MAX_MSG_LEN);
  
 -    if (send_wsd_msg(s, message_loop, strlen(message_loop), dst, dst_len) < 0)
 +    if (discovery_network_send(context, &packet->local,
@@ -1120,7 +1140,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  /* -------------------------------------------------------------------------
-@@ -298,11 +315,9 @@ int main(int argc, char **argv)
+@@ -320,11 +342,9 @@ int main(int argc, char **argv)
      char *endptr;
      int c, ret;
      char *if_name, *pid_file, *xaddr_s;
@@ -1135,7 +1155,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      char recv_buffer[RECV_BUFFER_LEN];
  
      if_name = pid_file = xaddr_s = NULL;
-@@ -311,7 +326,6 @@ int main(int argc, char **argv)
+@@ -333,7 +353,6 @@ int main(int argc, char **argv)
      snprintf(template_dir, sizeof(template_dir), "%s", DEFAULT_TEMPLATE_DIR);
      foreground = 0;
      debug = 5;
@@ -1143,21 +1163,30 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
      while (1) {
          static struct option long_options[] = {
-@@ -381,7 +395,12 @@ int main(int argc, char **argv)
+@@ -352,7 +371,7 @@ int main(int argc, char **argv)
+             {0, 0, 0, 0}
+         };
+         int option_index = 0;
+-        c = getopt_long(argc, argv, "i:p:x:u:m:n:s:t:fd:h", long_options, &option_index);
++        c = getopt_long(argc, argv, "i:p:x:u:s:m:n:t:fd:h", long_options, &option_index);
+         if (c == -1) break;
+ 
+         switch (c) {
+@@ -416,9 +435,10 @@ int main(int argc, char **argv)
          if (ret) { fprintf(stderr, "Error starting daemon.\n"); exit(EXIT_FAILURE); }
      }
  
 -    fLog = fopen(DEFAULT_LOG_FILE, "w");
+-    if (fLog == NULL) {
+-        fprintf(stderr, "Unable to open log file %s\n", DEFAULT_LOG_FILE);
 +    log_file = foreground ? "-" : DEFAULT_LOG_FILE;
 +    fLog = strcmp(log_file, "-") == 0 ? stderr : fopen(log_file, "w");
 +    if (!fLog) {
 +        fprintf(stderr, "Cannot open log file %s\n", log_file);
-+        exit(EXIT_FAILURE);
-+    }
+         exit(EXIT_FAILURE);
+     }
      log_add_fp(fLog, debug);
-     log_set_level(debug);
-     log_set_quiet(1);
-@@ -410,263 +429,47 @@ int main(int argc, char **argv)
+@@ -450,269 +470,47 @@ int main(int argc, char **argv)
          closedir(dirptr);
      }
  
@@ -1290,7 +1319,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -            struct ip_mreq mreq4;
 -            memset(&mreq4, 0, sizeof(mreq4));
 -            inet_pton(AF_INET, MULTICAST_ADDRESS, &mreq4.imr_multiaddr);
--            mreq4.imr_interface.s_addr = INADDR_ANY;
+-            mreq4.imr_interface.s_addr = inet_addr(address);
 -            if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq4, sizeof(mreq4)) < 0) {
 -                log_fatal("Error joining IPv4 multicast group: %s", strerror(errno));
 -                close(sock); fclose(fLog); exit(EXIT_FAILURE);
@@ -1304,9 +1333,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +                log_warn("Discarded discovery datagram: %s", strerror(errno));
 +                continue;
              }
-+            log_error("Cannot receive discovery messages: %s", strerror(errno));
-+            break;
-         }
+-            if (setsockopt(sock, IPPROTO_IP, IP_MULTICAST_IF, &mreq4.imr_interface, sizeof(mreq4.imr_interface)) < 0)
+-                log_warn("Cannot set IPv4 multicast interface: %s", strerror(errno));
+-        }
 -
 -        /* IPv4 mcast destination: IPv4-mapped on the dual-stack socket, real IPv4 on AF_INET. */
 -        memset(&addr_mcast4, 0, sizeof(addr_mcast4));
@@ -1355,15 +1384,17 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -    if (have_v4) {
 -        snprintf(template_file, sizeof(template_file), "%s/Hello.xml", template_dir);
--        size = cat(NULL, template_file, 12,
+-        size = cat(NULL, template_file, 14,
 -                   "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+-                   "%SCOPES%", scopes,
 -                   "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr);
 -        message = (char *) malloc((size + 1) * sizeof(char));
 -        if (!message) {
 -            log_fatal("Malloc error."); close(sock); fclose(fLog); exit(EXIT_FAILURE);
 -        }
--        cat(message, template_file, 12,
+-        cat_n(message, size + 1, template_file, 14,
 -            "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+-            "%SCOPES%", scopes,
 -            "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr);
 -        if (send_wsd_msg(sock, message, strlen(message),
 -                         (struct sockaddr *)&addr_mcast4, addr_mcast4_len) < 0) {
@@ -1379,13 +1410,15 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        snprintf(s_tmp, sizeof(s_tmp), "%d", msg_number);
 -        gen_uuid(msg_uuid);
 -        snprintf(template_file, sizeof(template_file), "%s/Hello.xml", template_dir);
--        size = cat(NULL, template_file, 12,
+-        size = cat(NULL, template_file, 14,
 -                   "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+-                   "%SCOPES%", scopes,
 -                   "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr6);
 -        message = (char *) malloc((size + 1) * sizeof(char));
 -        if (message) {
--            cat(message, template_file, 12,
+-            cat_n(message, size + 1, template_file, 14,
 -                "%MSG_UUID%", msg_uuid, "%MSG_NUMBER%", s_tmp, "%UUID%", uuid,
+-                "%SCOPES%", scopes,
 -                "%HARDWARE%", hardware, "%NAME%", model, "%ADDRESS%", xaddr6);
 -            if (send_wsd_msg(sock, message, strlen(message),
 -                             (struct sockaddr *)&addr_mcast6, sizeof(addr_mcast6)) < 0)
@@ -1393,7 +1426,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -            else
 -                log_info("Hello (IPv6) sent.");
 -            free(message);
--        }
++            log_error("Cannot receive discovery messages: %s", strerror(errno));
++            break;
+         }
 -    }
 -
 -    sleep(1);
@@ -1418,7 +1453,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        if (select(sock + 1, &rfds, NULL, NULL, NULL) <= 0) continue;
 -
 -        memset(recv_buffer, 0, RECV_BUFFER_LEN);
--        if (recvfrom(sock, recv_buffer, RECV_BUFFER_LEN, 0,
+-        if (recvfrom(sock, recv_buffer, RECV_BUFFER_LEN - 1, 0,
 -                     (struct sockaddr *)&sender, &slen) <= 0) continue;
 -
 -        /* Native IPv4 (AF_INET socket) or IPv4-mapped IPv6 (dual-stack socket). */

@@ -1,7 +1,7 @@
-From 2f098ae69cb6254e163836c8bc772bed4b651520 Mon Sep 17 00:00:00 2001
+From c0d24e0427eb647593cc58110e06dedc7825595f Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 10:04:51 +0100
-Subject: [PATCH 05/15] feat: enumerate configured media profiles without a
+Subject: [PATCH 05/20] feat: enumerate configured media profiles without a
  two-stream limit
 
 Share Media1 and Media2 profile, encoder configuration and URI handling.
@@ -14,7 +14,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  Makefile              |   2 +-
  Makefile.static       |   2 +-
  README.md             |   4 +-
- media2_service.c      | 579 ----------------------------------
+ media2_service.c      | 465 ----------------------------
  media2_service.h      |   6 +-
  media_profiles.c      | 264 ++++++++++++++++
  media_profiles.h      |   7 +
@@ -24,7 +24,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  soap.c                |  67 ++++
  soap.h                |  13 +
  test/test_cgi.py      |  30 ++
- 13 files changed, 400 insertions(+), 1311 deletions(-)
+ 13 files changed, 400 insertions(+), 1197 deletions(-)
  create mode 100644 media_profiles.c
  create mode 100644 media_profiles.h
  create mode 100644 soap.c
@@ -36,8 +36,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
@@ -47,14 +47,14 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
 --- a/README.md
 +++ b/README.md
-@@ -214,7 +214,9 @@ input_file=/tmp/onvif_notify_server/soun
+@@ -235,7 +235,9 @@ input_file=/tmp/onvif_notify_server/soun
  ```
  
  Note:
@@ -67,37 +67,34 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
 --- a/media2_service.c
 +++ b/media2_service.c
-@@ -78,334 +78,6 @@ int media2_get_service_capabilities()
+@@ -106,10 +106,6 @@ int media2_get_service_capabilities()
              "%CAPABILITIES%", cap);
  }
  
--int media2_get_profiles()
+-typedef struct {
+-    int vsc, asc, vec, aec, ptz, aoc, adc, met, ana;
+-} config_types_t;
+-
+ /* tt:MetadataConfiguration as element (tr2:Metadata or tr2:Configurations) */
+ static long render_metadata_configuration(char *dest, const char *element)
+ {
+@@ -122,212 +118,6 @@ static long render_metadata_configuratio
+             "%USE_COUNT%", use_count);
+ }
+ 
+-/* The Configurations element of profile h, for GetProfiles */
+-static long get_profile_configurations(char *dest, int h, const config_types_t *t, const analytics_desc_t *desc)
 -{
 -    char profiles_num[2];
--    char stmp_w_h[16], stmp_h_h[16];
--    char stmp_w_l[16], stmp_h_l[16];
--    char stmp_fps_h[16], stmp_fps_l[16];
--    char audio_enc_h[16], audio_enc_l[16];
--    char video_enc_h[16], video_enc_l[16];
--    const char *profile_token = get_element("Token", "Body");
--    ezxml_t x_type;
--    int n_type;
--    char xml_name[MAX_LEN];
--    long size;
--    int q, h;
--    char *h264profile[] = { "High", "Main" };
--    char *profile[] = { "Profile_0", "Profile_1" };
--    int c;
--    char dest_a[] = "stdout";
--    char *dest;
--    int typeVSC = 0, typeASC = 0, typeVEC = 0, typeAEC = 0, typePTZ = 0, typeAOC = 0, typeADC = 0;
+-    char stmp_w[16], stmp_h[16], stmp_fps[16];
+-    char audio_enc[16], video_enc[16];
 -    char min_x[256], max_x[256], min_y[256], max_y[256], min_z[256], max_z[256];
+-    char *h264profile[] = { "High", "Main" };
 -    int vsrc = get_video_source_index();
+-    long size;
 -
--    audio_enc_h[0] = '\0';
--    audio_enc_l[0] = '\0';
--    video_enc_h[0] = '\0';
--    video_enc_l[0] = '\0';
+-    audio_enc[0] = '\0';
+-    video_enc[0] = '\0';
 -    snprintf(profiles_num, sizeof(profiles_num), "%d", service_ctx.profiles_num);
 -    snprintf(min_x, sizeof(min_x), "%.1f", service_ctx.ptz_node.min_step_x);
 -    snprintf(max_x, sizeof(max_x), "%.1f", service_ctx.ptz_node.max_step_x);
@@ -106,25 +103,116 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -    snprintf(min_z, sizeof(min_z), "%.1f", service_ctx.ptz_node.min_step_z);
 -    snprintf(max_z, sizeof(max_z), "%.1f", service_ctx.ptz_node.max_step_z);
 -
+-    size = cat(dest, "media2_service_files/GetProfiles_confstart.xml", 0);
+-
+-    if (t->vsc) {
+-        // Get VideoSource from the largest profile
+-        snprintf(stmp_w, sizeof(stmp_w), "%d", service_ctx.profiles[vsrc].width);
+-        snprintf(stmp_h, sizeof(stmp_h), "%d", service_ctx.profiles[vsrc].height);
+-        size += cat(dest, "media2_service_files/GetProfiles_VSC.xml", 6,
+-                "%PROFILES_NUM%", profiles_num,
+-                "%VSC_WIDTH%", stmp_w,
+-                "%VSC_HEIGHT%", stmp_h);
+-    }
+-    if (t->asc) {
+-        if (((service_ctx.profiles_num > 0) && (service_ctx.profiles[0].audio_encoder != AUDIO_NONE)) ||
+-                ((service_ctx.profiles_num == 2) && (service_ctx.profiles[1].audio_encoder != AUDIO_NONE))) {
+-
+-            size += cat(dest, "media2_service_files/GetProfiles_ASC.xml", 2,
+-                    "%PROFILES_NUM%", profiles_num);
+-        }
+-    }
+-    if (t->vec) {
+-        snprintf(stmp_w, sizeof(stmp_w), "%d", service_ctx.profiles[h].width);
+-        snprintf(stmp_h, sizeof(stmp_h), "%d", service_ctx.profiles[h].height);
+-        snprintf(stmp_fps, sizeof(stmp_fps), "%d", service_ctx.profiles[h].framerate > 0 ? service_ctx.profiles[h].framerate : 30);
+-        set_video_codec(video_enc, 16, service_ctx.profiles[h].type, 2);
+-        size += cat(dest, "media2_service_files/GetProfiles_VEC.xml", 12,
+-                "%H264PROFILE%", h264profile[h],
+-                "%PROFILE%", service_ctx.profiles[h].name,
+-                "%VIDEO_ENCODING%", video_enc,
+-                "%VEC_WIDTH%", stmp_w,
+-                "%VEC_HEIGHT%", stmp_h,
+-                "%FRAMERATE%", stmp_fps);
+-    }
+-    if (t->aec) {
+-        if (service_ctx.profiles[h].audio_encoder != AUDIO_NONE) {
+-            set_audio_codec(audio_enc, 16, service_ctx.profiles[h].audio_encoder, 2);
+-            size += cat(dest, "media2_service_files/GetProfiles_AEC.xml", 4,
+-                    "%PROFILE%", service_ctx.profiles[h].name,
+-                    "%AUDIO_ENCODING%", audio_enc);
+-        }
+-    }
+-    if (t->ana && service_ctx.profiles[h].metadata) {
+-        size += analytics_render_configuration(dest, "tr2:Analytics", desc);
+-    }
+-    if (t->ptz) {
+-        if (service_ctx.ptz_node.enable == 1) {
+-            size += cat(dest, ptz_supports_zoom() ? "media2_service_files/GetProfiles_PTZ.xml" : "media2_service_files/GetProfiles_PTZ_nozoom.xml", 12,
+-                    "%MIN_X%", min_x,
+-                    "%MAX_X%", max_x,
+-                    "%MIN_Y%", min_y,
+-                    "%MAX_Y%", max_y,
+-                    "%MIN_Z%", min_z,
+-                    "%MAX_Z%", max_z);
+-        }
+-    }
+-    if (t->met && service_ctx.profiles[h].metadata) {
+-        size += render_metadata_configuration(dest, "tr2:Metadata");
+-    }
+-    if (service_ctx.profiles[h].audio_decoder != AUDIO_NONE) {
+-        if (t->aoc) {
+-            size += cat(dest, "media2_service_files/GetProfiles_AOC.xml", 2,
+-                    "%PROFILES_NUM%", profiles_num);
+-        }
+-        if (t->adc) {
+-            size += cat(dest, "media2_service_files/GetProfiles_ADC.xml", 2,
+-                    "%PROFILE%", service_ctx.profiles[h].name);
+-        }
+-    }
+-
+-    size += cat(dest, "media2_service_files/GetProfiles_confend.xml", 0);
+-
+-    return size;
+-}
+-
+-int media2_get_profiles()
+-{
+-    const char *profile_token = get_element("Token", "Body");
+-    ezxml_t x_type;
+-    int n_type;
+-    long size = 0;
+-    int q = 0, h = 0;
+-    int c;
+-    char dest_a[] = "stdout";
+-    char *dest;
+-    config_types_t t;
+-    analytics_desc_t desc;
+-
+-    memset(&t, 0, sizeof(t));
 -    x_type = get_element_ptr(NULL, "Type", "Body");
 -    n_type = 0;
 -    do {
 -        if (x_type != NULL) {
--            if (strstr(x_type->txt, "VideoSource") != NULL) typeVSC = 1;
--            if (strstr(x_type->txt, "AudioSource") != NULL) typeASC = 1;
--            if (strstr(x_type->txt, "VideoEncoder") != NULL) typeVEC = 1;
--            if (strstr(x_type->txt, "AudioEncoder") != NULL) typeAEC = 1;
--            if (strstr(x_type->txt, "PTZ") != NULL) typePTZ = 1;
--            if (strstr(x_type->txt, "AudioOutput") != NULL) typeAOC = 1;
--            if (strstr(x_type->txt, "AudioDecoder") != NULL) typeADC = 1;
+-            if (strstr(x_type->txt, "VideoSource") != NULL) t.vsc = 1;
+-            if (strstr(x_type->txt, "AudioSource") != NULL) t.asc = 1;
+-            if (strstr(x_type->txt, "VideoEncoder") != NULL) t.vec = 1;
+-            if (strstr(x_type->txt, "AudioEncoder") != NULL) t.aec = 1;
+-            if (strstr(x_type->txt, "PTZ") != NULL) t.ptz = 1;
+-            if (strstr(x_type->txt, "AudioOutput") != NULL) t.aoc = 1;
+-            if (strstr(x_type->txt, "AudioDecoder") != NULL) t.adc = 1;
+-            if (strstr(x_type->txt, "Metadata") != NULL) t.met = 1;
+-            if (strstr(x_type->txt, "Analytics") != NULL) t.ana = 1;
 -            if (strstr(x_type->txt, "All") != NULL) {
--                typeVSC = 1;
--                typeASC = 1;
--                typeVEC = 1;
--                typeAEC = 1;
--                typePTZ = 1;
--                typeAOC = 1;
--                typeADC = 1;
+-                t.vsc = 1;
+-                t.asc = 1;
+-                t.vec = 1;
+-                t.aec = 1;
+-                t.ptz = 1;
+-                t.aoc = 1;
+-                t.adc = 1;
+-                t.met = 1;
+-                t.ana = 1;
 -            }
 -            n_type++;
 -            x_type = x_type->next;
@@ -165,244 +253,45 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        output_http_headers(size);
 -
 -        return cat("stdout", "media2_service_files/GetProfiles_none.xml", 0);
--
--    } else if (q == 1) {
--        // We need 1st step to evaluate content length
--        for (c = 0; c < 2; c++) {
--            if (c == 0) {
--                dest = NULL;
--            } else {
--                dest = dest_a;
--                output_http_headers(size);
--            }
--
--            size = cat(dest, "media2_service_files/GetProfiles_header.xml", 2,
--                    "%PROFILE%", profile[h]);
--
--            if (n_type > 0) {
--                size += cat(dest, "media2_service_files/GetProfiles_confstart.xml", 0);
--
--                if (typeVSC) {
--                    // Get VideoSource from the largest profile
--                    snprintf(stmp_w_h, sizeof(stmp_w_h), "%d", service_ctx.profiles[vsrc].width);
--                    snprintf(stmp_h_h, sizeof(stmp_h_h), "%d", service_ctx.profiles[vsrc].height);
--                    size += cat(dest, "media2_service_files/GetProfiles_VSC.xml", 6,
--                            "%PROFILES_NUM%", profiles_num,
--                            "%VSC_WIDTH%", stmp_w_h,
--                            "%VSC_HEIGHT%", stmp_h_h);
--                }
--                if (typeASC) {
--                    if (((service_ctx.profiles_num > 0) && (service_ctx.profiles[0].audio_encoder != AUDIO_NONE)) ||
--                            ((service_ctx.profiles_num == 2) && (service_ctx.profiles[1].audio_encoder != AUDIO_NONE))) {
--
--                        size += cat(dest, "media2_service_files/GetProfiles_ASC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                }
--                if (typeVEC) {
--                    snprintf(stmp_w_h, sizeof(stmp_w_h), "%d", service_ctx.profiles[h].width);
--                    snprintf(stmp_h_h, sizeof(stmp_h_h), "%d", service_ctx.profiles[h].height);
--                    snprintf(stmp_fps_h, sizeof(stmp_fps_h), "%d", service_ctx.profiles[h].framerate > 0 ? service_ctx.profiles[h].framerate : 30);
--                    set_video_codec(video_enc_h, 16, service_ctx.profiles[h].type, 2);
--                    size += cat(dest, "media2_service_files/GetProfiles_VEC.xml", 12,
--                            "%H264PROFILE%", h264profile[h],
--                            "%PROFILE%", profile[h],
--                            "%VIDEO_ENCODING%", video_enc_h,
--                            "%VEC_WIDTH%", stmp_w_h,
--                            "%VEC_HEIGHT%", stmp_h_h,
--                            "%FRAMERATE%", stmp_fps_h);
--                }
--                if (typeAEC) {
--                    if (service_ctx.profiles[h].audio_encoder != AUDIO_NONE) {
--                        set_audio_codec(audio_enc_h, 16, service_ctx.profiles[0].audio_encoder, 2);
--                        size += cat(dest, "media2_service_files/GetProfiles_AEC.xml", 4,
--                                "%PROFILE%", profile[h],
--                                "%AUDIO_ENCODING%", audio_enc_h);
--                    }
--                }
--                if (typePTZ) {
--                    if (service_ctx.ptz_node.enable == 1) {
--                        size += cat(dest, ptz_supports_zoom() ? "media2_service_files/GetProfiles_PTZ.xml" : "media2_service_files/GetProfiles_PTZ_nozoom.xml", 12,
--                                "%MIN_X%", min_x,
--                                "%MAX_X%", max_x,
--                                "%MIN_Y%", min_y,
--                                "%MAX_Y%", max_y,
--                                "%MIN_Z%", min_z,
--                                "%MAX_Z%", max_z);
--                    }
--                }
--                if (service_ctx.profiles[h].audio_decoder != AUDIO_NONE) {
--                    if (typeAOC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_AOC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                    if (typeADC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_ADC.xml", 2,
--                                "%PROFILE%", profile[h]);
--                    }
--                }
--
--                size += cat(dest, "media2_service_files/GetProfiles_confend.xml", 0);
--            }
--            size += cat(dest, "media2_service_files/GetProfiles_footer.xml", 0);
--        }
--    } else if (q == 2) {
--        // We need 1st step to evaluate content length
--        for (c = 0; c < 2; c++) {
--            if (c == 0) {
--                dest = NULL;
--            } else {
--                dest = dest_a;
--                output_http_headers(size);
--            }
--
--            h = 0;
--            size = cat(dest, "media2_service_files/GetProfiles_header.xml", 2,
--                    "%PROFILE%", profile[h]);
--
--            if (n_type > 0) {
--                size += cat(dest, "media2_service_files/GetProfiles_confstart.xml", 0);
--
--                if (typeVSC) {
--                    // Get VideoSource from the largest profile
--                    snprintf(stmp_w_h, sizeof(stmp_w_h), "%d", service_ctx.profiles[vsrc].width);
--                    snprintf(stmp_h_h, sizeof(stmp_h_h), "%d", service_ctx.profiles[vsrc].height);
--                    size += cat(dest, "media2_service_files/GetProfiles_VSC.xml", 6,
--                            "%PROFILES_NUM%", profiles_num,
--                            "%VSC_WIDTH%", stmp_w_h,
--                            "%VSC_HEIGHT%", stmp_h_h);
--                }
--                if (typeASC) {
--                    if (((service_ctx.profiles_num > 0) && (service_ctx.profiles[0].audio_encoder != AUDIO_NONE)) ||
--                            ((service_ctx.profiles_num == 2) && (service_ctx.profiles[1].audio_encoder != AUDIO_NONE))) {
--
--                        size += cat(dest, "media2_service_files/GetProfiles_ASC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                }
--                if (typeVEC) {
--                    snprintf(stmp_w_h, sizeof(stmp_w_h), "%d", service_ctx.profiles[h].width);
--                    snprintf(stmp_h_h, sizeof(stmp_h_h), "%d", service_ctx.profiles[h].height);
--                    snprintf(stmp_fps_h, sizeof(stmp_fps_h), "%d", service_ctx.profiles[h].framerate > 0 ? service_ctx.profiles[h].framerate : 30);
--                    set_video_codec(video_enc_h, 16, service_ctx.profiles[h].type, 2);
--                    size += cat(dest, "media2_service_files/GetProfiles_VEC.xml", 12,
--                            "%H264PROFILE%", h264profile[h],
--                            "%PROFILE%", profile[h],
--                            "%VIDEO_ENCODING%", video_enc_h,
--                            "%VEC_WIDTH%", stmp_w_h,
--                            "%VEC_HEIGHT%", stmp_h_h,
--                            "%FRAMERATE%", stmp_fps_h);
--                }
--                if (typeAEC) {
--                    if (service_ctx.profiles[h].audio_encoder != AUDIO_NONE) {
--                        set_audio_codec(audio_enc_h, 16, service_ctx.profiles[h].audio_encoder, 2);
--                        size += cat(dest, "media2_service_files/GetProfiles_AEC.xml", 4,
--                                "%PROFILE%", profile[h],
--                                "%AUDIO_ENCODING%", audio_enc_h);
--                    }
--                }
--                if (typePTZ) {
--                    if (service_ctx.ptz_node.enable == 1) {
--                        size += cat(dest, ptz_supports_zoom() ? "media2_service_files/GetProfiles_PTZ.xml" : "media2_service_files/GetProfiles_PTZ_nozoom.xml", 12,
--                                "%MIN_X%", min_x,
--                                "%MAX_X%", max_x,
--                                "%MIN_Y%", min_y,
--                                "%MAX_Y%", max_y,
--                                "%MIN_Z%", min_z,
--                                "%MAX_Z%", max_z);
--                    }
--                }
--                if (service_ctx.profiles[h].audio_decoder != AUDIO_NONE) {
--                    if (typeAOC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_AOC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                    if (typeADC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_ADC.xml", 2,
--                                "%PROFILE%", profile[h]);
--                    }
--                }
--
--                size += cat(dest, "media2_service_files/GetProfiles_confend.xml", 0);
--            }
--
--            h = 1;
--            size += cat(dest, "media2_service_files/GetProfiles_middle.xml", 2,
--                    "%PROFILE%", profile[h]);
--
--            if (n_type > 0) {
--                size += cat(dest, "media2_service_files/GetProfiles_confstart.xml", 0);
--
--                if (typeVSC) {
--                    // Get VideoSource from the largest profile
--                    snprintf(stmp_w_l, sizeof(stmp_w_l), "%d", service_ctx.profiles[vsrc].width);
--                    snprintf(stmp_h_l, sizeof(stmp_h_l), "%d", service_ctx.profiles[vsrc].height);
--                    size += cat(dest, "media2_service_files/GetProfiles_VSC.xml", 6,
--                            "%PROFILES_NUM%", profiles_num,
--                            "%VSC_WIDTH%", stmp_w_l,
--                            "%VSC_HEIGHT%", stmp_h_l);
--                }
--                if (typeASC) {
--                    if (((service_ctx.profiles_num > 0) && (service_ctx.profiles[0].audio_encoder != AUDIO_NONE)) ||
--                            ((service_ctx.profiles_num == 2) && (service_ctx.profiles[1].audio_encoder != AUDIO_NONE))) {
--
--                        size += cat(dest, "media2_service_files/GetProfiles_ASC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                }
--                if (typeVEC) {
--                    snprintf(stmp_w_l, sizeof(stmp_w_l), "%d", service_ctx.profiles[h].width);
--                    snprintf(stmp_h_l, sizeof(stmp_h_l), "%d", service_ctx.profiles[h].height);
--                    snprintf(stmp_fps_l, sizeof(stmp_fps_l), "%d", service_ctx.profiles[h].framerate > 0 ? service_ctx.profiles[h].framerate : 30);
--                    set_video_codec(video_enc_l, 16, service_ctx.profiles[h].type, 2);
--                    size += cat(dest, "media2_service_files/GetProfiles_VEC.xml", 12,
--                            "%H264PROFILE%", h264profile[h],
--                            "%PROFILE%", profile[h],
--                            "%VIDEO_ENCODING%", video_enc_l,
--                            "%VEC_WIDTH%", stmp_w_l,
--                            "%VEC_HEIGHT%", stmp_h_l,
--                            "%FRAMERATE%", stmp_fps_l);
--                }
--                if (typeAEC) {
--                    if (service_ctx.profiles[h].audio_encoder != AUDIO_NONE) {
--                        set_audio_codec(audio_enc_l, 16, service_ctx.profiles[h].audio_encoder, 2);
--                        size += cat(dest, "media2_service_files/GetProfiles_AEC.xml", 4,
--                                "%PROFILE%", profile[h],
--                                "%AUDIO_ENCODING%", audio_enc_l);
--                    }
--                }
--                if (typePTZ) {
--                    if (service_ctx.ptz_node.enable == 1) {
--                        size += cat(dest, ptz_supports_zoom() ? "media2_service_files/GetProfiles_PTZ.xml" : "media2_service_files/GetProfiles_PTZ_nozoom.xml", 12,
--                                "%MIN_X%", min_x,
--                                "%MAX_X%", max_x,
--                                "%MIN_Y%", min_y,
--                                "%MAX_Y%", max_y,
--                                "%MIN_Z%", min_z,
--                                "%MAX_Z%", max_z);
--                    }
--                }
--                if (service_ctx.profiles[h].audio_decoder != AUDIO_NONE) {
--                    if (typeAOC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_AOC.xml", 2,
--                                "%PROFILES_NUM%", profiles_num);
--                    }
--                    if (typeADC) {
--                        size += cat(dest, "media2_service_files/GetProfiles_ADC.xml", 2,
--                                "%PROFILE%", profile[h]);
--                    }
--                }
--
--                size += cat(dest, "media2_service_files/GetProfiles_confend.xml", 0);
--            }
--            size += cat(dest, "media2_service_files/GetProfiles_footer.xml", 0);
--        }
 -    }
+-
+-    // The analytics configuration lists the modules of the description file
+-    memset(&desc, 0, sizeof(desc));
+-    if ((n_type > 0) && t.ana && (analytics_use_count() > 0))
+-        analytics_desc_load(&desc, service_ctx.analytics_file);
+-
+-    // We need 1st step to evaluate content length
+-    for (c = 0; c < 2; c++) {
+-        if (c == 0) {
+-            dest = NULL;
+-        } else {
+-            dest = dest_a;
+-            output_http_headers(size);
+-        }
+-
+-        size = cat(dest, "media2_service_files/GetProfiles_header.xml", 2,
+-                "%PROFILE%", service_ctx.profiles[h].name);
+-        if (n_type > 0)
+-            size += get_profile_configurations(dest, h, &t, &desc);
+-
+-        if (q == 2) {
+-            size += cat(dest, "media2_service_files/GetProfiles_middle.xml", 2,
+-                    "%PROFILE%", service_ctx.profiles[1].name);
+-            if (n_type > 0)
+-                size += get_profile_configurations(dest, 1, &t, &desc);
+-        }
+-        size += cat(dest, "media2_service_files/GetProfiles_footer.xml", 0);
+-    }
+-
+-    analytics_desc_free(&desc);
+-
+-    return size;
 -}
- 
+-
  int media2_get_video_source_modes()
  {
-@@ -523,134 +195,6 @@ int media2_get_video_source_configuratio
+     const char *token = get_element("VideoSourceToken", "Body");
+@@ -440,136 +230,6 @@ int media2_get_video_source_configuratio
      }
  }
  
@@ -413,16 +302,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -    char stmp_w_h[16], stmp_h_h[16];
 -    const char *profile_token = get_element("ProfileToken", "Body");
 -    const char *configuration_token = get_element("ConfigurationToken", "Body");
--    char token[10];
+-    const char *token = "";
 -    char video_enc_h[16], video_enc_l[16];
 -
--    memset(token, '\0', sizeof(token));
 -    if (configuration_token != NULL) {
--        // Extract "Profile_x" from token Profile_x_VideoEncoderConfig
--        strncpy(token, configuration_token, 9);
+-        token = profile_of(configuration_token);
 -    } else if (profile_token != NULL) {
--        // Extract "Profile_x" from token Profile_x
--        strncpy(token, profile_token, 9);
+-        token = profile_token;
 -    }
 -
 -    if (token[0] == '\0') {
@@ -433,7 +319,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -            set_video_codec(video_enc_h, 16, service_ctx.profiles[0].type, 2);
 -            long size = cat(NULL, "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                    "%H264PROFILE%", "High",
--                    "%PROFILE%", "Profile_0",
+-                    "%PROFILE%", service_ctx.profiles[0].name,
 -                    "%WIDTH%", stmp_w_h,
 -                    "%HEIGHT%", stmp_h_h,
 -                    "%FRAMERATE%", stmp_fps_h,
@@ -443,7 +329,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -            return cat("stdout", "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                    "%H264PROFILE%", "High",
--                    "%PROFILE%", "Profile_0",
+-                    "%PROFILE%", service_ctx.profiles[0].name,
 -                    "%WIDTH%", stmp_w_h,
 -                    "%HEIGHT%", stmp_h_h,
 -                    "%FRAMERATE%", stmp_fps_h,
@@ -458,7 +344,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -            snprintf(stmp_fps_l, sizeof(stmp_fps_l), "%d", service_ctx.profiles[1].framerate > 0 ? service_ctx.profiles[1].framerate : 30);
 -            set_video_codec(video_enc_h, 16, service_ctx.profiles[0].type, 2);
 -            set_video_codec(video_enc_l, 16, service_ctx.profiles[1].type, 2);
--            long size = cat(NULL, "media2_service_files/GetVideoEncoderConfigurations_both.xml", 16,
+-            long size = cat(NULL, "media2_service_files/GetVideoEncoderConfigurations_both.xml", 20,
+-                        "%PROFILE0%", service_ctx.profiles[0].name,
+-                        "%PROFILE1%", service_ctx.profiles[1].name,
 -                        "%WIDTH_HIGH%", stmp_w_h,
 -                        "%HEIGHT_HIGH%", stmp_h_h,
 -                        "%WIDTH_LOW%", stmp_w_l,
@@ -470,7 +358,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -            output_http_headers(size);
 -
--            return cat("stdout", "media2_service_files/GetVideoEncoderConfigurations_both.xml", 16,
+-            return cat("stdout", "media2_service_files/GetVideoEncoderConfigurations_both.xml", 20,
+-                        "%PROFILE0%", service_ctx.profiles[0].name,
+-                        "%PROFILE1%", service_ctx.profiles[1].name,
 -                        "%WIDTH_HIGH%", stmp_w_h,
 -                        "%HEIGHT_HIGH%", stmp_h_h,
 -                        "%WIDTH_LOW%", stmp_w_l,
@@ -489,7 +379,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        set_video_codec(video_enc_h, 16, service_ctx.profiles[0].type, 2);
 -        long size = cat(NULL, "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                "%H264PROFILE%", "High",
--                "%PROFILE%", "Profile_0",
+-                "%PROFILE%", service_ctx.profiles[0].name,
 -                "%WIDTH%", stmp_w_h,
 -                "%HEIGHT%", stmp_h_h,
 -                "%FRAMERATE%", stmp_fps_h,
@@ -499,7 +389,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -        return cat("stdout", "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                "%H264PROFILE%", "High",
--                "%PROFILE%", "Profile_0",
+-                "%PROFILE%", service_ctx.profiles[0].name,
 -                "%WIDTH%", stmp_w_h,
 -                "%HEIGHT%", stmp_h_h,
 -                "%FRAMERATE%", stmp_fps_h,
@@ -514,7 +404,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        set_video_codec(video_enc_l, 16, service_ctx.profiles[1].type, 2);
 -        long size = cat(NULL, "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                "%H264PROFILE%", "Main",
--                "%PROFILE%", "Profile_1",
+-                "%PROFILE%", service_ctx.profiles[1].name,
 -                "%WIDTH%", stmp_w_l,
 -                "%HEIGHT%", stmp_h_l,
 -                "%FRAMERATE%", stmp_fps_l,
@@ -524,7 +414,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -        return cat("stdout", "media2_service_files/GetVideoEncoderConfigurations.xml", 12,
 -                "%H264PROFILE%", "Main",
--                "%PROFILE%", "Profile_1",
+-                "%PROFILE%", service_ctx.profiles[1].name,
 -                "%WIDTH%", stmp_w_l,
 -                "%HEIGHT%", stmp_h_l,
 -                "%FRAMERATE%", stmp_fps_l,
@@ -534,10 +424,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        return -1;
 -    }
 -}
- 
+-
  int media2_get_video_encoder_configuration_options()
  {
-@@ -1298,130 +842,7 @@ int media2_get_audio_decoder_configurati
+     char stmp_w[16], stmp_h[16];
+@@ -1201,131 +861,6 @@ int media2_get_audio_decoder_configurati
      }
  }
  
@@ -659,15 +550,16 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -
 -        return cat("stdout", "media2_service_files/GetStreamUri.xml", 2,
 -                    "%URI%", line);
- 
+-
 -    } else {
 -        send_fault("media2_service", "Sender", "ter:InvalidArgVal", "ter:NoProfile", "No profile", "The requested profile does not exist");
 -        return -4;
 -    }
 -}
- 
+-
  int media2_set_video_source_configuration()
  {
+     const char *token = NULL;
 --- a/media2_service.h
 +++ b/media2_service.h
 @@ -18,11 +18,9 @@
@@ -691,7 +583,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  int media2_set_video_source_configuration();
  int media2_set_audio_source_configuration();
-@@ -43,4 +39,4 @@ int media2_set_audio_output_configuratio
+@@ -52,4 +48,4 @@ int media2_set_metadata_configuration();
  
  int media2_unsupported(const char *method);
  
@@ -977,7 +869,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +#endif
 --- a/media_service.c
 +++ b/media_service.c
-@@ -201,370 +201,7 @@ int media_get_video_source_configuration
+@@ -200,370 +200,7 @@ int media_get_video_source_configuration
      }
  }
  
@@ -1348,7 +1240,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  int media_create_profile()
  {
-@@ -577,228 +214,8 @@ int media_create_profile()
+@@ -576,228 +213,8 @@ int media_create_profile()
      return -1;
  }
  
@@ -1577,7 +1469,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  int media_get_video_encoder_configuration_options()
  {
-@@ -898,129 +315,7 @@ int media_get_guaranteed_number_of_video
+@@ -897,129 +314,7 @@ int media_get_guaranteed_number_of_video
      }
  }
  
@@ -1726,7 +1618,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int media_get_audio_sources();
  int media_get_audio_source_configurations();
  int media_get_audio_source_configuration();
-@@ -60,4 +53,4 @@ int media_set_audio_output_configuration
+@@ -63,4 +56,4 @@ int media_set_synchronization_point();
  
  int media_unsupported(const char *method);
  
@@ -1743,7 +1635,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  #include "media2_service.h"
  #include "ptz_service.h"
  #include "events_service.h"
-@@ -526,25 +527,25 @@ int main(int argc, char ** argv)
+@@ -533,25 +534,25 @@ int main(int argc, char ** argv)
              } else if (strcasecmp(method, "GetVideoSourceConfigurationOptions") == 0) {
                  media_get_video_source_configuration_options();
              } else if (strcasecmp(method, "GetProfiles") == 0) {
@@ -1773,10 +1665,10 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              } else if (strcasecmp(method, "GetStreamUri") == 0) {
 -                media_get_stream_uri();
 +                media_profiles_dispatch("GetStreamUri", 1);
+             } else if (strcasecmp(method, "SetSynchronizationPoint") == 0) {
+                 media_set_synchronization_point();
              } else if (strcasecmp(method, "GetAudioSources") == 0) {
-                 media_get_audio_sources();
-             } else if (strcasecmp(method, "GetAudioSourceConfigurations") == 0) {
-@@ -602,7 +603,7 @@ int main(int argc, char ** argv)
+@@ -611,7 +612,7 @@ int main(int argc, char ** argv)
              if (strcasecmp(method, "GetServiceCapabilities") == 0) {
                  media2_get_service_capabilities();
              } else if (strcasecmp(method, "GetProfiles") == 0) {
@@ -1785,7 +1677,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              } else if (strcasecmp(method, "GetVideoSourceModes") == 0) {
                  media2_get_video_source_modes();
              } else if (strcasecmp(method, "GetVideoSourceConfigurations") == 0) {
-@@ -610,7 +611,7 @@ int main(int argc, char ** argv)
+@@ -619,7 +620,7 @@ int main(int argc, char ** argv)
              } else if (strcasecmp(method, "GetVideoSourceConfigurationOptions") == 0) {
                  media2_get_video_source_configuration_options();
              } else if (strcasecmp(method, "GetVideoEncoderConfigurations") == 0) {
@@ -1794,7 +1686,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              } else if (strcasecmp(method, "GetVideoEncoderConfigurationOptions") == 0) {
                  media2_get_video_encoder_configuration_options();
              } else if (strcasecmp(method, "GetAudioSourceConfigurations") == 0) {
-@@ -630,9 +631,9 @@ int main(int argc, char ** argv)
+@@ -639,9 +640,9 @@ int main(int argc, char ** argv)
              } else if (strcasecmp(method, "GetAudioDecoderConfigurationOptions") == 0) {
                  media2_get_audio_decoder_configuration_options();
              } else if (strcasecmp(method, "GetSnapshotUri") == 0) {
@@ -1803,9 +1695,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
              } else if (strcasecmp(method, "GetStreamUri") == 0) {
 -                media2_get_stream_uri();
 +                media_profiles_dispatch("GetStreamUri", 2);
-             } else {
-                 if (service_ctx.adv_empty_if_unknown == 1) {
-                     send_empty_response("tr2", method);
+             } else if (strcasecmp(method, "SetSynchronizationPoint") == 0) {
+                 media2_set_synchronization_point();
+             } else if ((service_ctx.adv_enable_analytics == 1) && (strcasecmp(method, "GetMetadataConfigurations") == 0)) {
 --- /dev/null
 +++ b/soap.c
 @@ -0,0 +1,67 @@

@@ -1,16 +1,16 @@
-From 6ff93ddc47d711af945fa8d8da4f1e69bb15fc75 Mon Sep 17 00:00:00 2001
+From 505d8fe67a03dc505c8887610b477bf0f3186c50 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
-Date: Sun, 18 Oct 2026 11:44:47 +0100
-Subject: [PATCH 12/15] test: validate media and imaging responses through
+Date: Thu, 17 Dec 2026 02:09:27 +0000
+Subject: [PATCH 12/20] test: validate media and imaging responses through
  schemas and uhttpd
 
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
- test/README.md        | 34 +++++++++++++++++
- test/fetch_schemas.py | 50 ++++++++++++++++++++++++
- test/test_http.py     | 83 ++++++++++++++++++++++++++++++++++++++++
- test/test_schema.py   | 88 +++++++++++++++++++++++++++++++++++++++++++
- 4 files changed, 255 insertions(+)
+ test/README.md        | 34 ++++++++++++++++++
+ test/fetch_schemas.py | 50 ++++++++++++++++++++++++++
+ test/test_http.py     | 83 +++++++++++++++++++++++++++++++++++++++++++
+ test/test_schema.py   | 80 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 247 insertions(+)
  create mode 100644 test/README.md
  create mode 100644 test/fetch_schemas.py
  create mode 100644 test/test_http.py
@@ -194,7 +194,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    unittest.main()
 --- /dev/null
 +++ b/test/test_schema.py
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,80 @@
 +import json
 +import os
 +from pathlib import Path
@@ -264,21 +264,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +                self.validate(service, 'GetProfiles', '<Type>All</Type>', config)
 +                self.validate(service, 'GetVideoEncoderConfigurationOptions', config=config)
 +
-+    def test_imaging_helper(self):
-+        with helper_configuration() as (config, path):
-+            config['imaging_helper'] = config.pop('encoder_helper')
-+            path.write_text(json.dumps({'settings': {'brightness': 45,
-+                                                   'exposure': {'mode': 'MANUAL', 'gain': 12,
-+                                                                'exposure_time': 10000},
-+                                                   'white_balance': {'mode': 'AUTO'}},
-+                                        'options': {'exposure': {'mode': ['AUTO', 'MANUAL'],
-+                                                                 'gain': {'min': 0, 'max': 40}},
-+                                                    'white_balance': {'mode': ['AUTO', 'MANUAL'],
-+                                                                      'cr_gain': {'min': 0.1, 'max': 4}}}}))
-+            source = '<VideoSourceToken>VideoSourceToken</VideoSourceToken>'
-+            self.validate('imaging', 'GetImagingSettings', source, config)
-+            self.validate('imaging', 'GetOptions', source, config)
-+            self.validate('imaging', 'GetServiceCapabilities', config=config)
++    def test_imaging(self):
++        config = configuration(4)
++        config['adv_enable_imaging'] = True
++        source = '<VideoSourceToken>VideoSourceToken</VideoSourceToken>'
++        self.validate('imaging', 'GetImagingSettings', source, config)
++        self.validate('imaging', 'GetOptions', source, config)
++        self.validate('imaging', 'GetServiceCapabilities', config=config)
 +
 +
 +if __name__ == '__main__':

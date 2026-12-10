@@ -1,7 +1,7 @@
-From c4a92068a398c4e8dd8890d8db9b79b74cbe255e Mon Sep 17 00:00:00 2001
+From 5ef68fdb0339df65952c9dc9ed06887a290f3739 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 11:09:38 +0100
-Subject: [PATCH 11/15] fix: report capabilities for every configured video
+Subject: [PATCH 11/20] fix: report capabilities for every configured video
  profile
 
 Keep profile limits, codec instance counts, options and sensor modes consistent with the configured streams and physical source.
@@ -12,13 +12,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  Makefile               |   2 +-
  Makefile.static        |   2 +-
  device_advertisement.c |   2 +
- media2_service.c       |  78 +---------------------
+ media2_service.c       |  81 +----------------------
  media_capabilities.c   | 143 +++++++++++++++++++++++++++++++++++++++++
  media_capabilities.h   |  11 ++++
  media_options.c        | 101 +++++++++++++++++++++++++++--
  media_service.c        |  34 +---------
- test/test_cgi.py       |  32 +++++++++
- 9 files changed, 292 insertions(+), 113 deletions(-)
+ test/test_cgi.py       |  31 +++++++++
+ 9 files changed, 291 insertions(+), 116 deletions(-)
  create mode 100644 media_capabilities.c
  create mode 100644 media_capabilities.h
 
@@ -28,8 +28,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = media_capabilities.o device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = media_capabilities.o device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
@@ -39,40 +39,39 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = media_capabilities.o device_advertisement.o imaging_service.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = media_capabilities.o device_advertisement.o encoder_control.o control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
 --- a/device_advertisement.c
 +++ b/device_advertisement.c
-@@ -5,6 +5,7 @@
- #include "device_advertisement.h"
+@@ -6,6 +6,7 @@
+ #include "device_service.h"
  #include "ezxml_wrapper.h"
  #include "fault.h"
 +#include "media_capabilities.h"
  #include "onvif_simple_server.h"
  #include "soap.h"
  #include "utils.h"
-@@ -152,6 +153,7 @@ int device_advertisement_send(int servic
+@@ -157,5 +158,6 @@ int device_advertisement_send(int servic
+         ezxml_free(envelope);
          return send_action_failed_fault("device_service", -1);
      }
-     template_fill(envelope, values);
 +    media_capabilities_update(envelope);
-     response = envelope->child->child;
-     if (service_ctx.imaging_helper) {
-         ezxml_set_attr(envelope, "xmlns:timg", "http://www.onvif.org/ver20/imaging/wsdl");
+     return soap_response_send(envelope);
+ }
 --- a/media2_service.c
 +++ b/media2_service.c
-@@ -19,6 +19,7 @@
- 
+@@ -20,6 +20,7 @@
  #include "media2_service.h"
+ #include "media_service.h"
  #include "conf.h"
 +#include "media_capabilities.h"
  #include "fault.h"
  #include "utils.h"
  #include "log.h"
-@@ -28,89 +29,16 @@
+@@ -31,26 +32,6 @@
  
  extern service_context_t service_ctx;
  
@@ -97,6 +96,10 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -    return idx;
 -}
  
+ /* The profile token in a configuration token "<profile token>_...", else the
+  * token itself. The longest profile token wins. */
+@@ -76,34 +57,7 @@ static const char *profile_of(const char
+ 
  int media2_get_service_capabilities()
  {
 -    char cap[256];
@@ -116,6 +119,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -    if (service_ctx.ptz_node.enable == 1) {
 -        snprintf(cap + strlen(cap), sizeof(cap) - strlen(cap), "%s", " PTZ");
 -    }
+-    if (service_ctx.adv_enable_analytics == 1) {
+-        snprintf(cap + strlen(cap), sizeof(cap) - strlen(cap), "%s", " Metadata Analytics");
+-    }
 -
 -    long size = cat(NULL, "media2_service_files/GetServiceCapabilities.xml", 2,
 -            "%CAPABILITIES%", cap);
@@ -127,13 +133,15 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    return media_capabilities_send(2);
  }
  
+ /* tt:MetadataConfiguration as element (tr2:Metadata or tr2:Configurations) */
+@@ -120,36 +74,7 @@ static long render_metadata_configuratio
  
  int media2_get_video_source_modes()
  {
 -    const char *token = get_element("VideoSourceToken", "Body");
 -    char stmp_w[16], stmp_h[16], video_enc[16];
 -
--    if (strcasecmp("VideoSourceToken", token) == 0) {
+-    if ((token != NULL) && (strcasecmp("VideoSourceToken", token) == 0)) {
 -
 -        // Get data from the largest profile (the physical source)
 -        char stmp_fps[8];
@@ -163,7 +171,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    return media_source_modes_send();
  }
  
- 
+ int media2_get_audio_source_configurations()
 --- /dev/null
 +++ b/media_capabilities.c
 @@ -0,0 +1,143 @@
@@ -469,7 +477,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      return 1;
 --- a/media_service.c
 +++ b/media_service.c
-@@ -19,6 +19,7 @@
+@@ -20,6 +20,7 @@
  
  #include "media_service.h"
  #include "conf.h"
@@ -489,8 +497,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    return media_capabilities_send(1);
  }
  
- 
-@@ -62,32 +59,7 @@ int media_create_profile()
+ int media_create_profile()
+@@ -51,32 +48,7 @@ int media_create_profile()
  
  int media_get_guaranteed_number_of_video_encoder_instances()
  {
@@ -504,7 +512,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        return -1;
 -    }
 -
--    if (strncasecmp("VideoSourceConfigToken", configuration_token, 22) == 0) {
+-    if ((configuration_token != NULL) && (strncasecmp("VideoSourceConfigToken", configuration_token, 22) == 0)) {
 -
 -        long size = cat(NULL, "media_service_files/GetGuaranteedNumberOfVideoEncoderInstances.xml", 4,
 -                "%TOTAL_NUMBER%", stmp,
@@ -523,10 +531,10 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +    return media_guaranteed_instances_send();
  }
  
- 
+ int media_get_audio_sources()
 --- a/test/test_cgi.py
 +++ b/test/test_cgi.py
-@@ -79,6 +79,38 @@ def helper_configuration():
+@@ -79,6 +79,37 @@ def helper_configuration():
  
  
  class CGITests(unittest.TestCase):
@@ -561,7 +569,6 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +        self.assertIsNotNone(root.find('.//tt:JPEG', NS))
 +        self.assertIsNotNone(root.find('.//tt:H264', NS))
 +        self.assertEqual(len(root.findall('.//tt:H264/tt:ResolutionsAvailable', NS)), 2)
-+
-     def test_imaging(self):
+     def test_encoder_helper_get_options_set(self):
          with helper_configuration() as (config, path):
-             config['imaging_helper'] = config.pop('encoder_helper')
+             for service in ['media', 'media2']:
