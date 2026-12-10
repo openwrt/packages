@@ -11,7 +11,6 @@ support to measure this important statistic.
 Signed-off-by: Nick Hainke <vincent@systemli.org>
 ---
  Makefile.am          |  6 ++++
- README               |  3 ++
  configure.ac         |  2 ++
  src/collectd.conf.in |  5 +++
  src/dhcpleases.c     | 83 ++++++++++++++++++++++++++++++++++++++++++++
@@ -20,7 +19,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
 
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -963,6 +963,12 @@ df_la_LDFLAGS = $(PLUGIN_LDFLAGS)
+@@ -975,6 +975,12 @@ df_la_LDFLAGS = $(PLUGIN_LDFLAGS)
  df_la_LIBADD = libignorelist.la libmount.la
  endif
  
@@ -33,21 +32,9 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  if BUILD_PLUGIN_DISK
  pkglib_LTLIBRARIES += disk.la
  disk_la_SOURCES = src/disk.c
---- a/README
-+++ b/README
-@@ -106,6 +106,9 @@ Features
-       Disk utilization: Sectors read/written, number of read/write actions,
-       average time an IO-operation took to complete.
- 
-+    - dhcpleases
-+      Collect number of current dhcp leases.
-+
-     - dns
-       DNS traffic: Query types, response codes, opcodes and traffic/octets
-       transferred.
 --- a/configure.ac
 +++ b/configure.ac
-@@ -7063,6 +7063,7 @@ AC_PLUGIN([curl_xml],            [$plugi
+@@ -7246,6 +7246,7 @@ AC_PLUGIN([curl_xml],            [$plugi
  AC_PLUGIN([dbi],                 [$with_libdbi],              [General database statistics])
  AC_PLUGIN([dcpmm],               [$with_libpmwapi],           [Intel(R) Optane(TM) DC Persistent Memory performance and health statistics])
  AC_PLUGIN([df],                  [$plugin_df],                [Filesystem usage statistics])
@@ -55,7 +42,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_PLUGIN([disk],                [$plugin_disk],              [Disk usage statistics])
  AC_PLUGIN([dns],                 [$with_libpcap],             [DNS traffic analysis])
  AC_PLUGIN([dpdkevents],          [$plugin_dpdkevents],        [Events from DPDK])
-@@ -7512,6 +7513,7 @@ AC_MSG_RESULT([    curl_xml  . . . . . .
+@@ -7700,6 +7701,7 @@ AC_MSG_RESULT([    curl_xml  . . . . . .
  AC_MSG_RESULT([    dbi . . . . . . . . . $enable_dbi])
  AC_MSG_RESULT([    dcpmm  . . . . . .  . $enable_dcpmm])
  AC_MSG_RESULT([    df  . . . . . . . . . $enable_df])
@@ -73,7 +60,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  #@BUILD_PLUGIN_DISK_TRUE@LoadPlugin disk
  #@BUILD_PLUGIN_DNS_TRUE@LoadPlugin dns
  #@BUILD_PLUGIN_DPDKEVENTS_TRUE@LoadPlugin dpdkevents
-@@ -690,6 +691,10 @@
+@@ -696,6 +697,10 @@
  #	SelectNumericQueryTypes true
  #</Plugin>
  
