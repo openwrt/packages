@@ -468,26 +468,34 @@ stop_service() {
 	[ -z "$_error" ] && output_okn || output_failn
 }
 
+# Triggers use 'interface.update' (netifd's up/update notification) so that an
+# interface going down does not run the service. procd matches a type with '.*'
+# by its prefix only, so 'interface.*' (or 'interface.*.up') matches
+# 'interface.down' too. While no WAN can be found (e.g. during an outage), any
+# interface update resets the service instead of a guessed 'wan'/'wan6' name.
 # shellcheck disable=SC2015
 service_triggers() {
 	local wan wan6 i
 	if [ -n "$hdp_boot_flag" ]; then
 		output "Setting trigger (on_boot) "
-		procd_add_raw_trigger "interface.*.up" 5000 "/etc/init.d/${packageName}" reload 'on_interface_up' && output_okn || output_failn
+		procd_add_raw_trigger 'interface.update' 5000 "/etc/init.d/${packageName}" reload 'on_interface_up' && output_okn || output_failn
 	else
 		. "${IPKG_INSTROOT}/lib/functions/network.sh"
 		network_flush_cache
 		network_find_wan wan
-		wan="${wan:-wan}"
 		if [ -n "$procd_trigger_wan6" ]; then
 			network_find_wan6 wan6
-			wan6="${wan6:-wan6}"
 		fi
-		output "Setting trigger${wan6:+s} for $wan ${wan6:+${wan6} }"
-		for i in $wan $wan6; do
-			procd_add_interface_trigger "interface.*" "$i" "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_ok || output_fail
-		done
-		output '\n'
+		if [ -n "${wan}${wan6}" ]; then
+			output "Setting trigger(s) for ${wan}${wan:+${wan6:+ }}${wan6} "
+			for i in $wan $wan6; do
+				procd_add_interface_trigger 'interface.update' "$i" "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_ok || output_fail
+			done
+			output '\n'
+		else
+			output "Setting trigger (no WAN found) "
+			procd_add_raw_trigger 'interface.update' 5000 "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_okn || output_failn
+		fi
 		procd_add_config_trigger "config.change" "$packageName" "/etc/init.d/${packageName}" reload 'on_config_change'
 	fi
 }
