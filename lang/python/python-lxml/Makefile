@@ -31,7 +31,7 @@ define Package/python3-lxml
   SUBMENU:=Python
   TITLE:=Pythonic XML processing library
   URL:=https://lxml.de
-  DEPENDS:=+libxml2 +libxslt +libexslt +python3-light +python3-urllib
+  DEPENDS:=+libxml2 +libxslt +libexslt +python3-light +python3-urllib +python3-xml
 endef
 
 define Package/python3-lxml/description
