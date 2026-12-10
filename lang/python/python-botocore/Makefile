@@ -1,11 +1,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-botocore
-PKG_VERSION:=1.44.10
+PKG_VERSION:=1.44.22
 PKG_RELEASE:=1
 
 PYPI_NAME:=botocore
-PKG_HASH:=6fc109eefd1b02899196499d798141be6df70ca257b399741adc9975569d41b6
+PKG_HASH:=4a453149555deadb4a75ec8f40147f89b1e71c5d8260a66a7f8fd0f81a7fa7b2
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=Apache-2.0
