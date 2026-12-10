@@ -1,0 +1,57 @@
+From f86128f8a38c2712305ba1cc5ef13d15c421609a Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Wed, 9 Dec 2026 23:56:54 +0000
+Subject: [PATCH] fix(panasonic): read the whole reply of a TV in standby
+
+A TV in standby answers GetVolume with "400 Bad Request", and that
+reply is what says it can be turned on over the network. But the
+read asks for as many bytes as the request was long. The 400 is
+shorter, so the read runs into the end of the connection, throws,
+and the reply is thrown away as "ERROR". The TV is never found to
+support power on, and "On" is refused with "Can't use command".
+
+Read until the TV closes the connection and keep what arrived.
+
+The poll took any reply at all to mean that the TV might be on, and
+only a failed read to mean that it was off. Now that standby gives a
+reply, take one with no volume in it to mean off.
+(cherry picked from commit 2b8c54821b42e0f86b87cd97ab87ecee546e858b)
+---
+ hardware/PanasonicTV.cpp | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+
+--- a/hardware/PanasonicTV.cpp
++++ b/hardware/PanasonicTV.cpp
+@@ -392,9 +392,14 @@ std::string CPanasonicNode::handleWriteA
+ 	{
+ 		boost::asio::write(socket, boost::asio::buffer(pMessageToSend.c_str(), request_length));
+ 		_log.Debug(DEBUG_HARDWARE, "Panasonic Plugin: (%s) Attemping read.", m_Name.c_str());
+-		size_t reply_length = boost::asio::read(socket, boost::asio::buffer(_Buffer, request_length));
+-		//_log.Log(LOG_NORM, "Panasonic Plugin: (%s) Error code: (%i).'.", m_Name.c_str(),error);
++		// The TV closes the connection after its reply, which may well be shorter than the buffer: the
++		// "400 Bad Request" of a TV in standby is. Keep whatever arrived.
++		boost::system::error_code ec;
++		size_t reply_length = boost::asio::read(socket, boost::asio::buffer(_Buffer), ec);
+ 		socket.close();
++		// The end of the connection is how the reply ends. Anything else went wrong part way through it.
++		if (reply_length == 0 || (ec && ec != boost::asio::error::eof))
++			return std::string("ERROR");
+ 		std::string pReceived(_Buffer.data(), reply_length);
+ 		return pReceived;
+ 	}
+@@ -568,11 +573,12 @@ void CPanasonicNode::Do_Work()
+ 			try
+ 			{
+ 				std::string _volReply = handleWriteAndRead(buildXMLStringRendCtl("Get", "Volume"));
+-				if (_volReply != "ERROR")
++				// A TV in standby answers, but with an error and no volume
++				int iVol = (_volReply != "ERROR") ? handleMessage(_volReply) : -1;
++				if (iVol > -1)
+ 				{
+-					int iVol = handleMessage(_volReply);
+ 					m_CurrentStatus.Volume(iVol);
+-					if (m_CurrentStatus.Status() != MSTAT_ON && iVol > -1)
++					if (m_CurrentStatus.Status() != MSTAT_ON)
+ 					{
+ 						m_CurrentStatus.Status(MSTAT_ON);
+ 						UpdateStatus();

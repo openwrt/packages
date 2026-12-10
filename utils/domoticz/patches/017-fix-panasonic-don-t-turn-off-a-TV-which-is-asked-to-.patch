@@ -1,0 +1,37 @@
+From c861d5ee286b9180f7ac9fbcdeabe0afd6b2049c Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Wed, 9 Dec 2026 23:56:54 +0000
+Subject: [PATCH] fix(panasonic): don't turn off a TV which is asked to turn on
+
+The power key is a toggle. "On" sends it whatever the TV is doing,
+so a TV which is already on gets turned off.
+
+Ask the TV first, and press the key only if it answers that it is
+in standby. One which is on is left alone, and so is one which
+doesn't answer, since it may be on all the same. The status from the
+last poll won't do: it is up to a poll interval out of date, so it
+still says "on" just after the TV was turned off.
+(cherry picked from commit 39e4a284921395778c2530af24b6ee6aa2bf586a)
+---
+ hardware/PanasonicTV.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+--- a/hardware/PanasonicTV.cpp
++++ b/hardware/PanasonicTV.cpp
+@@ -756,7 +756,15 @@ void CPanasonicNode::SendCommand(const s
+ 
+ 	else if (command == "On" || command == "on")
+ 	{
+-		if (m_PowerOnSupported)
++		// The power key is a toggle, and the status from the last poll may be out of date: ask the TV.
++		// One in standby answers with an error, which is also what says that it can be turned on.
++		const std::string _volReply = handleWriteAndRead(buildXMLStringRendCtl("Get", "Volume"));
++		const bool bAnswered = (_volReply != "ERROR");
++		if (bAnswered && (handleMessage(_volReply) > -1))
++			return;
++		// Only press the key when the TV has just said that it is in standby. If it didn't answer, it
++		// may be on all the same, and the key would turn it off.
++		if (bAnswered && (_volReply.find("HTTP/1.1 400") != std::string::npos))
+ 			sPanasonicCall = buildXMLStringNetCtl("POWER-ONOFF");
+ 		else
+ 		{
