@@ -9,13 +9,13 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/nls.mk
 
 PKG_NAME:=curl
-PKG_VERSION:=8.23.0
-PKG_RELEASE:=3
+PKG_VERSION:=8.24.0
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://github.com/curl/curl/releases/download/curl-$(subst .,_,$(PKG_VERSION))/ \
 	https://curl.se/download/
-PKG_HASH:=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
+PKG_HASH:=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=COPYING
@@ -67,7 +67,6 @@ PKG_CONFIG_DEPENDS:= \
   CONFIG_LIBCURL_THREADED_RESOLVER \
   CONFIG_LIBCURL_UNIX_SOCKETS \
   CONFIG_LIBCURL_VERBOSE \
-  CONFIG_LIBCURL_NTLM \
   $(if $(CONFIG_LIBCURL_OPENSSL), \
 	CONFIG_OPENSSL_ENGINE \
 	CONFIG_OPENSSL_WITH_COMPRESSION \
@@ -152,7 +151,6 @@ CONFIGURE_ARGS += \
 	--disable-kerberos-auth \
 	--disable-negotiate-auth \
 	--disable-aws \
-	--disable-ntlm \
 	--disable-ldap \
 	--disable-ldaps \
 	--disable-mqtt \
@@ -191,8 +189,6 @@ define Build/InstallDev
 endef
 
 else
-
-TARGET_CPPFLAGS += $(if $(CONFIG_LIBCURL_NTLM),,-DCURL_DISABLE_NTLM)
 
 CONFIGURE_ARGS += \
 	--disable-debug \
