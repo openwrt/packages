@@ -106,8 +106,11 @@ define Python3/CompileAll
 endef
 
 # $(1) => target directory
+# $(2) => source files to keep, relative to $(PYTHON3_PKG_DIR) (optional)
 define Python3/DeleteSourceFiles
-	$(FIND) $(1) -type f -name '*.py' -delete
+	$(FIND) $(1) -type f -name '*.py' \
+		$(foreach f,$(2),-not -path '$(1)$(PYTHON3_PKG_DIR)/$(f)') \
+		-delete
 endef
 
 # $(1) => target directory
@@ -178,7 +181,7 @@ define Py3Package
 	$$(call Py3Package/ProcessFilespec,$(1),$(PKG_INSTALL_DIR),$$(1))
 	$(FIND) $$(1) -name '*.exe' -delete
 	$$(call Python3/CompileAll,$$(1))
-	$$(call Python3/DeleteSourceFiles,$$(1))
+	$$(call Python3/DeleteSourceFiles,$$(1),$(PYTHON3_PKG_KEEP_SOURCES))
 	$$(call Python3/DeleteEmptyDirs,$$(1))
 	if [ -d "$$(1)/usr/bin" ]; then \
 		$$(call Python3/FixShebang,$$(1)/usr/bin/*) ; \
@@ -189,6 +192,7 @@ define Py3Package
 	$$(call Py3Package/$(1)/install,$$(1))
 	$$(call Py3Package/ProcessFilespec,$(1),$(PKG_INSTALL_DIR),$$(1))
 	$$(call Python3/DeleteNonSourceFiles,$$(1))
+	$(if $(PYTHON3_PKG_KEEP_SOURCES),$(RM) $(addprefix $$(1)$(PYTHON3_PKG_DIR)/,$(PYTHON3_PKG_KEEP_SOURCES)))
 	$$(call Python3/DeleteEmptyDirs,$$(1))
     endef
   endif # Package/$(1)/install
