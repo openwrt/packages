@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mtr
 PKG_VERSION:=0.95
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/traviscross/mtr/tar.gz/v$(PKG_VERSION)?
@@ -26,47 +26,48 @@ PKG_FIXUP:=autoreconf
 PKG_BUILD_FLAGS:=gc-sections
 
 CONFIGURE_ARGS += \
-	--without-gtk \
-	$(call autoconf_bool,CONFIG_IPV6,ipv6)
+  --without-gtk \
+  $(call autoconf_bool,CONFIG_IPV6,ipv6)
 
 include $(INCLUDE_DIR)/package.mk
 
 define Package/mtr/Default
-	SECTION:=net
-	CATEGORY:=Network
-	DEPENDS:=+libncurses
-	TITLE:=Full screen ncurses traceroute tool
-	URL:=https://www.bitwizard.nl/mtr/
-	PROVIDES:=mtr
+  SECTION:=net
+  CATEGORY:=Network
+  DEPENDS:=+libncurses
+  TITLE:=Full screen ncurses traceroute tool
+  URL:=https://www.bitwizard.nl/mtr/
+  PROVIDES:=mtr
 endef
 
 define Package/mtr-nojson
-	$(Package/mtr/Default)
-	TITLE+= Without JSON
-	VARIANT:=nojson
-	DEFAULT_VARIANT:=1
+  $(Package/mtr/Default)
+  TITLE+= Without JSON
+  VARIANT:=nojson
+  DEFAULT_VARIANT:=1
+  CONFLICTS:=mtr-json
 endef
 
 define Package/mtr-json
-	$(Package/mtr/Default)
-	TITLE+= With JSON
-	VARIANT:=json
-	DEPENDS+=+jansson
+  $(Package/mtr/Default)
+  TITLE+= With JSON
+  VARIANT:=json
+  DEPENDS+=+jansson
 endef
 
 ifeq ($(BUILD_VARIANT),nojson)
-	CONFIGURE_ARGS += --without-jansson
+  CONFIGURE_ARGS += --without-jansson
 endif
 
 define Package/mtr/description
-	mtr combines the functionality of the 'traceroute' and 'ping' programs
-	in a single network diagnostic tool.
-	As mtr starts, it investigates the network connection between the host
-	mtr runs on and a user-specified destination host. After it
-	determines the address of each network hop between the machines,
-	it sends a sequence ICMP ECHO requests to each one to determine the
-	quality of the link to each machine. As it does this, it prints
-	running statistics about each machine.
+  mtr combines the functionality of the 'traceroute' and 'ping' programs
+  in a single network diagnostic tool.
+  As mtr starts, it investigates the network connection between the host
+  mtr runs on and a user-specified destination host. After it
+  determines the address of each network hop between the machines,
+  it sends a sequence ICMP ECHO requests to each one to determine the
+  quality of the link to each machine. As it does this, it prints
+  running statistics about each machine.
 endef
 
 TARGET_LDFLAGS += -Wl,--as-needed

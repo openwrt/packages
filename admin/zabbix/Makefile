@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zabbix
 PKG_VERSION:=8.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://cdn.zabbix.com/zabbix/sources/stable/$(basename $(PKG_VERSION))/ \
@@ -137,6 +137,7 @@ define Package/zabbix-agentd
     +ZABBIX_OPENSSL:libopenssl
   VARIANT:=full
   DEFAULT_VARIANT:=1
+  CONFLICTS:=zabbix-agentd-basic
 endef
 
 define Package/zabbix-agentd/description
@@ -223,6 +224,7 @@ define Package/zabbix-proxy
     +ZABBIX_SQLITE:libsqlite3
   VARIANT:=full
   DEFAULT_VARIANT:=1
+  CONFLICTS:=zabbix-proxy-basic-sqlite
 endef
 
 define Package/zabbix-proxy/description
