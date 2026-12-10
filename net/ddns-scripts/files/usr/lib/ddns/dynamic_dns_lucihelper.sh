@@ -94,6 +94,11 @@ while getopts ":6d:fghi:l:n:p:s:S:tu:Lv:V" OPT; do
 done
 shift $((OPTIND - 1 ))	# OPTIND is 1 based
 
+# same check as sanitize_variable in dynamic_dns_updater.sh,
+# whose write_log does not terminate the LuCI helper
+[ -n "${lookup_host//$DNS_CHARSET}" ] && usage_err "invalid characters in lookup_host"
+[ -n "${dns_server//$DNS_CHARSET}" ] && usage_err "invalid characters in dns_server"
+
 [ $# -eq 0 ] && usage_err "missing command"
 
 __RET=0
