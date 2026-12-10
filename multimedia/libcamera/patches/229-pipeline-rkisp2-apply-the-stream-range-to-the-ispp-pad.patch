@@ -20,7 +20,7 @@ Assisted-by: LLM
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -1216,6 +1216,30 @@ int PipelineHandlerRkISP2::configureIspp
+@@ -1217,6 +1217,30 @@ int PipelineHandlerRkISP2::configureIspp
  	if (ret)
  		return ret;
  

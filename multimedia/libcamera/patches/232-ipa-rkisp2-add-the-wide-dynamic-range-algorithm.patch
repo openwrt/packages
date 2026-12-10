@@ -6,41 +6,24 @@ Subject: [PATCH] ipa: rkisp2: Add the wide dynamic range algorithm
 Port the RkISP1 wide dynamic range algorithm to the RkISP2 IPA. It runs
 the WDR block of the ISP 2.0 in global mode, with the tone curve the
 WdrMode, WdrStrength and WdrMaxBrightPixels controls select, takes its
-histogram from the HIST_BIG0 statistics the AGC uses, and adds its
-bright pixel constraint to the AGC while WDR is on. The block mode
-settings are written with their hardware reset values.
+histogram from the HIST_BIG0 statistics the AGC uses, and computes
+the bright pixel constraint the AGC applies while WDR is on. The
+block mode settings are written with their hardware reset values.
 
 List the algorithm in the imx415 tuning, off by default, with the
 exposure constraint of the RkISP1 default.
 
 Assisted-by: LLM
 ---
- src/ipa/rkisp2/algorithms/agc.cpp     |   7 +-
  src/ipa/rkisp2/algorithms/meson.build |   1 +
  src/ipa/rkisp2/algorithms/wdr.cpp     | 509 ++++++++++++++++++++++++++
  src/ipa/rkisp2/algorithms/wdr.h       |  61 +++
  src/ipa/rkisp2/data/imx415.yaml       |   4 +
  src/ipa/rkisp2/params.h               |   2 +
- 6 files changed, 583 insertions(+), 1 deletion(-)
+ 5 files changed, 576 insertions(+)
  create mode 100644 src/ipa/rkisp2/algorithms/wdr.cpp
  create mode 100644 src/ipa/rkisp2/algorithms/wdr.h
 
---- a/src/ipa/rkisp2/algorithms/agc.cpp
-+++ b/src/ipa/rkisp2/algorithms/agc.cpp
-@@ -431,7 +431,12 @@ void Agc::process([[maybe_unused]] IPACo
- 		maxAnalogueGain = frameContext.agc.gain;
- 	}
- 
--	setLimits(minExposureTime, maxExposureTime, minAnalogueGain, maxAnalogueGain, {});
-+	std::vector<AgcMeanLuminance::AgcConstraint> additionalConstraints;
-+	if (context.activeState.wdr.mode != controls::WdrOff)
-+		additionalConstraints.push_back(context.activeState.wdr.constraint);
-+
-+	setLimits(minExposureTime, maxExposureTime, minAnalogueGain, maxAnalogueGain,
-+		  std::move(additionalConstraints));
- 
- 	/*
- 	 * The Agc algorithm needs to know the effective exposure value that was
 --- a/src/ipa/rkisp2/algorithms/meson.build
 +++ b/src/ipa/rkisp2/algorithms/meson.build
 @@ -12,5 +12,6 @@ rkisp2_ipa_algorithms = files([
@@ -196,7 +179,7 @@ Assisted-by: LLM
 +	}
 +
 +	context.ctrlMap[&controls::WdrMode] =
-+		ControlInfo(controls::WdrModeValues, controls::WdrOff);
++		ControlInfo(controls::WdrModeValues, controls::WdrModeOff);
 +	context.ctrlMap[&controls::WdrStrength] =
 +		ControlInfo(0.0f, 2.0f, 1.0f);
 +	context.ctrlMap[&controls::WdrMaxBrightPixels] =
@@ -213,7 +196,7 @@ Assisted-by: LLM
 +int WideDynamicRange::configure(IPAContext &context,
 +				[[maybe_unused]] const IPACameraSensorInfo &configInfo)
 +{
-+	context.activeState.wdr.mode = controls::WdrOff;
++	context.activeState.wdr.mode = controls::WdrModeOff;
 +	context.activeState.wdr.gain = 1.0;
 +	context.activeState.wdr.strength = 1.0;
 +	auto &constraint = context.activeState.wdr.constraint;
@@ -449,21 +432,21 @@ Assisted-by: LLM
 +	auto mode = frameContext.wdr.mode;
 +
 +	auto config = params->block<RkISP2ParamsBlocks::Wdr>();
-+	config.setEnabled(mode != controls::WdrOff);
++	config.setEnabled(mode != controls::WdrModeOff);
 +
 +	/* Calculate how much EV we need to compensate with the WDR curve. */
 +	double gain = context.activeState.wdr.gain;
 +	frameContext.wdr.gain = gain;
 +
-+	if (mode == controls::WdrOff) {
++	if (mode == controls::WdrModeOff) {
 +		applyCompensationLinear(1.0, 0.0);
-+	} else if (mode == controls::WdrLinear) {
++	} else if (mode == controls::WdrModeLinear) {
 +		applyCompensationLinear(gain, frameContext.wdr.strength);
-+	} else if (mode == controls::WdrPower) {
++	} else if (mode == controls::WdrModePower) {
 +		applyCompensationPower(gain, frameContext.wdr.strength);
-+	} else if (mode == controls::WdrExponential) {
++	} else if (mode == controls::WdrModeExponential) {
 +		applyCompensationExponential(gain, frameContext.wdr.strength);
-+	} else if (mode == controls::WdrHistogramEqualization) {
++	} else if (mode == controls::WdrModeHistogramEqualization) {
 +		applyHistogramEqualization(frameContext.wdr.strength);
 +	}
 +
@@ -640,7 +623,7 @@ Assisted-by: LLM
  ...
 --- a/src/ipa/rkisp2/params.h
 +++ b/src/ipa/rkisp2/params.h
-@@ -34,6 +34,7 @@ enum class RkISP2ParamsBlocks : uint16_t
+@@ -35,6 +35,7 @@ enum class RkISP2ParamsBlocks : uint16_t
  	AwbMeas,
  	Dpcc,
  	Cproc,
@@ -648,7 +631,7 @@ Assisted-by: LLM
  };
  
  namespace details {
-@@ -65,6 +66,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig2
+@@ -66,6 +67,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig2
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(AwbMeas,	awb_meas,	AWB_MEAS);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Dpcc,		dpcc,		DPCC);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Cproc,		cproc,		CPROC);

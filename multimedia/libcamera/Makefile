@@ -6,13 +6,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libcamera
-PKG_VERSION:=0.7.2
-PKG_RELEASE:=4
+PKG_VERSION:=0.8.0
+PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://git.libcamera.org/libcamera/libcamera.git
 PKG_SOURCE_VERSION:=v$(PKG_VERSION)
-PKG_MIRROR_HASH:=818205008b9e070ceb35d2bdc58d9d07c3313805d8fc99b8257331170f711d73
+PKG_MIRROR_HASH:=3ef0a0787a2c1f6e4571a3ec5d5e5ff79fb32aa9e68bea327ed90980432b0cf1
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=LGPL-2.1-or-later GPL-2.0-or-later

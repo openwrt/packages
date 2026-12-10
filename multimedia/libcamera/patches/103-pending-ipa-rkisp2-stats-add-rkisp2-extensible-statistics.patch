@@ -21,7 +21,7 @@ New in v2
 
 --- /dev/null
 +++ b/src/ipa/rkisp2/stats.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Ideas On Board
@@ -31,6 +31,7 @@ New in v2
 +
 +#pragma once
 +
++#include <span>
 +#include <stdint.h>
 +
 +#include <linux/media/rockchip/rkisp2-config.h>
@@ -78,7 +79,7 @@ New in v2
 +class RkISP2Stats : public V4L2Stats<stats_traits>
 +{
 +public:
-+	RkISP2Stats(Span<uint8_t> data)
++	RkISP2Stats(std::span<uint8_t> data)
 +		: V4L2Stats(data, V4L2_ISP_VERSION_V1)
 +	{
 +	}

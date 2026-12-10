@@ -20,7 +20,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -75,6 +75,26 @@ const std::map<PixelFormat, uint32_t> ra
+@@ -76,6 +76,26 @@ const std::map<PixelFormat, uint32_t> ra
  
  LOG_DEFINE_CATEGORY(RkISP2)
  
@@ -47,7 +47,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  class PipelineHandlerRkISP2;
  
  struct RkISP2FrameInfo {
-@@ -803,7 +823,7 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -804,7 +824,7 @@ int PipelineHandlerRkISP2::configure(Cam
  		return ret;
  
  	V4L2DeviceFormat outputFormat;
@@ -56,7 +56,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	outputFormat.size = cfg.size;
  	outputFormat.colorSpace = cfg.colorSpace;
  
-@@ -813,7 +833,7 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -814,7 +834,7 @@ int PipelineHandlerRkISP2::configure(Cam
  		return ret;
  
  	if (outputFormat.size != cfg.size ||

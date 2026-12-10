@@ -425,7 +425,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	double tnrGain_;
 --- a/src/ipa/rkisp2/ipa_context.h
 +++ b/src/ipa/rkisp2/ipa_context.h
-@@ -144,6 +144,12 @@ struct IPAActiveState {
+@@ -118,6 +118,12 @@ struct IPAActiveState {
  		Rectangle crop;
  		bool set;
  	} crop;

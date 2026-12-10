@@ -755,7 +755,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
      'lsc.cpp',
 --- a/src/ipa/rkisp2/ipa_context.h
 +++ b/src/ipa/rkisp2/ipa_context.h
-@@ -150,6 +150,10 @@ struct IPAActiveState {
+@@ -124,6 +124,10 @@ struct IPAActiveState {
  		double ratio;
  		bool localGain;
  	} noiseGain;
@@ -780,7 +780,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	void initializeFrameContext(IPAFrameContext &frameContext,
  				    const ControlList &controls);
  	void processStats(const uint32_t frame, const uint32_t bufferId,
-@@ -277,6 +282,35 @@ void IPARkISP2::queueRequest(const uint3
+@@ -263,6 +268,35 @@ void IPARkISP2::queueRequest(const uint3
  	context_.debugMetadata.enableByControl(controls);
  
  	context_.frameContexts.getOrInitContext(frame, controls);

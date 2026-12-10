@@ -28,7 +28,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  #include <deque>
  #include <memory>
  #include <set>
-@@ -149,7 +150,7 @@ public:
+@@ -150,7 +151,7 @@ public:
  		 V4L2VideoDevice *mainPath, V4L2VideoDevice *param,
  		 V4L2VideoDevice *stat, V4L2Subdevice *isppSubdev,
  		 V4L2VideoDevice *isppMain, V4L2VideoDevice *isppScale,
@@ -37,7 +37,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	PixelFormat getSensorFormat(unsigned int mbusCode, const Size &size,
  				    const Size &maxSize);
  
-@@ -160,6 +161,7 @@ public:
+@@ -161,6 +162,7 @@ public:
  	void computeParamBuffers(unsigned int frame);
  	void computeIsppParamBuffer(FrameBuffer *buffer);
  	int primeIsppParamBuffer(FrameBuffer *buffer);
@@ -45,7 +45,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	void tryCompleteRequest(Request *request, FrameBuffer *buffer);
  	void tryCompleteRequest(const ControlList &metadata);
-@@ -171,11 +173,14 @@ public:
+@@ -172,11 +174,14 @@ public:
  	void isppScaleBufferReady(FrameBuffer *buffer);
  	void statBufferReady(FrameBuffer *buffer);
  	void isppParamBufferReady(FrameBuffer *buffer);
@@ -60,7 +60,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	/* These are the buffers that go between the vicap and the isp */
  	std::vector<std::unique_ptr<FrameBuffer>> internalBuffers_;
-@@ -190,6 +195,15 @@ public:
+@@ -191,6 +196,15 @@ public:
  	std::vector<std::unique_ptr<FrameBuffer>> isppParamBuffers_;
  	unsigned int isppFrame_;
  
@@ -76,7 +76,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	std::unique_ptr<DelayedControls> delayedCtrls_;
  
  	/*
-@@ -227,6 +241,7 @@ public:
+@@ -228,6 +242,7 @@ public:
  	V4L2VideoDevice *isppMain_;
  	V4L2VideoDevice *isppScale_;
  	V4L2VideoDevice *isppParam_;
@@ -84,7 +84,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	Stream stream_;
  	Stream scaleStream_;
  	bool scaleActive_;
-@@ -278,6 +293,8 @@ namespace {
+@@ -279,6 +294,8 @@ namespace {
   * pairs) ensures that the pipeline runs smoothly, without frame drops.
   */
  static constexpr unsigned int kRkISP2MinBufferCount = 4;
@@ -93,7 +93,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  /*
   * A request completes a frame after the VICAP capture, the readback and the
-@@ -366,6 +383,7 @@ private:
+@@ -367,6 +384,7 @@ private:
  	std::unique_ptr<V4L2VideoDevice> isppMain_;
  	std::unique_ptr<V4L2VideoDevice> isppScale_;
  	std::unique_ptr<V4L2VideoDevice> isppParam_;
@@ -101,7 +101,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  };
  
  int RkISP2CameraData::init(bool usingIsp, CameraSensor *sensor,
-@@ -374,7 +392,7 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -375,7 +393,7 @@ int RkISP2CameraData::init(bool usingIsp
  			   V4L2VideoDevice *mainPath, V4L2VideoDevice *param,
  			   V4L2VideoDevice *stat, V4L2Subdevice *isppSubdev,
  			   V4L2VideoDevice *isppMain, V4L2VideoDevice *isppScale,
@@ -110,7 +110,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  {
  	usingIsp_ = usingIsp;
  	usingIspp_ = usingIsp && isppMain;
-@@ -389,6 +407,8 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -390,6 +408,8 @@ int RkISP2CameraData::init(bool usingIsp
  	isppMain_ = isppMain;
  	isppScale_ = isppScale;
  	isppParam_ = isppParam;
@@ -119,7 +119,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	isppFrame_ = 0;
  	scaleActive_ = false;
  
-@@ -416,6 +436,8 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -417,6 +437,8 @@ int RkISP2CameraData::init(bool usingIsp
  		if (isppScale_)
  			isppScale_->bufferReady.connect(this, &RkISP2CameraData::isppScaleBufferReady);
  		isppParam_->bufferReady.connect(this, &RkISP2CameraData::isppParamBufferReady);
@@ -128,7 +128,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	}
  
  	return 0;
-@@ -456,6 +478,8 @@ int RkISP2CameraData::loadIPA()
+@@ -457,6 +479,8 @@ int RkISP2CameraData::loadIPA()
  	ipa_->isppParamsComputed.connect(this, &RkISP2CameraData::isppParamsComputed);
  	ipa_->setSensorControls.connect(this, &RkISP2CameraData::setSensorControls);
  	ipa_->metadataReady.connect(this, &RkISP2CameraData::metadataReady);
@@ -137,7 +137,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	/* The IPA tuning file is made from the sensor name. */
  	std::string ipaTuningFile =
-@@ -548,6 +572,113 @@ void RkISP2CameraData::isppParamBufferRe
+@@ -549,6 +573,113 @@ void RkISP2CameraData::isppParamBufferRe
  	computeIsppParamBuffer(buffer);
  }
  
@@ -251,7 +251,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  void RkISP2CameraData::vicapBufferReady(FrameBuffer *buffer)
  {
  	Request *request = buffer->request();
-@@ -1247,6 +1378,7 @@ int PipelineHandlerRkISP2::configureIspp
+@@ -1248,6 +1379,7 @@ int PipelineHandlerRkISP2::configureIspp
  		return ret;
  
  	LOG(RkISP2, Debug) << "ISPP input: " << isppFormat;
@@ -259,7 +259,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	V4L2DeviceFormat outputFormat;
  	outputFormat.fourcc = mainPathFormat(isppMain_.get(), cfg.pixelFormat);
-@@ -1427,6 +1559,17 @@ int PipelineHandlerRkISP2::startIspp(Cam
+@@ -1428,6 +1560,17 @@ int PipelineHandlerRkISP2::startIspp(Cam
  	}
  	actions += [&]() { data->param_->streamOff(); };
  
@@ -277,7 +277,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	for (const std::unique_ptr<FrameBuffer> &buffer : data->isppParamBuffers_) {
  		ret = data->primeIsppParamBuffer(buffer.get());
  		if (ret < 0) {
-@@ -1522,6 +1665,10 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+@@ -1523,6 +1666,10 @@ void PipelineHandlerRkISP2::stopIspp(Cam
  	data->stat_->releaseBuffers();
  
  	data->isppParam_->streamOff();
@@ -288,7 +288,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->param_->streamOff();
  
  	data->statBuffers_.clear();
-@@ -1782,7 +1929,7 @@ bool PipelineHandlerRkISP2::createCamera
+@@ -1783,7 +1930,7 @@ bool PipelineHandlerRkISP2::createCamera
  	if (data->init(usingIsp, sensor_.get(), video_.get(), rawrd_.get(),
  		       isp_.get(), mainPath_.get(), param_.get(), stat_.get(),
  		       isppSubdev_.get(), isppMain_.get(), isppScale_.get(),
@@ -297,7 +297,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		LOG(RkISP2, Error) << "Failed to initialize data";
  		return false;
  	}
-@@ -2011,6 +2158,11 @@ bool PipelineHandlerRkISP2::match(Device
+@@ -2012,6 +2159,11 @@ bool PipelineHandlerRkISP2::match(Device
  		return false;
  	}
  
@@ -309,7 +309,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	/* The first scaler output carries a second, scaled stream. */
  	isppScale_ = V4L2VideoDevice::fromEntityName(isppMedia_.get(), "rkispp_scale0");
  	if (isppScale_ && isppScale_->open() < 0) {
-@@ -2065,6 +2217,15 @@ int PipelineHandlerRkISP2::allocateBuffe
+@@ -2066,6 +2218,15 @@ int PipelineHandlerRkISP2::allocateBuffe
  			return ret;
  
  		actions += [&]() { data->isppParam_->releaseBuffers(); };
@@ -325,7 +325,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	}
  
  	auto pushBuffers = [&](const std::vector<std::unique_ptr<FrameBuffer>> &buffers) {
-@@ -2081,6 +2242,7 @@ int PipelineHandlerRkISP2::allocateBuffe
+@@ -2082,6 +2243,7 @@ int PipelineHandlerRkISP2::allocateBuffe
  	pushBuffers(data->paramQueue_->buffers());
  	pushBuffers(data->statBuffers_);
  	pushBuffers(data->isppParamBuffers_);
@@ -333,7 +333,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	data->ipa_->mapBuffers(data->ipaBuffers_);
  
-@@ -2104,6 +2266,11 @@ int PipelineHandlerRkISP2::freeBuffers(C
+@@ -2105,6 +2267,11 @@ int PipelineHandlerRkISP2::freeBuffers(C
  	if (data->usingIspp_) {
  		data->isppParamBuffers_.clear();
  		data->isppParam_->releaseBuffers();

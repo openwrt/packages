@@ -37,7 +37,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/ipa/libipa/camera_sensor_helper.cpp
 +++ b/src/ipa/libipa/camera_sensor_helper.cpp
-@@ -622,6 +622,8 @@ class CameraSensorHelperImx415 : public
+@@ -633,6 +633,8 @@ class CameraSensorHelperImx415 : public
  public:
  	CameraSensorHelperImx415()
  	{
@@ -145,7 +145,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  ])
 --- a/src/libcamera/sensor/camera_sensor_properties.cpp
 +++ b/src/libcamera/sensor/camera_sensor_properties.cpp
-@@ -265,8 +265,8 @@ const CameraSensorProperties *CameraSens
+@@ -285,8 +285,8 @@ const CameraSensorProperties *CameraSens
  			.unitCellSize = { 1450, 1450 },
  			.testPatternModes = {},
  			.sensorDelays = {

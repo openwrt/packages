@@ -555,7 +555,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
          MeteringCentreWeighted: [0, 0, 0, 0, 0, 0, 6, 8, 6, 0, 0, 8, 16, 8, 0, 0, 6, 8, 6, 0, 0, 0, 0, 0, 0]
 --- /dev/null
 +++ b/src/ipa/rkisp2/ispp_params.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,70 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Daniel Golle
@@ -565,6 +565,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +
 +#pragma once
 +
++#include <span>
 +#include <stdint.h>
 +
 +#include <linux/media/rockchip/rkisp2-config.h>
@@ -616,7 +617,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +class RkISPPParams : public V4L2Params<details::ispp_param_traits>
 +{
 +public:
-+	RkISPPParams(Span<uint8_t> data)
++	RkISPPParams(std::span<uint8_t> data)
 +		: V4L2Params(data, V4L2_ISP_VERSION_V1)
 +	{
 +	}
@@ -636,7 +637,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	void initializeFrameContext(IPAFrameContext &frameContext,
  				    const ControlList &controls);
  	void processStats(const uint32_t frame, const uint32_t bufferId,
-@@ -300,6 +302,24 @@ void IPARkISP2::computeParams(const uint
+@@ -286,6 +288,24 @@ void IPARkISP2::computeParams(const uint
  	paramsComputed.emit(frame, bufferId, params.bytesused());
  }
  

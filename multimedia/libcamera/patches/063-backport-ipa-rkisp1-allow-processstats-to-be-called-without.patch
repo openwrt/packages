@@ -19,7 +19,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
 
 --- a/src/ipa/rkisp1/rkisp1.cpp
 +++ b/src/ipa/rkisp1/rkisp1.cpp
-@@ -304,6 +304,9 @@ int IPARkISP1::configure(const IPAConfig
+@@ -258,6 +258,9 @@ int IPARkISP1::configure(const IPAConfig
  void IPARkISP1::mapBuffers(const std::vector<IPABuffer> &buffers)
  {
  	for (const IPABuffer &buffer : buffers) {
@@ -29,7 +29,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
  		auto elem = buffers_.emplace(std::piecewise_construct,
  					     std::forward_as_tuple(buffer.id),
  					     std::forward_as_tuple(buffer.planes));
-@@ -389,7 +392,7 @@ void IPARkISP1::processStats(const uint3
+@@ -321,7 +324,7 @@ void IPARkISP1::processStats(const uint3
  	 * provided.
  	 */
  	const rkisp1_stat_buffer *stats = nullptr;

@@ -17,7 +17,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
 
 --- a/src/libcamera/pipeline/rkisp1/rkisp1.cpp
 +++ b/src/libcamera/pipeline/rkisp1/rkisp1.cpp
-@@ -1472,8 +1472,6 @@ int PipelineHandlerRkISP1::createCamera(
+@@ -1473,8 +1473,6 @@ int PipelineHandlerRkISP1::createCamera(
  	data->delayedCtrls_ =
  		std::make_unique<DelayedControls>(data->sensor_->device(),
  						  params);
@@ -26,7 +26,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
  
  	uint32_t supportedBlocks = kDefaultExtParamsBlocks;
  
-@@ -1508,6 +1506,15 @@ int PipelineHandlerRkISP1::createCamera(
+@@ -1509,6 +1507,15 @@ int PipelineHandlerRkISP1::createCamera(
  	return 0;
  }
  
@@ -42,7 +42,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
  bool PipelineHandlerRkISP1::match(DeviceEnumerator *enumerator)
  {
  	DeviceMatch dm("rkisp1");
-@@ -1550,6 +1557,7 @@ bool PipelineHandlerRkISP1::match(Device
+@@ -1551,6 +1558,7 @@ bool PipelineHandlerRkISP1::match(Device
  	if (hasSelfPath_ && !selfPath_.init(media_))
  		return false;
  

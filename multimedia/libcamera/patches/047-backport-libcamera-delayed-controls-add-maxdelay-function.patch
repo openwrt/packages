@@ -15,7 +15,7 @@ Reviewed-by: Paul Elder <paul.elder@ideasonboard.com>
 
 --- a/include/libcamera/internal/delayed_controls.h
 +++ b/include/libcamera/internal/delayed_controls.h
-@@ -35,6 +35,8 @@ public:
+@@ -36,6 +36,8 @@ public:
  	bool push(uint32_t sequence, const ControlList &controls);
  	ControlList get(uint32_t sequence);
  

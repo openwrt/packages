@@ -58,17 +58,17 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +
 +        \sa LensCentre LensCoefficients LensFocalLength LensCorrectionLevel
 +      enum:
-+        - name: LensModelNone
++        - name: None
 +          value: 0
 +          description: No lens correction.
-+        - name: LensModelOcamCalib
++        - name: OcamCalib
 +          value: 1
 +          description: |
 +            Omnidirectional camera model of the OCamCalib toolbox
 +            (Scaramuzza): the ray of a pixel at distance rho from the centre
 +            has the axial component a0 + a2 rho^2 + a3 rho^3 + a4 rho^4.
 +            LensCoefficients holds a0, a2, a3 and a4.
-+        - name: LensModelFisheye
++        - name: Fisheye
 +          value: 2
 +          description: |
 +            Fisheye model of OpenCV: a ray at angle theta from the axis lands

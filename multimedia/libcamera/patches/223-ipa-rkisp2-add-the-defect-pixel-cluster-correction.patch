@@ -370,7 +370,7 @@ Assisted-by: LLM
          - ct: 2698
 --- a/src/ipa/rkisp2/params.h
 +++ b/src/ipa/rkisp2/params.h
-@@ -32,6 +32,7 @@ enum class RkISP2ParamsBlocks : uint16_t
+@@ -33,6 +33,7 @@ enum class RkISP2ParamsBlocks : uint16_t
  	HistBig1,
  	HistBig2,
  	AwbMeas,
@@ -378,7 +378,7 @@ Assisted-by: LLM
  };
  
  namespace details {
-@@ -61,6 +62,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig0
+@@ -62,6 +63,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig0
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig1,	hist_big,	HIST_BIG1);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig2,	hist_big,	HIST_BIG2);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(AwbMeas,	awb_meas,	AWB_MEAS);

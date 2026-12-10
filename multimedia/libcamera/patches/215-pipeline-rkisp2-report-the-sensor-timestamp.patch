@@ -18,7 +18,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -461,6 +461,9 @@ void RkISP2CameraData::ispBufferReady(Fr
+@@ -462,6 +462,9 @@ void RkISP2CameraData::ispBufferReady(Fr
  			<< info.sequence << " got " << buffer->metadata().sequence;
  	}
  

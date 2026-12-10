@@ -19,7 +19,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
 
 --- a/include/libcamera/internal/delayed_controls.h
 +++ b/include/libcamera/internal/delayed_controls.h
-@@ -76,7 +76,6 @@ private:
+@@ -77,7 +77,6 @@ private:
  	unsigned int maxDelay_;
  
  	uint32_t queueCount_;

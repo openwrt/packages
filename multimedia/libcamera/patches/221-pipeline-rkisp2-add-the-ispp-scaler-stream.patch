@@ -27,7 +27,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -148,7 +148,8 @@ public:
+@@ -149,7 +149,8 @@ public:
  		 V4L2VideoDevice *rawrd, V4L2Subdevice *isp,
  		 V4L2VideoDevice *mainPath, V4L2VideoDevice *param,
  		 V4L2VideoDevice *stat, V4L2Subdevice *isppSubdev,
@@ -37,7 +37,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	PixelFormat getSensorFormat(unsigned int mbusCode, const Size &size,
  				    const Size &maxSize);
  
-@@ -167,6 +168,7 @@ public:
+@@ -168,6 +169,7 @@ public:
  	void rawrdBufferReady(FrameBuffer *buffer);
  	void ispFrameStart(uint32_t sequence);
  	void ispBufferReady(FrameBuffer *buffer);
@@ -45,7 +45,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	void statBufferReady(FrameBuffer *buffer);
  	void isppParamBufferReady(FrameBuffer *buffer);
  
-@@ -223,8 +225,11 @@ public:
+@@ -224,8 +226,11 @@ public:
  	V4L2VideoDevice *stat_;
  	V4L2Subdevice *isppSubdev_;
  	V4L2VideoDevice *isppMain_;
@@ -57,7 +57,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	std::unique_ptr<ipa::rkisp2::IPAProxyRkISP2> ipa_;
  	ControlInfoMap ipaControls_;
-@@ -321,6 +326,8 @@ private:
+@@ -322,6 +327,8 @@ private:
  	int processControls(RkISP2CameraData *data, const ControlList &ctrls);
  	int configureIspp(RkISP2CameraData *data, StreamConfiguration &cfg,
  			  V4L2SubdeviceFormat &format);
@@ -66,7 +66,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	int configureIpa(RkISP2CameraData *data, const StreamConfiguration &cfg);
  	int startIspp(Camera *camera, const ControlList *controls);
  	void stopIspp(Camera *camera);
-@@ -357,6 +364,7 @@ private:
+@@ -358,6 +365,7 @@ private:
  	std::shared_ptr<MediaDevice> isppMedia_;
  	std::unique_ptr<V4L2Subdevice> isppSubdev_;
  	std::unique_ptr<V4L2VideoDevice> isppMain_;
@@ -74,7 +74,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	std::unique_ptr<V4L2VideoDevice> isppParam_;
  };
  
-@@ -365,7 +373,8 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -366,7 +374,8 @@ int RkISP2CameraData::init(bool usingIsp
  			   V4L2Subdevice *isp,
  			   V4L2VideoDevice *mainPath, V4L2VideoDevice *param,
  			   V4L2VideoDevice *stat, V4L2Subdevice *isppSubdev,
@@ -84,7 +84,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  {
  	usingIsp_ = usingIsp;
  	usingIspp_ = usingIsp && isppMain;
-@@ -378,8 +387,10 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -379,8 +388,10 @@ int RkISP2CameraData::init(bool usingIsp
  	stat_ = stat;
  	isppSubdev_ = isppSubdev;
  	isppMain_ = isppMain;
@@ -95,7 +95,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	ControlInfoMap::Map ctrls;
  
-@@ -402,6 +413,8 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -403,6 +414,8 @@ int RkISP2CameraData::init(bool usingIsp
  	if (usingIspp_) {
  		isp_->frameStart.connect(this, &RkISP2CameraData::ispFrameStart);
  		isppMain_->bufferReady.connect(this, &RkISP2CameraData::ispBufferReady);
@@ -104,7 +104,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		isppParam_->bufferReady.connect(this, &RkISP2CameraData::isppParamBufferReady);
  	}
  
-@@ -589,7 +602,8 @@ void RkISP2CameraData::ispBufferReady(Fr
+@@ -590,7 +603,8 @@ void RkISP2CameraData::ispBufferReady(Fr
  	if (buffer->metadata().status == FrameMetadata::FrameCancelled) {
  		syncHelper_.cancelFrame();
  		pipe()->completeBuffer(request, buffer);
@@ -114,7 +114,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		return;
  	}
  
-@@ -608,6 +622,27 @@ void RkISP2CameraData::ispBufferReady(Fr
+@@ -609,6 +623,27 @@ void RkISP2CameraData::ispBufferReady(Fr
  				      buffer->metadata().timestamp);
  
  	pipe()->completeBuffer(request, buffer);
@@ -142,7 +142,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	tryCompleteRequest(request, buffer);
  }
  
-@@ -646,6 +681,12 @@ void RkISP2CameraData::paramsComputed(un
+@@ -647,6 +682,12 @@ void RkISP2CameraData::paramsComputed(un
  void RkISP2CameraData::setSensorControls(unsigned int frame,
  					 const ControlList &sensorControls)
  {
@@ -155,7 +155,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	delayedCtrls_->push(frame + ispBase_, sensorControls);
  }
  
-@@ -738,12 +779,6 @@ CameraConfiguration::Status RkISP2Camera
+@@ -739,12 +780,6 @@ CameraConfiguration::Status RkISP2Camera
  		}
  	}
  
@@ -168,7 +168,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	StreamConfiguration &cfg = config_[0];
  
  	/* \todo Support YUV sensors */
-@@ -752,6 +787,13 @@ CameraConfiguration::Status RkISP2Camera
+@@ -753,6 +788,13 @@ CameraConfiguration::Status RkISP2Camera
  	if (usingIsp && info.colourEncoding == PixelFormatInfo::ColourEncodingRAW)
  		usingIsp = false;
  
@@ -182,7 +182,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	const Size &maxSize = usingIsp ? ispMaxSize : vicapMaxSize;
  
  	if (!usingIsp) {
-@@ -868,6 +910,47 @@ CameraConfiguration::Status RkISP2Camera
+@@ -869,6 +911,47 @@ CameraConfiguration::Status RkISP2Camera
  	if (sensorFormat_.size.isNull())
  		status = Invalid;
  
@@ -230,7 +230,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	return status;
  }
  
-@@ -899,14 +982,16 @@ PipelineHandlerRkISP2::generateConfigura
+@@ -900,14 +983,16 @@ PipelineHandlerRkISP2::generateConfigura
  	if (roles.empty())
  		return config;
  
@@ -252,7 +252,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	Size maxSize = isRaw ? vicapMaxSize : ispMaxSize;
  
  	/* Use the first raw media bus code of the sensor that is supported. */
-@@ -952,6 +1037,27 @@ PipelineHandlerRkISP2::generateConfigura
+@@ -953,6 +1038,27 @@ PipelineHandlerRkISP2::generateConfigura
  
  	config->addConfiguration(cfg);
  
@@ -280,7 +280,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	config->validate();
  
  	return config;
-@@ -1016,8 +1122,13 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -1017,8 +1123,13 @@ int PipelineHandlerRkISP2::configure(Cam
  		return 0;
  	}
  
@@ -296,7 +296,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	/*
  	 * The ISP takes its input from the raw readback node only while the
-@@ -1151,6 +1262,43 @@ int PipelineHandlerRkISP2::configureIspp
+@@ -1152,6 +1263,43 @@ int PipelineHandlerRkISP2::configureIspp
  	return configureIpa(data, cfg);
  }
  
@@ -340,7 +340,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int PipelineHandlerRkISP2::configureIpa(RkISP2CameraData *data,
  					const StreamConfiguration &cfg)
  {
-@@ -1204,6 +1352,9 @@ int PipelineHandlerRkISP2::exportFrameBu
+@@ -1205,6 +1353,9 @@ int PipelineHandlerRkISP2::exportFrameBu
  	if (!data->usingIsp_ || data->isRaw_)
  		return data->video_->exportBuffers(count, buffers);
  
@@ -350,7 +350,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	if (data->usingIspp_)
  		return data->isppMain_->exportBuffers(count, buffers);
  
-@@ -1274,6 +1425,17 @@ int PipelineHandlerRkISP2::startIspp(Cam
+@@ -1275,6 +1426,17 @@ int PipelineHandlerRkISP2::startIspp(Cam
  	}
  	actions += [&]() { data->isppMain_->releaseBuffers(); };
  
@@ -368,7 +368,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	for (const std::unique_ptr<FrameBuffer> &buffer : data->statBuffers_) {
  		ret = data->stat_->queueBuffer(buffer.get());
  		if (ret < 0)
-@@ -1301,6 +1463,13 @@ int PipelineHandlerRkISP2::startIspp(Cam
+@@ -1302,6 +1464,13 @@ int PipelineHandlerRkISP2::startIspp(Cam
  		return ret;
  	actions += [&]() { data->isppMain_->streamOff(); };
  
@@ -382,7 +382,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	if (controls) {
  		ret = processControls(data, *controls);
  		if (ret < 0)
-@@ -1315,10 +1484,14 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+@@ -1316,10 +1485,14 @@ void PipelineHandlerRkISP2::stopIspp(Cam
  {
  	RkISP2CameraData *data = cameraData(camera);
  
@@ -397,7 +397,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->isppMain_->releaseBuffers();
  
  	data->stat_->streamOff();
-@@ -1544,10 +1717,20 @@ int PipelineHandlerRkISP2::queueRequestD
+@@ -1545,10 +1718,20 @@ int PipelineHandlerRkISP2::queueRequestD
  	data->computeParamBuffers(data->frame_ - data->ispBase_);
  	data->frame_++;
  
@@ -421,7 +421,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  int PipelineHandlerRkISP2::updateControls(RkISP2CameraData *data)
-@@ -1574,7 +1757,8 @@ bool PipelineHandlerRkISP2::createCamera
+@@ -1575,7 +1758,8 @@ bool PipelineHandlerRkISP2::createCamera
  		std::make_unique<RkISP2CameraData>(this, media_.get());
  	if (data->init(usingIsp, sensor_.get(), video_.get(), rawrd_.get(),
  		       isp_.get(), mainPath_.get(), param_.get(), stat_.get(),
@@ -431,7 +431,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		LOG(RkISP2, Error) << "Failed to initialize data";
  		return false;
  	}
-@@ -1609,6 +1793,8 @@ bool PipelineHandlerRkISP2::createCamera
+@@ -1610,6 +1794,8 @@ bool PipelineHandlerRkISP2::createCamera
  
  	const std::string &id = data->sensor_->id();
  	std::set<Stream *> streams{ &data->stream_ };
@@ -440,7 +440,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	std::shared_ptr<Camera> camera =
  		Camera::create(std::move(data), id, streams);
  	registerCamera(std::move(camera));
-@@ -1801,6 +1987,13 @@ bool PipelineHandlerRkISP2::match(Device
+@@ -1802,6 +1988,13 @@ bool PipelineHandlerRkISP2::match(Device
  		return false;
  	}
  

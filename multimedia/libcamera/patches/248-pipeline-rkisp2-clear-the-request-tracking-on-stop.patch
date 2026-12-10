@@ -22,7 +22,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -200,7 +200,7 @@ public:
+@@ -201,7 +201,7 @@ public:
  	void tryCompleteRequest(Request *request);
  	void dropFrameInfo(Request *request);
  	void completeFrameInfos();
@@ -31,7 +31,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	void vicapBufferReady(FrameBuffer *buffer);
  	void rawrdBufferReady(FrameBuffer *buffer);
-@@ -918,7 +918,7 @@ void RkISP2CameraData::completeFrameInfo
+@@ -919,7 +919,7 @@ void RkISP2CameraData::completeFrameInfo
  	}
  }
  
@@ -40,7 +40,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  {
  	while (!frameInfos_.empty()) {
  		Request *request = frameInfos_.front().request;
-@@ -926,6 +926,9 @@ void RkISP2CameraData::flushFrameInfos()
+@@ -927,6 +927,9 @@ void RkISP2CameraData::flushFrameInfos()
  		frameInfos_.pop_front();
  		pipe()->completeRequest(request);
  	}
@@ -50,7 +50,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  RkISP2CameraConfiguration::RkISP2CameraConfiguration(const RkISP2CameraData *data)
-@@ -1741,7 +1744,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+@@ -1742,7 +1745,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
  	}
  	data->param_->streamOff();
  
@@ -59,7 +59,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->statBuffers_.clear();
  	freeBuffers(camera);
  }
-@@ -1915,7 +1918,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+@@ -1916,7 +1919,7 @@ void PipelineHandlerRkISP2::stopDevice(C
  
  	data->param_->streamOff();
  

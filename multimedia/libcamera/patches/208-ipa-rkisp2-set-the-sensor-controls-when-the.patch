@@ -21,7 +21,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/ipa/rkisp2/rkisp2.cpp
 +++ b/src/ipa/rkisp2/rkisp2.cpp
-@@ -295,6 +295,8 @@ void IPARkISP2::computeParams(const uint
+@@ -281,6 +281,8 @@ void IPARkISP2::computeParams(const uint
  	for (const auto &algo : algorithms())
  		algo->prepare(context_, frame, frameContext, &params);
  
@@ -30,7 +30,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	paramsComputed.emit(frame, bufferId, params.bytesused());
  }
  
-@@ -315,18 +317,11 @@ void IPARkISP2::processStats(const uint3
+@@ -301,18 +303,11 @@ void IPARkISP2::processStats(const uint3
  	for (const auto &algo : algorithms())
  		algo->process(context_, frame, frameContext, &stats, metadata);
  
