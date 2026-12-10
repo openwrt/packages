@@ -20,7 +20,8 @@ include $(INCLUDE_DIR)/cmake.mk
 # Force c++17 and libfmt and re-evaluate at the next release.
 CMAKE_OPTIONS += \
 	-DCPP_VERSION=17 \
-	-DUSE_FMT=ON
+	-DUSE_FMT=ON \
+	-DRTPMIDID_VERSION=$(PKG_VERSION)
 
 define Package/rtpmidid
   SECTION:=sound
