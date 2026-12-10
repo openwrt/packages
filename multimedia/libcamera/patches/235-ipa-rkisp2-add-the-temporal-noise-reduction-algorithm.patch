@@ -923,7 +923,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +} /* namespace libcamera */
 --- a/src/ipa/rkisp2/params.h
 +++ b/src/ipa/rkisp2/params.h
-@@ -35,6 +35,7 @@ enum class RkISP2ParamsBlocks : uint16_t
+@@ -36,6 +36,7 @@ enum class RkISP2ParamsBlocks : uint16_t
  	Dpcc,
  	Cproc,
  	Wdr,
@@ -931,7 +931,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  };
  
  namespace details {
-@@ -67,6 +68,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(AwbMeas,
+@@ -68,6 +69,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(AwbMeas,
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Dpcc,		dpcc,		DPCC);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Cproc,		cproc,		CPROC);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Wdr,		wdr,		WDR);

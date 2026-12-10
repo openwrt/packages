@@ -41,7 +41,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -95,6 +95,18 @@ static V4L2PixelFormat mainPathFormat(V4
+@@ -96,6 +96,18 @@ static V4L2PixelFormat mainPathFormat(V4
  	return fourcc;
  }
  
@@ -60,7 +60,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  class PipelineHandlerRkISP2;
  
  struct RkISP2FrameInfo {
-@@ -123,7 +135,8 @@ class RkISP2CameraData : public Camera::
+@@ -124,7 +136,8 @@ class RkISP2CameraData : public Camera::
  {
  public:
  	RkISP2CameraData(PipelineHandler *pipe, MediaDevice *media)
@@ -70,7 +70,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	{
  	}
  
-@@ -134,7 +147,8 @@ public:
+@@ -135,7 +148,8 @@ public:
  	int init(bool usingIsp, CameraSensor *sensor, V4L2VideoDevice *video,
  		 V4L2VideoDevice *rawrd, V4L2Subdevice *isp,
  		 V4L2VideoDevice *mainPath, V4L2VideoDevice *param,
@@ -80,7 +80,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	PixelFormat getSensorFormat(unsigned int mbusCode, const Size &size,
  				    const Size &maxSize);
  
-@@ -143,16 +157,21 @@ public:
+@@ -144,16 +158,21 @@ public:
  	int loadIPA();
  
  	void computeParamBuffers(unsigned int frame);
@@ -102,7 +102,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	void setSensorControls(unsigned int frame, const ControlList &sensorControls);
  	void metadataReady(const ControlList &metadata);
  
-@@ -162,6 +181,13 @@ public:
+@@ -163,6 +182,13 @@ public:
  	std::vector<std::unique_ptr<FrameBuffer>> statBuffers_;
  	std::unique_ptr<BufferQueue> paramQueue_;
  
@@ -116,7 +116,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	std::unique_ptr<DelayedControls> delayedCtrls_;
  
  	/*
-@@ -184,6 +210,7 @@ public:
+@@ -185,6 +211,7 @@ public:
  	std::vector<IPABuffer> ipaBuffers_;
  
  	bool usingIsp_;
@@ -124,7 +124,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	bool isRaw_;
  
  	MediaDevice *media_;
-@@ -194,6 +221,9 @@ public:
+@@ -195,6 +222,9 @@ public:
  	V4L2VideoDevice *mainPath_;
  	V4L2VideoDevice *param_;
  	V4L2VideoDevice *stat_;
@@ -134,7 +134,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	Stream stream_;
  
  	std::unique_ptr<ipa::rkisp2::IPAProxyRkISP2> ipa_;
-@@ -204,6 +234,20 @@ public:
+@@ -205,6 +235,20 @@ public:
  	 * handler
  	 */
  	unsigned int frame_;
@@ -155,7 +155,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	SequenceSyncHelper syncHelper_;
  };
  
-@@ -237,6 +281,12 @@ static constexpr unsigned int kRkISP2Min
+@@ -238,6 +282,12 @@ static constexpr unsigned int kRkISP2Min
   */
  static constexpr unsigned int kRkISP2StreamBufferCount = 6;
  
@@ -168,7 +168,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  } /* namespace */
  
  class PipelineHandlerRkISP2 : public PipelineHandler
-@@ -269,6 +319,11 @@ private:
+@@ -270,6 +320,11 @@ private:
  	int updateControls(RkISP2CameraData *data);
  	bool createCamera(bool usingIsp);
  	int processControls(RkISP2CameraData *data, const ControlList &ctrls);
@@ -180,7 +180,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	int allocateBuffers(Camera *camera);
  	int freeBuffers(Camera *camera);
-@@ -297,15 +352,23 @@ private:
+@@ -298,15 +353,23 @@ private:
  	std::unique_ptr<V4L2VideoDevice> mainPath_;
  	std::unique_ptr<V4L2VideoDevice> param_;
  	std::unique_ptr<V4L2VideoDevice> stat_;
@@ -205,7 +205,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	sensor_ = sensor;
  	video_ = video;
  	rawrd_ = rawrd;
-@@ -313,6 +376,10 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -314,6 +377,10 @@ int RkISP2CameraData::init(bool usingIsp
  	mainPath_ = mainPath;
  	param_ = param;
  	stat_ = stat;
@@ -216,7 +216,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	ControlInfoMap::Map ctrls;
  
-@@ -332,6 +399,11 @@ int RkISP2CameraData::init(bool usingIsp
+@@ -333,6 +400,11 @@ int RkISP2CameraData::init(bool usingIsp
  		mainPath_->bufferReady.connect(this, &RkISP2CameraData::ispBufferReady);
  		stat_->bufferReady.connect(this, &RkISP2CameraData::statBufferReady);
  	}
@@ -228,7 +228,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	return 0;
  }
-@@ -368,6 +440,7 @@ int RkISP2CameraData::loadIPA()
+@@ -369,6 +441,7 @@ int RkISP2CameraData::loadIPA()
  		return -ENOENT;
  
  	ipa_->paramsComputed.connect(this, &RkISP2CameraData::paramsComputed);
@@ -236,7 +236,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	ipa_->setSensorControls.connect(this, &RkISP2CameraData::setSensorControls);
  	ipa_->metadataReady.connect(this, &RkISP2CameraData::metadataReady);
  
-@@ -393,19 +466,73 @@ int RkISP2CameraData::loadIPA()
+@@ -394,19 +467,73 @@ int RkISP2CameraData::loadIPA()
  	return 0;
  }
  
@@ -319,7 +319,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  void RkISP2CameraData::vicapBufferReady(FrameBuffer *buffer)
-@@ -439,6 +566,22 @@ void RkISP2CameraData::rawrdBufferReady(
+@@ -440,6 +567,22 @@ void RkISP2CameraData::rawrdBufferReady(
  	video_->queueBuffer(buffer);
  }
  
@@ -342,7 +342,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  void RkISP2CameraData::ispBufferReady(FrameBuffer *buffer)
  {
  	Request *request = buffer->request();
-@@ -475,8 +618,9 @@ void RkISP2CameraData::statBufferReady(F
+@@ -476,8 +619,9 @@ void RkISP2CameraData::statBufferReady(F
  	if (buffer->metadata().status == FrameMetadata::FrameCancelled)
  		return;
  
@@ -354,7 +354,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	stat_->queueBuffer(buffer);
  }
-@@ -502,7 +646,7 @@ void RkISP2CameraData::paramsComputed(un
+@@ -503,7 +647,7 @@ void RkISP2CameraData::paramsComputed(un
  void RkISP2CameraData::setSensorControls(unsigned int frame,
  					 const ControlList &sensorControls)
  {
@@ -363,7 +363,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  void RkISP2CameraData::metadataReady(const ControlList &metadata)
-@@ -566,6 +710,7 @@ CameraConfiguration::Status RkISP2Camera
+@@ -567,6 +711,7 @@ CameraConfiguration::Status RkISP2Camera
  	const CameraSensor *sensor = data_->sensor_;
  	std::vector<unsigned int> mbusCodes;
  	Status status;
@@ -371,7 +371,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	if (config_.empty())
  		return Invalid;
-@@ -661,12 +806,49 @@ CameraConfiguration::Status RkISP2Camera
+@@ -662,12 +807,49 @@ CameraConfiguration::Status RkISP2Camera
  		cfg.size = ispMaxSize;
  		status = Adjusted;
  	}
@@ -423,7 +423,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	if (ret)
  		return Invalid;
  
-@@ -834,6 +1016,9 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -835,6 +1017,9 @@ int PipelineHandlerRkISP2::configure(Cam
  		return 0;
  	}
  
@@ -433,7 +433,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	/*
  	 * The ISP takes its input from the raw readback node only while the
  	 * link is enabled; the in-kernel VICAP binding feeds it otherwise.
-@@ -896,6 +1081,81 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -897,6 +1082,81 @@ int PipelineHandlerRkISP2::configure(Cam
  	cfg.setStream(&data->stream_);
  	cfg.stride = outputFormat.planes[0].bpl;
  
@@ -515,7 +515,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	V4L2DeviceFormat paramFormat;
  	paramFormat.fourcc = V4L2PixelFormat(V4L2_META_FMT_RKISP2_PARAMS);
  	ret = param_->setFormat(&paramFormat);
-@@ -944,9 +1204,133 @@ int PipelineHandlerRkISP2::exportFrameBu
+@@ -945,9 +1205,133 @@ int PipelineHandlerRkISP2::exportFrameBu
  	if (!data->usingIsp_ || data->isRaw_)
  		return data->video_->exportBuffers(count, buffers);
  
@@ -649,7 +649,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int PipelineHandlerRkISP2::start(Camera *camera,
  				 const ControlList *controls)
  {
-@@ -956,7 +1340,11 @@ int PipelineHandlerRkISP2::start(Camera
+@@ -957,7 +1341,11 @@ int PipelineHandlerRkISP2::start(Camera
  	utils::ScopeExitActions actions;
  	int ret;
  
@@ -661,7 +661,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	LOG(RkISP2, Debug) << (useMP ? "Using" : "Not using") << " main path";
  
-@@ -1078,6 +1466,11 @@ void PipelineHandlerRkISP2::stopDevice(C
+@@ -1079,6 +1467,11 @@ void PipelineHandlerRkISP2::stopDevice(C
  	RkISP2CameraData *data = cameraData(camera);
  	bool useMP = data->usingIsp_ && !data->isRaw_;
  
@@ -673,7 +673,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	/*
  	 * Stop the main path while the readback still feeds the ISP, so that
  	 * the ISP stops at a frame boundary. The capture node is stopped
-@@ -1133,12 +1526,27 @@ int PipelineHandlerRkISP2::queueRequestD
+@@ -1134,12 +1527,27 @@ int PipelineHandlerRkISP2::queueRequestD
  	data->frame_ += correction;
  	data->syncHelper_.pushCorrection(correction);
  
@@ -703,7 +703,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	return data->mainPath_->queueBuffer(buffer);
  }
  
-@@ -1165,7 +1573,8 @@ bool PipelineHandlerRkISP2::createCamera
+@@ -1166,7 +1574,8 @@ bool PipelineHandlerRkISP2::createCamera
  	std::unique_ptr<RkISP2CameraData> data =
  		std::make_unique<RkISP2CameraData>(this, media_.get());
  	if (data->init(usingIsp, sensor_.get(), video_.get(), rawrd_.get(),
@@ -713,7 +713,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		LOG(RkISP2, Error) << "Failed to initialize data";
  		return false;
  	}
-@@ -1362,6 +1771,36 @@ bool PipelineHandlerRkISP2::match(Device
+@@ -1363,6 +1772,36 @@ bool PipelineHandlerRkISP2::match(Device
  		return false;
  	}
  
@@ -750,7 +750,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	return createCamera(true);
  }
  
-@@ -1380,12 +1819,15 @@ int PipelineHandlerRkISP2::allocateBuffe
+@@ -1381,12 +1820,15 @@ int PipelineHandlerRkISP2::allocateBuffe
  	RkISP2CameraData *data = cameraData(camera);
  	unsigned int ipaBufferId = 1;
  	utils::ScopeExitActions actions;
@@ -770,7 +770,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	ret = data->stat_->allocateBuffers(kRkISP2MinBufferCount, &data->statBuffers_);
  	if (ret < 0)
-@@ -1399,6 +1841,15 @@ int PipelineHandlerRkISP2::allocateBuffe
+@@ -1400,6 +1842,15 @@ int PipelineHandlerRkISP2::allocateBuffe
  
  	actions += [&]() { data->paramQueue_->releaseBuffers(); };
  
@@ -785,8 +785,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +
  	auto pushBuffers = [&](const std::vector<std::unique_ptr<FrameBuffer>> &buffers) {
  		for (const std::unique_ptr<FrameBuffer> &buffer : buffers) {
- 			Span<const FrameBuffer::Plane> planes = buffer->planes();
-@@ -1412,6 +1863,7 @@ int PipelineHandlerRkISP2::allocateBuffe
+ 			std::span<const FrameBuffer::Plane> planes = buffer->planes();
+@@ -1413,6 +1864,7 @@ int PipelineHandlerRkISP2::allocateBuffe
  
  	pushBuffers(data->paramQueue_->buffers());
  	pushBuffers(data->statBuffers_);
@@ -794,7 +794,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	data->ipa_->mapBuffers(data->ipaBuffers_);
  
-@@ -1432,6 +1884,11 @@ int PipelineHandlerRkISP2::freeBuffers(C
+@@ -1433,6 +1885,11 @@ int PipelineHandlerRkISP2::freeBuffers(C
  
  	data->paramQueue_->releaseBuffers();
  

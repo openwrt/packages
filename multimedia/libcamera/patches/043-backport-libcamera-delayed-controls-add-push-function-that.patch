@@ -20,7 +20,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
 
 --- a/include/libcamera/internal/delayed_controls.h
 +++ b/include/libcamera/internal/delayed_controls.h
-@@ -32,6 +32,7 @@ public:
+@@ -33,6 +33,7 @@ public:
  	void reset();
  
  	bool push(const ControlList &controls);

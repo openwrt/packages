@@ -21,7 +21,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -1728,13 +1728,13 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+@@ -1729,13 +1729,13 @@ void PipelineHandlerRkISP2::stopIspp(Cam
  		data->isppScale_->streamOff();
  	data->isppMain_->streamOff();
  	data->isp_->setFrameStartEnabled(false);
@@ -36,7 +36,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->stat_->releaseBuffers();
  
  	data->isppParam_->streamOff();
-@@ -1905,6 +1905,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+@@ -1906,6 +1906,7 @@ void PipelineHandlerRkISP2::stopDevice(C
  		return;
  	}
  
@@ -44,7 +44,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->ipa_->stop();
  
  	data->rawrd_->streamOff();
-@@ -1913,7 +1914,6 @@ void PipelineHandlerRkISP2::stopDevice(C
+@@ -1914,7 +1915,6 @@ void PipelineHandlerRkISP2::stopDevice(C
  	data->rawrd_->releaseBuffers();
  	data->mainPath_->releaseBuffers();
  

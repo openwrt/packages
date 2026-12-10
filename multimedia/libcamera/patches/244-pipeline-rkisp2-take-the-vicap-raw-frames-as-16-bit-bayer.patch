@@ -20,7 +20,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -25,6 +25,7 @@
+@@ -26,6 +26,7 @@
  #include <libcamera/ipa/rkisp2_ipa_interface.h>
  #include <libcamera/ipa/rkisp2_ipa_proxy.h>
  
@@ -28,7 +28,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  #include "libcamera/internal/buffer_queue.h"
  #include "libcamera/internal/camera.h"
  #include "libcamera/internal/camera_manager.h"
-@@ -76,6 +77,48 @@ const std::map<PixelFormat, uint32_t> ra
+@@ -77,6 +78,48 @@ const std::map<PixelFormat, uint32_t> ra
  
  LOG_DEFINE_CATEGORY(RkISP2)
  
@@ -77,7 +77,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  static V4L2PixelFormat mainPathFormat(V4L2VideoDevice *video,
  				      const PixelFormat &pixelFormat)
  {
-@@ -452,10 +495,10 @@ PixelFormat RkISP2CameraData::getSensorF
+@@ -453,10 +496,10 @@ PixelFormat RkISP2CameraData::getSensorF
  	const auto &ret = std::find_if(rawFormats.begin(), rawFormats.end(),
  				       [format](const auto &value) { return value.second == format.code; });
  	if (ret != rawFormats.end())
@@ -90,7 +90,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  PipelineHandlerRkISP2 *RkISP2CameraData::pipe()
-@@ -928,12 +971,21 @@ CameraConfiguration::Status RkISP2Camera
+@@ -929,12 +972,21 @@ CameraConfiguration::Status RkISP2Camera
  	const Size &maxSize = usingIsp ? ispMaxSize : vicapMaxSize;
  
  	if (!usingIsp) {
@@ -115,7 +115,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		auto sizes = sensor->sizes(mbusCode);
  
  		Size bestSize;
-@@ -1154,9 +1206,8 @@ PipelineHandlerRkISP2::generateConfigura
+@@ -1155,9 +1207,8 @@ PipelineHandlerRkISP2::generateConfigura
  	std::transform(formatToMediaBus.begin(), formatToMediaBus.end(),
  		       std::inserter(streamFormats, streamFormats.end()),
  		       makeStream);
@@ -127,7 +127,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	StreamFormats formats(streamFormats);
  	StreamConfiguration cfg(formats);
-@@ -1273,8 +1324,14 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -1274,8 +1325,14 @@ int PipelineHandlerRkISP2::configure(Cam
  	 * \todo Figure out if these should go in the pipeline handler
  	 * or camera data
  	 */

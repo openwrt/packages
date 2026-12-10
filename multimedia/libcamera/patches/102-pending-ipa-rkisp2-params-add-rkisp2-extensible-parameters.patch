@@ -56,7 +56,7 @@ Changes in v2:
 +
 --- /dev/null
 +++ b/src/ipa/rkisp2/params.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,86 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Ideas On Board
@@ -66,6 +66,7 @@ Changes in v2:
 +
 +#pragma once
 +
++#include <span>
 +#include <stdint.h>
 +
 +#include <linux/media/rockchip/rkisp2-config.h>
@@ -133,7 +134,7 @@ Changes in v2:
 +class RkISP2Params : public V4L2Params<details::param_traits>
 +{
 +public:
-+	RkISP2Params(Span<uint8_t> data)
++	RkISP2Params(std::span<uint8_t> data)
 +		: V4L2Params(data, V4L2_ISP_VERSION_V1)
 +	{
 +	}

@@ -340,7 +340,7 @@ Assisted-by: LLM
  struct IPAHwSettings {
  	unsigned int numAeCells;
  	unsigned int numHistogramBins;
-@@ -109,6 +114,15 @@ struct IPAActiveState {
+@@ -83,6 +88,15 @@ struct IPAActiveState {
  	ipa::ccm::ActiveState ccm;
  
  	struct {
@@ -356,7 +356,7 @@ Assisted-by: LLM
  		double lux;
  	} lux;
  
-@@ -168,6 +182,16 @@ struct IPAFrameContext : public FrameCon
+@@ -124,6 +138,16 @@ struct IPAFrameContext : public FrameCon
  	ipa::ccm::FrameContext ccm;
  
  	struct {
@@ -375,7 +375,7 @@ Assisted-by: LLM
  
 --- a/src/ipa/rkisp2/params.h
 +++ b/src/ipa/rkisp2/params.h
-@@ -33,6 +33,7 @@ enum class RkISP2ParamsBlocks : uint16_t
+@@ -34,6 +34,7 @@ enum class RkISP2ParamsBlocks : uint16_t
  	HistBig2,
  	AwbMeas,
  	Dpcc,
@@ -383,7 +383,7 @@ Assisted-by: LLM
  };
  
  namespace details {
-@@ -63,6 +64,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig1
+@@ -64,6 +65,7 @@ RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig1
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(HistBig2,	hist_big,	HIST_BIG2);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(AwbMeas,	awb_meas,	AWB_MEAS);
  RkISP2_DEFINE_PARAMS_BLOCK_TYPE(Dpcc,		dpcc,		DPCC);

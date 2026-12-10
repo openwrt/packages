@@ -19,7 +19,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -673,8 +673,23 @@ PipelineHandlerRkISP2::generateConfigura
+@@ -674,8 +674,23 @@ PipelineHandlerRkISP2::generateConfigura
  	bool isRaw = !data->usingIsp_ || role == StreamRole::Raw;
  	Size maxSize = isRaw ? vicapMaxSize : ispMaxSize;
  

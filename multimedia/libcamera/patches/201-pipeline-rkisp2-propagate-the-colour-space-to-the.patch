@@ -21,7 +21,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -519,11 +519,13 @@ CameraConfiguration::Status RkISP2Camera
+@@ -520,11 +520,13 @@ CameraConfiguration::Status RkISP2Camera
  {
  	const CameraSensor *sensor = data_->sensor_;
  	std::vector<unsigned int> mbusCodes;
@@ -36,7 +36,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	/*
  	 * Make sure that if a sensor configuration has been requested it
  	 * is valid.
-@@ -779,6 +781,7 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -780,6 +782,7 @@ int PipelineHandlerRkISP2::configure(Cam
  
  	format.code = formatToMediaBus.at(cfg.pixelFormat);
  	format.size = cfg.size;
@@ -44,7 +44,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	LOG(RkISP2, Debug) << "Configuring ISP output with: " << format;
  	ret = isp_->setFormat(5, &format);
  	if (ret)
-@@ -787,6 +790,7 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -788,6 +791,7 @@ int PipelineHandlerRkISP2::configure(Cam
  	V4L2DeviceFormat outputFormat;
  	outputFormat.fourcc = mainPath_->toV4L2PixelFormat(cfg.pixelFormat);
  	outputFormat.size = cfg.size;
@@ -52,7 +52,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	LOG(RkISP2, Debug) << "Configuring main path with: " << outputFormat;
  	ret = mainPath_->setFormat(&outputFormat);
-@@ -800,6 +804,12 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -801,6 +805,12 @@ int PipelineHandlerRkISP2::configure(Cam
  		return -EINVAL;
  	}
  

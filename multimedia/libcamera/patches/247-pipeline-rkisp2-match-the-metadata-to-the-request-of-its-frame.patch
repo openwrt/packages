@@ -38,7 +38,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  };
 --- a/src/ipa/rkisp2/rkisp2.cpp
 +++ b/src/ipa/rkisp2/rkisp2.cpp
-@@ -371,7 +371,7 @@ void IPARkISP2::processStats(const uint3
+@@ -357,7 +357,7 @@ void IPARkISP2::processStats(const uint3
  	for (const auto &algo : algorithms())
  		algo->process(context_, frame, frameContext, &stats, metadata);
  
@@ -49,7 +49,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  void IPARkISP2::setControls(unsigned int frame, const IPAFrameContext &frameContext)
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -154,19 +154,9 @@ static unsigned int mainPathPlanes(const
+@@ -155,19 +155,9 @@ static unsigned int mainPathPlanes(const
  class PipelineHandlerRkISP2;
  
  struct RkISP2FrameInfo {
@@ -72,7 +72,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  };
  
  struct RkISP2RequestInfo {
-@@ -206,8 +196,11 @@ public:
+@@ -207,8 +197,11 @@ public:
  	int primeIsppParamBuffer(FrameBuffer *buffer);
  	int primeFecMesh(const ControlList *controls);
  
@@ -86,7 +86,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	void vicapBufferReady(FrameBuffer *buffer);
  	void rawrdBufferReady(FrameBuffer *buffer);
-@@ -221,7 +214,7 @@ public:
+@@ -222,7 +215,7 @@ public:
  	void paramsComputed(unsigned int frame, unsigned int bufferId, unsigned int bytesused);
  	void isppParamsComputed(unsigned int frame, unsigned int bufferId, unsigned int bytesused);
  	void setSensorControls(unsigned int frame, const ControlList &sensorControls);
@@ -95,7 +95,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	void fecMeshChanged();
  	void fecMeshComputed(unsigned int bufferId, unsigned int bytesused);
  
-@@ -250,15 +243,12 @@ public:
+@@ -251,15 +244,12 @@ public:
  	std::unique_ptr<DelayedControls> delayedCtrls_;
  
  	/*
@@ -116,7 +116,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  	/*
  	 * This is for tracking sequence numbers of requests for synchronizing
-@@ -775,6 +765,7 @@ void RkISP2CameraData::ispBufferReady(Fr
+@@ -776,6 +766,7 @@ void RkISP2CameraData::ispBufferReady(Fr
  
  	if (buffer->metadata().status == FrameMetadata::FrameCancelled) {
  		syncHelper_.cancelFrame();
@@ -124,7 +124,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		pipe()->completeBuffer(request, buffer);
  		if (!request->_d()->hasPendingBuffers())
  			pipe()->completeRequest(request);
-@@ -801,7 +792,7 @@ void RkISP2CameraData::ispBufferReady(Fr
+@@ -802,7 +793,7 @@ void RkISP2CameraData::ispBufferReady(Fr
  	if (request->_d()->hasPendingBuffers())
  		return;
  
@@ -133,7 +133,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  void RkISP2CameraData::isppScaleBufferReady(FrameBuffer *buffer)
-@@ -813,11 +804,12 @@ void RkISP2CameraData::isppScaleBufferRe
+@@ -814,11 +805,12 @@ void RkISP2CameraData::isppScaleBufferRe
  		return;
  
  	if (buffer->metadata().status == FrameMetadata::FrameCancelled) {
@@ -147,7 +147,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  void RkISP2CameraData::statBufferReady(FrameBuffer *buffer)
-@@ -864,55 +856,76 @@ void RkISP2CameraData::setSensorControls
+@@ -865,55 +857,76 @@ void RkISP2CameraData::setSensorControls
  	delayedCtrls_->push(frame + ispBase_, sensorControls);
  }
  
@@ -258,7 +258,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  }
  
  RkISP2CameraConfiguration::RkISP2CameraConfiguration(const RkISP2CameraData *data)
-@@ -1728,6 +1741,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
+@@ -1729,6 +1742,7 @@ void PipelineHandlerRkISP2::stopIspp(Cam
  	}
  	data->param_->streamOff();
  
@@ -266,7 +266,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->statBuffers_.clear();
  	freeBuffers(camera);
  }
-@@ -1901,6 +1915,7 @@ void PipelineHandlerRkISP2::stopDevice(C
+@@ -1902,6 +1916,7 @@ void PipelineHandlerRkISP2::stopDevice(C
  
  	data->param_->streamOff();
  
@@ -274,7 +274,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	data->internalBuffers_.clear();
  	data->statBuffers_.clear();
  	freeBuffers(camera);
-@@ -1941,14 +1956,13 @@ int PipelineHandlerRkISP2::queueRequestD
+@@ -1942,14 +1957,13 @@ int PipelineHandlerRkISP2::queueRequestD
  
  	data->pendingCompleteRequests_.push_back({ request, data->frame_, true });
  
@@ -294,7 +294,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  		FrameBuffer *scaleBuffer = request->findBuffer(&data->scaleStream_);
  
  		if (scaleBuffer) {
-@@ -1958,7 +1972,16 @@ int PipelineHandlerRkISP2::queueRequestD
+@@ -1959,7 +1973,16 @@ int PipelineHandlerRkISP2::queueRequestD
  		}
  	}
  

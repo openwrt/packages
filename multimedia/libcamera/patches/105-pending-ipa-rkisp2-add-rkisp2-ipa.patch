@@ -23,10 +23,10 @@ Changes in v2:
  src/ipa/meson.build                   |   1 +
  src/ipa/rkisp2/algorithms/meson.build |   5 +
  src/ipa/rkisp2/algorithms/module.h    |  29 ++
- src/ipa/rkisp2/ipa_context.h          | 211 ++++++++++++
+ src/ipa/rkisp2/ipa_context.h          | 169 ++++++++++++
  src/ipa/rkisp2/meson.build            |  29 ++
- src/ipa/rkisp2/rkisp2.cpp             | 440 ++++++++++++++++++++++++++
- 7 files changed, 716 insertions(+), 1 deletion(-)
+ src/ipa/rkisp2/rkisp2.cpp             | 426 ++++++++++++++++++++++++++
+ 7 files changed, 660 insertions(+), 1 deletion(-)
  create mode 100644 src/ipa/rkisp2/algorithms/meson.build
  create mode 100644 src/ipa/rkisp2/algorithms/module.h
  create mode 100644 src/ipa/rkisp2/ipa_context.h
@@ -96,7 +96,7 @@ Changes in v2:
 +} /* namespace libcamera*/
 --- /dev/null
 +++ b/src/ipa/rkisp2/ipa_context.h
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,169 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Ideas on Board Oy.
@@ -123,7 +123,7 @@ Changes in v2:
 +#include "libcamera/internal/matrix.h"
 +#include "libcamera/internal/vector.h"
 +
-+#include "libipa/agc_mean_luminance.h"
++#include "libipa/agc.h"
 +#include "libipa/awb.h"
 +#include "libipa/camera_sensor_helper.h"
 +#include "libipa/ccm.h"
@@ -150,19 +150,13 @@ Changes in v2:
 +};
 +
 +struct IPASessionConfiguration {
-+	struct {
++	struct Agc : agc::Session {
 +		struct rkisp2_isp_window measureWindow;
-+		struct rkisp2_isp_window measureWindow15;
 +	} agc;
 +
 +	struct RKISP2AwbSession awb;
 +
 +	struct {
-+		utils::Duration minExposureTime;
-+		utils::Duration maxExposureTime;
-+		double minAnalogueGain;
-+		double maxAnalogueGain;
-+
 +		int32_t defVBlank;
 +		utils::Duration lineDuration;
 +		Size size;
@@ -177,27 +171,7 @@ Changes in v2:
 +};
 +
 +struct IPAActiveState {
-+	struct {
-+		struct {
-+			uint32_t exposure;
-+			double gain;
-+		} manual;
-+		struct {
-+			uint32_t exposure;
-+			double gain;
-+			double quantizationGain;
-+			double yTarget;
-+		} automatic;
-+
-+		bool autoExposureEnabled;
-+		bool autoGainEnabled;
-+		double exposureValue;
-+		controls::AeConstraintModeEnum constraintMode;
-+		controls::AeExposureModeEnum exposureMode;
-+		controls::AeMeteringModeEnum meteringMode;
-+		utils::Duration minFrameDuration;
-+		utils::Duration maxFrameDuration;
-+	} agc;
++	agc::ActiveState agc;
 +
 +	ipa::awb::ActiveState awb;
 +
@@ -232,25 +206,7 @@ Changes in v2:
 +};
 +
 +struct IPAFrameContext : public FrameContext {
-+	struct {
-+		uint32_t exposure;
-+		double gain;
-+		double exposureValue;
-+		double quantizationGain;
-+		uint32_t vblank;
-+		double yTarget;
-+		bool autoExposureEnabled;
-+		bool autoGainEnabled;
-+		controls::AeConstraintModeEnum constraintMode;
-+		controls::AeExposureModeEnum exposureMode;
-+		controls::AeMeteringModeEnum meteringMode;
-+		utils::Duration minFrameDuration;
-+		utils::Duration maxFrameDuration;
-+		utils::Duration frameDuration;
-+		bool updateMetering;
-+		bool autoExposureModeChange;
-+		bool autoGainModeChange;
-+	} agc;
++	agc::FrameContext agc;
 +
 +	ipa::awb::FrameContext awb;
 +
@@ -299,6 +255,8 @@ Changes in v2:
 +
 +	ControlInfoMap::Map ctrlMap;
 +
++	ControlInfoMap sensorControls;
++
 +	DebugMetadata debugMetadata;
 +
 +	/* Interface to the Camera Helper */
@@ -342,7 +300,7 @@ Changes in v2:
 +ipa_names += ipa_name
 --- /dev/null
 +++ b/src/ipa/rkisp2/rkisp2.cpp
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,426 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Ideas on Board Oy.
@@ -464,6 +422,7 @@ Changes in v2:
 +		    ControlInfoMap *ipaControls)
 +{
 +	context_.sensorInfo = sensorInfo;
++	context_.sensorControls = sensorControls;
 +
 +	context_.camHelper = CameraSensorHelperFactoryBase::create(settings.sensorModel);
 +	if (!context_.camHelper) {
@@ -528,6 +487,7 @@ Changes in v2:
 +			 ControlInfoMap *ipaControls)
 +{
 +	sensorControls_ = ipaConfig.sensorControls;
++	context_.sensorControls = ipaConfig.sensorControls;
 +
 +	const auto itExp = sensorControls_.find(V4L2_CID_EXPOSURE);
 +	int32_t minExposure = itExp->second.min().get<int32_t>();
@@ -554,22 +514,6 @@ Changes in v2:
 +
 +	/* Update the camera controls using the new sensor settings. */
 +	updateControls(info, sensorControls_, ipaControls);
-+
-+	/*
-+	 * When the AGC computes the new exposure values for a frame, it needs
-+	 * to know the limits for exposure time and analogue gain. As it depends
-+	 * on the sensor, update it with the controls.
-+	 *
-+	 * \todo take VBLANK into account for maximum exposure time
-+	 */
-+	context_.configuration.sensor.minExposureTime =
-+		minExposure * context_.configuration.sensor.lineDuration;
-+	context_.configuration.sensor.maxExposureTime =
-+		maxExposure * context_.configuration.sensor.lineDuration;
-+	context_.configuration.sensor.minAnalogueGain =
-+		context_.camHelper->gain(minGain);
-+	context_.configuration.sensor.maxAnalogueGain =
-+		context_.camHelper->gain(maxGain);
 +
 +	context_.configuration.csm.colorSpaceEncoding = ipaConfig.colorSpaceEncoding;
 +	context_.configuration.csm.colorSpaceRange = ipaConfig.colorSpaceRange;

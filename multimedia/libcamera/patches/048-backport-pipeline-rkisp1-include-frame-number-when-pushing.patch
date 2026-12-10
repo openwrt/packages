@@ -15,7 +15,7 @@ Reviewed-by: Paul Elder <paul.elder@ideasonboard.com>
 
 --- a/src/libcamera/pipeline/rkisp1/rkisp1.cpp
 +++ b/src/libcamera/pipeline/rkisp1/rkisp1.cpp
-@@ -500,10 +500,10 @@ void RkISP1CameraData::paramsComputed(un
+@@ -501,10 +501,10 @@ void RkISP1CameraData::paramsComputed(un
  		selfPath_->queueBuffer(info->selfPathBuffer);
  }
  

@@ -93,7 +93,7 @@ Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
  
 --- a/src/libcamera/pipeline/rkisp1/rkisp1.cpp
 +++ b/src/libcamera/pipeline/rkisp1/rkisp1.cpp
-@@ -1525,7 +1525,8 @@ void PipelineHandlerRkISP1::frameStart(u
+@@ -1513,7 +1513,8 @@ void PipelineHandlerRkISP1::frameStart(u
  		return;
  
  	RkISP1CameraData *data = cameraData(activeCamera_);

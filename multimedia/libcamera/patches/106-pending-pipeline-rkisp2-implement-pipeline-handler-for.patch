@@ -81,7 +81,7 @@ Changes in v2:
 +])
 --- /dev/null
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -0,0 +1,1293 @@
+@@ -0,0 +1,1294 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Copyright (C) 2026, Ideas on Board Oy.
@@ -93,6 +93,7 @@ Changes in v2:
 +#include <deque>
 +#include <memory>
 +#include <set>
++#include <span>
 +#include <vector>
 +
 +#include <libcamera/base/log.h>
@@ -303,7 +304,7 @@ Changes in v2:
 +
 +	std::unique_ptr<CameraConfiguration>
 +	generateConfiguration(Camera *camera,
-+			      Span<const StreamRole> roles) override;
++			      std::span<const StreamRole> roles) override;
 +
 +	int configure(Camera *camera, CameraConfiguration *config) override;
 +
@@ -738,7 +739,7 @@ Changes in v2:
 +
 +std::unique_ptr<CameraConfiguration>
 +PipelineHandlerRkISP2::generateConfiguration(Camera *camera,
-+					     Span<const StreamRole> roles)
++					     std::span<const StreamRole> roles)
 +{
 +	RkISP2CameraData *data = cameraData(camera);
 +	auto config = std::make_unique<RkISP2CameraConfiguration>(data);
@@ -1338,7 +1339,7 @@ Changes in v2:
 +
 +	auto pushBuffers = [&](const std::vector<std::unique_ptr<FrameBuffer>> &buffers) {
 +		for (const std::unique_ptr<FrameBuffer> &buffer : buffers) {
-+			Span<const FrameBuffer::Plane> planes = buffer->planes();
++			std::span<const FrameBuffer::Plane> planes = buffer->planes();
 +
 +			buffer->setCookie(ipaBufferId++);
 +			data->ipaBuffers_.emplace_back(buffer->cookie(),

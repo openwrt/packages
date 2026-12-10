@@ -14,7 +14,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/libcamera/pipeline/rkisp2/rkisp2.cpp
 +++ b/src/libcamera/pipeline/rkisp2/rkisp2.cpp
-@@ -664,11 +664,19 @@ CameraConfiguration::Status RkISP2Camera
+@@ -665,11 +665,19 @@ CameraConfiguration::Status RkISP2Camera
  	V4L2DeviceFormat format;
  	format.fourcc = data_->video_->toV4L2PixelFormat(cfg.pixelFormat);
  	format.size = cfg.size;
@@ -34,7 +34,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	cfg.bufferCount = kRkISP2StreamBufferCount;
  
  	std::transform(rawFormats.begin(), rawFormats.end(),
-@@ -865,6 +873,7 @@ int PipelineHandlerRkISP2::configure(Cam
+@@ -866,6 +874,7 @@ int PipelineHandlerRkISP2::configure(Cam
  	outputFormat.fourcc = mainPathFormat(mainPath_.get(), cfg.pixelFormat);
  	outputFormat.size = cfg.size;
  	outputFormat.colorSpace = cfg.colorSpace;

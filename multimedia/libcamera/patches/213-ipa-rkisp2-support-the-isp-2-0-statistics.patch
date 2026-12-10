@@ -109,7 +109,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  	struct v4l2_isp_params_block_header header;
 --- a/src/ipa/rkisp2/algorithms/agc.cpp
 +++ b/src/ipa/rkisp2/algorithms/agc.cpp
-@@ -273,13 +273,14 @@ void Agc::prepare(IPAContext &context, [
+@@ -123,13 +123,14 @@ void Agc::prepare(IPAContext &context, [
  
  	hstConfig->window_num = 0;
  	/* \todo choose this based on the bitdepth */
@@ -126,7 +126,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +	hstConfig->coeffs.g = 0x86;
  	hstConfig->coeffs.b = 0x0d;
  
- 	hstConfig->meas_window = context.configuration.agc.measureWindow15;
+ 	hstConfig->meas_window = context.configuration.agc.measureWindow;
 --- a/src/ipa/rkisp2/algorithms/awb.cpp
 +++ b/src/ipa/rkisp2/algorithms/awb.cpp
 @@ -74,6 +74,15 @@ private:
@@ -224,7 +224,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  } /* namespace ipa::rkisp2::algorithms */
 --- a/src/ipa/rkisp2/stats.h
 +++ b/src/ipa/rkisp2/stats.h
-@@ -25,6 +25,7 @@ enum class RkISP2StatsBlocks : uint16_t
+@@ -26,6 +26,7 @@ enum class RkISP2StatsBlocks : uint16_t
  	HistBig1,
  	HistBig2,
  	Awb,
@@ -232,7 +232,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  };
  
  template<RkISP2StatsBlocks B>
-@@ -45,6 +46,7 @@ RKISP2_DEFINE_STATS_BLOCK_TYPE(HistBig0,
+@@ -46,6 +47,7 @@ RKISP2_DEFINE_STATS_BLOCK_TYPE(HistBig0,
  RKISP2_DEFINE_STATS_BLOCK_TYPE(HistBig1,	hist,		HIST_BIG1);
  RKISP2_DEFINE_STATS_BLOCK_TYPE(HistBig2,	hist,		HIST_BIG2);
  RKISP2_DEFINE_STATS_BLOCK_TYPE(Awb,		awb,		AWB);

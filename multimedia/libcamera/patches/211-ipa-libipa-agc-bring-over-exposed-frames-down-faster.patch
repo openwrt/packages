@@ -19,7 +19,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/src/ipa/libipa/agc_mean_luminance.cpp
 +++ b/src/ipa/libipa/agc_mean_luminance.cpp
-@@ -39,6 +39,13 @@ namespace ipa {
+@@ -40,6 +40,13 @@ namespace ipa {
  static constexpr uint32_t kNumStartupFrames = 10;
  
  /*
@@ -33,7 +33,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
   * Default relative luminance target
   *
   * This value should be chosen so that when the camera points at a grey target,
-@@ -626,8 +633,8 @@ double AgcMeanLuminance::effectiveYTarge
+@@ -630,8 +637,8 @@ double AgcMeanLuminance::effectiveYTarge
   * \param[in] exposureValue The target exposure from the AGC algorithm
   *
   * The speed of the filter is adaptive, and will produce the target quicker
@@ -44,7 +44,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
   *
   * \return The filtered exposure
   */
-@@ -639,6 +646,9 @@ utils::Duration AgcMeanLuminance::filter
+@@ -643,6 +650,9 @@ utils::Duration AgcMeanLuminance::filter
  	if (frameCount_ < kNumStartupFrames)
  		speed = 1.0;
  
