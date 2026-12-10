@@ -25,6 +25,11 @@ include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
 include ../python3-package.mk
 
+# pip runs these files as scripts by path, so keep them as sources
+PYTHON3_PKG_KEEP_SOURCES:= \
+	pip/__pip-runner__.py \
+	pip/_vendor/pyproject_hooks/_in_process/_in_process.py
+
 define Package/python3-pip
   SECTION:=lang
   CATEGORY:=Languages
