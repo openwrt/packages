@@ -1,0 +1,411 @@
+From 7ae3411d3577d59415521dbad8e03f72918c0426 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Mon, 7 Dec 2026 22:19:52 +0000
+Subject: [PATCH] connectivity plugin: do not depend on yajl
+
+The plugin uses the JSON generator of yajl for the one message it
+attaches to its notification. That message always has the same members
+in the same order, and the name of the interface is the only string in
+it which is not a constant.
+
+Write it with ssnprintf_alloc(), and escape the name of the interface
+as yajl does. The result is the same, byte for byte, and the plugin
+only needs libmnl.
+
+This is for OpenWrt, which no longer packages yajl. collectd itself
+needs a replacement for yajl in all the plugins which use it; in this
+one it was trivial just not to use it.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ Makefile.am        |   5 +-
+ configure.ac       |   6 +-
+ src/connectivity.c | 320 +++++++++++----------------------------------
+ 3 files changed, 84 insertions(+), 247 deletions(-)
+
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -831,9 +831,8 @@ if BUILD_PLUGIN_CONNECTIVITY
+ pkglib_LTLIBRARIES += connectivity.la
+ connectivity_la_SOURCES = src/connectivity.c
+ connectivity_la_CFLAGS = $(AM_CFLAGS) $(BUILD_WITH_LIBMNL_CFLAGS)
+-connectivity_la_CPPFLAGS = $(AM_CPPFLAGS) $(BUILD_WITH_LIBYAJL_CPPFLAGS)
+-connectivity_la_LDFLAGS = $(PLUGIN_LDFLAGS) $(BUILD_WITH_LIBYAJL_LDFLAGS)
+-connectivity_la_LIBADD = $(BUILD_WITH_LIBYAJL_LIBS) $(BUILD_WITH_LIBMNL_LIBS) libignorelist.la
++connectivity_la_LDFLAGS = $(PLUGIN_LDFLAGS)
++connectivity_la_LIBADD = $(BUILD_WITH_LIBMNL_LIBS) libignorelist.la
+ endif
+ 
+ if BUILD_PLUGIN_CONNTRACK
+--- a/configure.ac
++++ b/configure.ac
+@@ -6829,10 +6829,10 @@ if test "x$ac_system" = "xLinux"; then
+     plugin_ovs_events="yes"
+     plugin_ovs_stats="yes"
+     plugin_procevent="yes"
++  fi
+ 
+-    if test "x$with_libmnl" = "xyes"; then
+-      plugin_connectivity="yes"
+-    fi
++  if test "x$with_libmnl" = "xyes"; then
++    plugin_connectivity="yes"
+   fi
+ 
+   if test "x$have_pci_regs_h" = "xyes"; then
+--- a/src/connectivity.c
++++ b/src/connectivity.c
+@@ -46,15 +46,6 @@
+ #include <linux/netlink.h>
+ #include <linux/rtnetlink.h>
+ 
+-#include <yajl/yajl_common.h>
+-#include <yajl/yajl_gen.h>
+-#if HAVE_YAJL_YAJL_VERSION_H
+-#include <yajl/yajl_version.h>
+-#endif
+-#if defined(YAJL_MAJOR) && (YAJL_MAJOR > 1)
+-#define HAVE_YAJL_V2 1
+-#endif
+-
+ #define MYPROTO NETLINK_ROUTE
+ 
+ #define LINK_STATE_DOWN 0
+@@ -148,249 +139,96 @@ static int config_keys_num = STATIC_ARRA
+  * Private functions
+  */
+ 
++/* Writes "str" to "buf" with the characters escaped which a JSON string
++ * cannot hold as they are. Returns -1 if it does not fit. */
++static int json_escape_string(char *buf, size_t size, const char *str) {
++  size_t pos = 0;
++
++  for (const unsigned char *c = (const unsigned char *)str; *c != 0; c++) {
++    char esc[8];
++
++    if ((*c == '"') || (*c == '\\'))
++      ssnprintf(esc, sizeof(esc), "\\%c", *c);
++    else if (*c == '\b')
++      sstrncpy(esc, "\\b", sizeof(esc));
++    else if (*c == '\f')
++      sstrncpy(esc, "\\f", sizeof(esc));
++    else if (*c == '\n')
++      sstrncpy(esc, "\\n", sizeof(esc));
++    else if (*c == '\r')
++      sstrncpy(esc, "\\r", sizeof(esc));
++    else if (*c == '\t')
++      sstrncpy(esc, "\\t", sizeof(esc));
++    else if (*c < 0x20)
++      ssnprintf(esc, sizeof(esc), "\\u%04X", (unsigned int)*c);
++    else
++      ssnprintf(esc, sizeof(esc), "%c", *c);
++
++    size_t len = strlen(esc);
++    if ((pos + len) >= size)
++      return -1;
++    memcpy(buf + pos, esc, len);
++    pos += len;
++  }
++
++  if (pos >= size)
++    return -1;
++  buf[pos] = 0;
++  return 0;
++}
++
++/* The message always has the same members, in the same order, and the name of
++ * the interface is all that needs escaping, so it is written as it is rather
++ * than with a JSON generator. */
+ static int gen_message_payload(int state, int old_state, const char *interface,
+                                cdtime_t timestamp, char **buf) {
+-  const unsigned char *buf2;
+-  yajl_gen g;
+-  char json_str[DATA_MAX_NAME_LEN];
+-
+-#if !defined(HAVE_YAJL_V2)
+-  yajl_gen_config conf = {0};
+-#endif
+-
+-#if HAVE_YAJL_V2
+-  size_t len;
+-  g = yajl_gen_alloc(NULL);
+-  yajl_gen_config(g, yajl_gen_beautify, 0);
+-#else
+-  unsigned int len;
+-  g = yajl_gen_alloc(&conf, NULL);
+-#endif
+-
+-  yajl_gen_clear(g);
+-
+-  // *** BEGIN common event header ***
+-
+-  if (yajl_gen_map_open(g) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // domain
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_DOMAIN_FIELD,
+-                      strlen(CONNECTIVITY_DOMAIN_FIELD)) != yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_DOMAIN_VALUE,
+-                      strlen(CONNECTIVITY_DOMAIN_VALUE)) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // eventId
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_EVENT_ID_FIELD,
+-                      strlen(CONNECTIVITY_EVENT_ID_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
++  /* Each character may become "\u00xx". */
++  char ifname[6 * DATA_MAX_NAME_LEN];
+ 
+-  event_id = event_id + 1;
+-  if (snprintf(json_str, sizeof(json_str), "%d", event_id) < 0) {
+-    goto err;
+-  }
+-
+-  if (yajl_gen_number(g, json_str, strlen(json_str)) != yajl_gen_status_ok) {
+-    goto err;
++  if (json_escape_string(ifname, sizeof(ifname), interface) != 0) {
++    ERROR("connectivity plugin: gen_message_payload failed to generate JSON");
++    return -1;
+   }
+ 
+-  // eventName
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_EVENT_NAME_FIELD,
+-                      strlen(CONNECTIVITY_EVENT_NAME_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (snprintf(json_str, sizeof(json_str), "interface %s %s", interface,
+-               (state == 0 ? CONNECTIVITY_EVENT_NAME_DOWN_VALUE
+-                           : CONNECTIVITY_EVENT_NAME_UP_VALUE)) < 0) {
+-    goto err;
+-  }
+-
+-  if (yajl_gen_string(g, (u_char *)json_str, strlen(json_str)) !=
+-      yajl_gen_status_ok) {
+-    goto err;
+-  }
+-
+-  // lastEpochMicrosec
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_LAST_EPOCH_MICROSEC_FIELD,
+-                      strlen(CONNECTIVITY_LAST_EPOCH_MICROSEC_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (snprintf(json_str, sizeof(json_str), "%" PRIu64,
+-               CDTIME_T_TO_US(cdtime())) < 0) {
+-    goto err;
+-  }
+-
+-  if (yajl_gen_number(g, json_str, strlen(json_str)) != yajl_gen_status_ok) {
+-    goto err;
+-  }
+-
+-  // priority
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_PRIORITY_FIELD,
+-                      strlen(CONNECTIVITY_PRIORITY_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_PRIORITY_VALUE,
+-                      strlen(CONNECTIVITY_PRIORITY_VALUE)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // reportingEntityName
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_REPORTING_ENTITY_NAME_FIELD,
+-                      strlen(CONNECTIVITY_REPORTING_ENTITY_NAME_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_REPORTING_ENTITY_NAME_VALUE,
+-                      strlen(CONNECTIVITY_REPORTING_ENTITY_NAME_VALUE)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // sequence
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_SEQUENCE_FIELD,
+-                      strlen(CONNECTIVITY_SEQUENCE_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_number(g, CONNECTIVITY_SEQUENCE_VALUE,
+-                      strlen(CONNECTIVITY_SEQUENCE_VALUE)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // sourceName
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_SOURCE_NAME_FIELD,
+-                      strlen(CONNECTIVITY_SOURCE_NAME_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_string(g, (u_char *)interface, strlen(interface)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // startEpochMicrosec
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_START_EPOCH_MICROSEC_FIELD,
+-                      strlen(CONNECTIVITY_START_EPOCH_MICROSEC_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (snprintf(json_str, sizeof(json_str), "%" PRIu64,
+-               CDTIME_T_TO_US(timestamp)) < 0) {
+-    goto err;
+-  }
+-
+-  if (yajl_gen_number(g, json_str, strlen(json_str)) != yajl_gen_status_ok) {
+-    goto err;
+-  }
+-
+-  // version
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_VERSION_FIELD,
+-                      strlen(CONNECTIVITY_VERSION_FIELD)) != yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_number(g, CONNECTIVITY_VERSION_VALUE,
+-                      strlen(CONNECTIVITY_VERSION_VALUE)) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // *** END common event header ***
+-
+-  // *** BEGIN state change fields ***
+-
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_STATE_CHANGE_FIELDS_FIELD,
+-                      strlen(CONNECTIVITY_STATE_CHANGE_FIELDS_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_map_open(g) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // newState
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_NEW_STATE_FIELD,
+-                      strlen(CONNECTIVITY_NEW_STATE_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  int new_state_len =
+-      (state == 0 ? strlen(CONNECTIVITY_NEW_STATE_FIELD_DOWN_VALUE)
+-                  : strlen(CONNECTIVITY_NEW_STATE_FIELD_UP_VALUE));
+-
+-  if (yajl_gen_string(g,
+-                      (u_char *)(state == 0
+-                                     ? CONNECTIVITY_NEW_STATE_FIELD_DOWN_VALUE
+-                                     : CONNECTIVITY_NEW_STATE_FIELD_UP_VALUE),
+-                      new_state_len) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // oldState
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_OLD_STATE_FIELD,
+-                      strlen(CONNECTIVITY_OLD_STATE_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  int old_state_len =
+-      (old_state == 0 ? strlen(CONNECTIVITY_OLD_STATE_FIELD_DOWN_VALUE)
+-                      : strlen(CONNECTIVITY_OLD_STATE_FIELD_UP_VALUE));
+-
+-  if (yajl_gen_string(g,
+-                      (u_char *)(old_state == 0
+-                                     ? CONNECTIVITY_OLD_STATE_FIELD_DOWN_VALUE
+-                                     : CONNECTIVITY_OLD_STATE_FIELD_UP_VALUE),
+-                      old_state_len) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // stateChangeFieldsVersion
+-  if (yajl_gen_string(g,
+-                      (u_char *)CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_FIELD,
+-                      strlen(CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_number(g, CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_VALUE,
+-                      strlen(CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_VALUE)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // stateInterface
+-  if (yajl_gen_string(g, (u_char *)CONNECTIVITY_STATE_INTERFACE_FIELD,
+-                      strlen(CONNECTIVITY_STATE_INTERFACE_FIELD)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  if (yajl_gen_string(g, (u_char *)interface, strlen(interface)) !=
+-      yajl_gen_status_ok)
+-    goto err;
+-
+-  // close state change and header fields
+-  if (yajl_gen_map_close(g) != yajl_gen_status_ok ||
+-      yajl_gen_map_close(g) != yajl_gen_status_ok)
+-    goto err;
+-
+-  // *** END state change fields ***
+-
+-  if (yajl_gen_get_buf(g, &buf2, &len) != yajl_gen_status_ok)
+-    goto err;
++  event_id = event_id + 1;
+ 
+-  *buf = strdup((char *)buf2);
++  *buf = ssnprintf_alloc(
++      /* common event header */
++      "{\"" CONNECTIVITY_DOMAIN_FIELD "\":\"" CONNECTIVITY_DOMAIN_VALUE "\","
++      "\"" CONNECTIVITY_EVENT_ID_FIELD "\":%d,"
++      "\"" CONNECTIVITY_EVENT_NAME_FIELD "\":\"interface %s %s\","
++      "\"" CONNECTIVITY_LAST_EPOCH_MICROSEC_FIELD "\":%" PRIu64 ","
++      "\"" CONNECTIVITY_PRIORITY_FIELD "\":\"" CONNECTIVITY_PRIORITY_VALUE "\","
++      "\"" CONNECTIVITY_REPORTING_ENTITY_NAME_FIELD
++      "\":\"" CONNECTIVITY_REPORTING_ENTITY_NAME_VALUE "\","
++      "\"" CONNECTIVITY_SEQUENCE_FIELD "\":" CONNECTIVITY_SEQUENCE_VALUE ","
++      "\"" CONNECTIVITY_SOURCE_NAME_FIELD "\":\"%s\","
++      "\"" CONNECTIVITY_START_EPOCH_MICROSEC_FIELD "\":%" PRIu64 ","
++      "\"" CONNECTIVITY_VERSION_FIELD "\":" CONNECTIVITY_VERSION_VALUE ","
++      /* state change fields */
++      "\"" CONNECTIVITY_STATE_CHANGE_FIELDS_FIELD "\":{"
++      "\"" CONNECTIVITY_NEW_STATE_FIELD "\":\"%s\","
++      "\"" CONNECTIVITY_OLD_STATE_FIELD "\":\"%s\","
++      "\"" CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_FIELD
++      "\":" CONNECTIVITY_STATE_CHANGE_FIELDS_VERSION_VALUE ","
++      "\"" CONNECTIVITY_STATE_INTERFACE_FIELD "\":\"%s\"}}",
++      event_id, ifname,
++      (state == 0) ? CONNECTIVITY_EVENT_NAME_DOWN_VALUE
++                   : CONNECTIVITY_EVENT_NAME_UP_VALUE,
++      (uint64_t)CDTIME_T_TO_US(cdtime()), ifname,
++      (uint64_t)CDTIME_T_TO_US(timestamp),
++      (state == 0) ? CONNECTIVITY_NEW_STATE_FIELD_DOWN_VALUE
++                   : CONNECTIVITY_NEW_STATE_FIELD_UP_VALUE,
++      (old_state == 0) ? CONNECTIVITY_OLD_STATE_FIELD_DOWN_VALUE
++                       : CONNECTIVITY_OLD_STATE_FIELD_UP_VALUE,
++      ifname);
+ 
+   if (*buf == NULL) {
+-    ERROR("connectivity plugin: strdup failed during gen_message_payload: %s",
+-          STRERRNO);
+-    goto err;
++    ERROR("connectivity plugin: gen_message_payload failed to generate JSON");
++    return -1;
+   }
+ 
+-  yajl_gen_free(g);
+-
+   return 0;
+-
+-err:
+-  yajl_gen_free(g);
+-  ERROR("connectivity plugin: gen_message_payload failed to generate JSON");
+-  return -1;
+ }
+ 
+ static interface_list_t *add_interface(const char *interface, int status,
+@@ -639,7 +477,7 @@ static void connectivity_dispatch_notifi
+   plugin_dispatch_notification(&n);
+   plugin_notification_meta_free(n.meta);
+ 
+-  // strdup'd in gen_message_payload
++  // allocated in gen_message_payload
+   if (buf != NULL)
+     sfree(buf);
+ }

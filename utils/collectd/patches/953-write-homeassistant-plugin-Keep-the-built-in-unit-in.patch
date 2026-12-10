@@ -1,0 +1,150 @@
+From 5be3af94e8ba1b566cdb08567353bf09832c94e2 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Mon, 7 Dec 2026 10:27:29 +0000
+Subject: [PATCH] write_homeassistant plugin: Keep the built-in unit in
+ restricted <Type> blocks
+
+A <Type> block only started from what is built in if that was for
+exactly the same "Plugin" and "TypeInstance". So a block for the
+percentages of one plugin, given to set their names, lost the "%" which
+is built in for all percentages.
+
+Start from the most specific built-in entry which applies to all the
+values the block applies to.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+(cherry picked from commit 6769fe201aa7640dfed699f5112f38a4bce3ec80)
+---
+ src/collectd.conf.pod          |  3 ++-
+ src/write_homeassistant.c      | 34 ++++++++++++++++++++-------
+ src/write_homeassistant_test.c | 43 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 70 insertions(+), 10 deletions(-)
+
+--- a/src/collectd.conf.pod
++++ b/src/collectd.conf.pod
+@@ -11234,7 +11234,8 @@ than one with only B<TypeInstance>, and
+ That holds for what is built in as well, so a block for all values of a type
+ does not change the values of one plugin for which a more specific block is
+ built in. Options which are not given in a block keep what is built in for the
+-same B<Plugin> and B<TypeInstance>, if anything.
++values it applies to, so a block for the values of one plugin still has the
++unit which is built in for the type.
+ 
+ =over 4
+ 
+--- a/src/write_homeassistant.c
++++ b/src/write_homeassistant.c
+@@ -1107,6 +1107,26 @@ static int wha_write(data_set_t const *d
+  * Configuration
+  */
+ 
++/* Returns what is built in for the values which a block applies to: the most
++ * specific entry which is not restricted to anything the block is not. */
++static wha_type_t const *wha_builtin_for_block(wha_type_t const *type) {
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(wha_builtin_types); i++) {
++    wha_type_t const *builtin = wha_builtin_types + i;
++
++    if (strcmp(type->type, builtin->type) != 0)
++      continue;
++    if ((builtin->plugin != NULL) &&
++        (wha_strcmp_null(type->plugin, builtin->plugin) != 0))
++      continue;
++    if ((builtin->type_instance != NULL) &&
++        (wha_strcmp_null(type->type_instance, builtin->type_instance) != 0))
++      continue;
++    return builtin;
++  }
++
++  return NULL;
++}
++
+ static int wha_strdup_opt(char **dest, char const *src) {
+   if (src == NULL)
+     return 0;
+@@ -1141,14 +1161,11 @@ static int wha_config_type(wha_conf_t *c
+       status = cf_util_get_string(child, &type.type_instance);
+   }
+ 
+-  /* Options which are not given keep what is built in for the same values. */
+-  for (size_t i = 0;
+-       (status == 0) && (i < STATIC_ARRAY_SIZE(wha_builtin_types)); i++) {
+-    wha_type_t const *builtin = wha_builtin_types + i;
+-
+-    if (wha_type_cmp(&type, builtin) != 0)
+-      continue;
+-
++  /* Options which are not given keep what is built in for these values, e.g.
++   * a block for the percentages of one plugin still has the unit. */
++  wha_type_t const *builtin =
++      (status == 0) ? wha_builtin_for_block(&type) : NULL;
++  if (builtin != NULL) {
+     type.binary = builtin->binary;
+     type.has_accuracy_decimals = builtin->has_accuracy_decimals;
+     type.accuracy_decimals = builtin->accuracy_decimals;
+@@ -1157,7 +1174,6 @@ static int wha_config_type(wha_conf_t *c
+         (wha_strdup_opt(&type.id_format, builtin->id_format) != 0) ||
+         (wha_strdup_opt(&type.name_format, builtin->name_format) != 0))
+       status = ENOMEM;
+-    break;
+   }
+ 
+   for (int i = 0; (status == 0) && (i < ci->children_num); i++) {
+--- a/src/write_homeassistant_test.c
++++ b/src/write_homeassistant_test.c
+@@ -494,6 +494,48 @@ DEF_TEST(builtin_types_sorted) {
+   return 0;
+ }
+ 
++/* What a <Type> block starts from. */
++DEF_TEST(builtin_for_block) {
++  struct {
++    wha_type_t block;
++    char const *unit;
++    char const *device_class;
++  } cases[] = {
++      {{"percent"}, "%", NULL},
++      /* A block for one plugin keeps what is built in for all of them, */
++      {{"percent", .plugin = "cpu"}, "%", NULL},
++      {{"percent", .type_instance = "idle"}, "%", NULL},
++      {{"temperature", .plugin = "sensors", .type_instance = "temp1"},
++       "°C",
++       "temperature"},
++      /* or what is built in for just the values it applies to, */
++      {{"percent", .plugin = "nut", .type_instance = "charge"}, "%", "battery"},
++      /* but not what is built in for only some of them. */
++      {{"percent", .plugin = "nut"}, "%", NULL},
++      {{"percent", .type_instance = "charge"}, "%", NULL},
++      {{"pressure"}, NULL, NULL},
++      {{"pressure", .plugin = "barometer"}, "hPa", "atmospheric_pressure"},
++      {{"gauge", .plugin = "connectivity"}, NULL, NULL},
++  };
++
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(cases); i++) {
++    wha_type_t const *t = wha_builtin_for_block(&cases[i].block);
++    printf("# %zu: %s\n", i, cases[i].block.type);
++    if (cases[i].unit == NULL) {
++      OK(t == NULL);
++      continue;
++    }
++    OK(t != NULL);
++    EXPECT_EQ_STR(cases[i].unit, t->unit);
++    if (cases[i].device_class == NULL)
++      OK(t->device_class == NULL);
++    else
++      EXPECT_EQ_STR(cases[i].device_class, t->device_class);
++  }
++
++  return 0;
++}
++
+ DEF_TEST(formats) {
+   char buf[WHA_PAYLOAD_SIZE];
+ 
+@@ -579,6 +621,7 @@ int main(void) {
+   RUN_TEST(value);
+   RUN_TEST(state_class);
+   RUN_TEST(builtin_types_sorted);
++  RUN_TEST(builtin_for_block);
+   RUN_TEST(formats);
+   RUN_TEST(json_string);
+ 

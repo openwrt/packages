@@ -1,0 +1,1967 @@
+From d1ab53f153844f6fb90ccce59911813c4f6b1205 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sun, 6 Dec 2026 00:30:23 +0000
+Subject: [PATCH] write_homeassistant plugin: Add Home Assistant MQTT discovery
+ output
+
+Getting collectd metrics into Home Assistant today means using the mqtt
+plugin and then describing every topic by hand in the Home Assistant
+configuration: a template to pick the value out of the "time:value"
+payload, and the unit typed in again for each sensor.
+
+Home Assistant's MQTT discovery does away with that for devices which
+announce themselves. Add a write plugin which behaves like one. Each
+host becomes a device and each data source a sensor. A retained config
+message under the discovery prefix gives its name, unique ID, state
+topic, unit and device class, and the values are then published as
+plain numbers to a state topic each.
+
+Units and device classes come from a built-in table of common types,
+which <Type> blocks in the configuration extend or override. The bool
+type, and the link state dispatched by the connectivity plugin, are
+announced as binary sensors. COUNTER and DERIVE values are published as
+rates unless StoreRates is disabled.
+
+A retained availability topic, set to "offline" by a last will, marks
+the sensors unavailable when collectd goes away. Discovery messages are
+sent again after each reconnect, in case the broker lost them.
+
+This is a plugin of its own rather than another Format for the mqtt
+plugin because it needs a background network thread for the reconnect
+handling, where the mqtt plugin runs the network loop from its write
+callback.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+(cherry picked from commit 0f4af371ec0af359be2aa5b57e6d9345922c1006)
+---
+ Makefile.am                    |   16 +
+ README                         |    5 +
+ configure.ac                   |    2 +
+ src/collectd.conf.in           |   26 +
+ src/collectd.conf.pod          |  195 ++++++
+ src/write_homeassistant.c      | 1166 ++++++++++++++++++++++++++++++++
+ src/write_homeassistant_test.c |  445 ++++++++++++
+ 7 files changed, 1855 insertions(+)
+ create mode 100644 src/write_homeassistant.c
+ create mode 100644 src/write_homeassistant_test.c
+
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -2249,6 +2249,22 @@ write_graphite_la_LDFLAGS = $(PLUGIN_LDF
+ write_graphite_la_LIBADD = libformat_graphite.la
+ endif
+ 
++if BUILD_PLUGIN_WRITE_HOMEASSISTANT
++pkglib_LTLIBRARIES += write_homeassistant.la
++write_homeassistant_la_SOURCES = src/write_homeassistant.c
++write_homeassistant_la_CPPFLAGS = $(AM_CPPFLAGS) $(BUILD_WITH_LIBMOSQUITTO_CPPFLAGS)
++write_homeassistant_la_LDFLAGS = $(PLUGIN_LDFLAGS) $(BUILD_WITH_LIBMOSQUITTO_LDFLAGS)
++write_homeassistant_la_LIBADD = $(BUILD_WITH_LIBMOSQUITTO_LIBS) -lm
++
++test_plugin_write_homeassistant_SOURCES = src/write_homeassistant_test.c \
++	src/daemon/configfile.c src/daemon/types_list.c
++test_plugin_write_homeassistant_CPPFLAGS = $(AM_CPPFLAGS) $(BUILD_WITH_LIBMOSQUITTO_CPPFLAGS)
++test_plugin_write_homeassistant_LDFLAGS = $(PLUGIN_LDFLAGS) $(BUILD_WITH_LIBMOSQUITTO_LDFLAGS)
++test_plugin_write_homeassistant_LDADD = liboconfig.la libplugin_mock.la libavltree.la $(BUILD_WITH_LIBMOSQUITTO_LIBS) -lm
++check_PROGRAMS += test_plugin_write_homeassistant
++TESTS += test_plugin_write_homeassistant
++endif
++
+ if BUILD_PLUGIN_WRITE_HTTP
+ pkglib_LTLIBRARIES += write_http.la
+ write_http_la_SOURCES = \
+--- a/README
++++ b/README
+@@ -581,6 +581,11 @@ Features
+       can be configured to avoid logging send errors (especially useful when
+       using UDP).
+ 
++    - write_homeassistant
++      Sends data to an MQTT broker the way a Home Assistant "MQTT discovery"
++      device does: each value is announced as a sensor of the host it belongs
++      to and then published to a topic of its own.
++
+     - write_http
+       Sends the values collected by collectd to a web-server using HTTP POST
+       requests. The transmitted data is either in a form understood by the
+--- a/configure.ac
++++ b/configure.ac
+@@ -7303,6 +7303,7 @@ AC_PLUGIN([vmem],                [$plugi
+ AC_PLUGIN([vserver],             [$plugin_vserver],           [Linux VServer statistics])
+ AC_PLUGIN([wireless],            [$plugin_wireless],          [Wireless statistics])
+ AC_PLUGIN([write_graphite],      [yes],                       [Graphite / Carbon output plugin])
++AC_PLUGIN([write_homeassistant], [$with_libmosquitto],        [Home Assistant MQTT discovery output plugin])
+ AC_PLUGIN([write_http],          [$with_libcurl],             [HTTP output plugin])
+ AC_PLUGIN([write_influxdb_udp],  [yes],                       [Influxdb udp output plugin])
+ AC_PLUGIN([write_kafka],         [$with_librdkafka],          [Kafka output plugin])
+@@ -7754,6 +7755,7 @@ AC_MSG_RESULT([    vmem  . . . . . . . .
+ AC_MSG_RESULT([    vserver . . . . . . . $enable_vserver])
+ AC_MSG_RESULT([    wireless  . . . . . . $enable_wireless])
+ AC_MSG_RESULT([    write_graphite  . . . $enable_write_graphite])
++AC_MSG_RESULT([    write_homeassistant . $enable_write_homeassistant])
+ AC_MSG_RESULT([    write_http  . . . . . $enable_write_http])
+ AC_MSG_RESULT([    write_influxdb_udp. . $enable_write_influxdb_udp])
+ AC_MSG_RESULT([    write_kafka . . . . . $enable_write_kafka])
+--- a/src/collectd.conf.in
++++ b/src/collectd.conf.in
+@@ -232,6 +232,7 @@
+ #@BUILD_PLUGIN_VSERVER_TRUE@LoadPlugin vserver
+ #@BUILD_PLUGIN_WIRELESS_TRUE@LoadPlugin wireless
+ #@BUILD_PLUGIN_WRITE_GRAPHITE_TRUE@LoadPlugin write_graphite
++#@BUILD_PLUGIN_WRITE_HOMEASSISTANT_TRUE@LoadPlugin write_homeassistant
+ #@BUILD_PLUGIN_WRITE_HTTP_TRUE@LoadPlugin write_http
+ #@BUILD_PLUGIN_WRITE_INFLUXDB_UDP_TRUE@LoadPlugin write_influxdb_udp
+ #@BUILD_PLUGIN_WRITE_KAFKA_TRUE@LoadPlugin write_kafka
+@@ -2010,6 +2011,31 @@
+ #  </Node>
+ #</Plugin>
+ 
++#<Plugin write_homeassistant>
++#	<Node "example">
++#		Host "localhost"
++#		Port 1883
++#		ClientId "collectd-ha-localhost"
++#		User "user"
++#		Password "secret"
++#		QoS 0
++#		Prefix "collectd"
++#		DiscoveryPrefix "homeassistant"
++#		StoreRates true
++#		Retain false
++#		CACert "/etc/ssl/ca.crt"
++#		CertificateFile "/etc/ssl/client.crt"
++#		CertificateKeyFile "/etc/ssl/client.pem"
++#		TLSProtocol "tlsv1.2"
++#		CipherSuite "ciphers"
++#		<Type "gauge">
++#			Unit "ppm"
++#			DeviceClass "carbon_dioxide"
++#			Binary false
++#		</Type>
++#	</Node>
++#</Plugin>
++
+ #<Plugin write_http>
+ #	<Node "example">
+ #		URL "http://example.com/collectd-post"
+--- a/src/collectd.conf.pod
++++ b/src/collectd.conf.pod
+@@ -11057,6 +11057,201 @@ doesn't disappear periodically.
+ 
+ =back
+ 
++=head2 Plugin C<write_homeassistant>
++
++The I<write_homeassistant plugin> publishes values to an MQTT broker in the way
++a I<Home Assistant> "MQTT discovery" device does, so that they show up in
++I<Home Assistant> as sensors without any configuration there. It requires the
++I<Mosquitto> client library.
++
++Each host that values are received for becomes a I<device>, and each data
++source of each value list a I<sensor> of that device. The first time a data
++source is seen, and again whenever the connection to the broker has been
++re-established, a retained discovery message describing the sensor is published
++to:
++
++ <DiscoveryPrefix>/sensor/<host>/<plugin>_<type>/config
++
++with the plugin instance, type instance and, for types with more than one data
++source, the name of the data source added where they exist. Characters other
++than letters, digits, C<_> and C<-> are replaced by an underscore there. The
++discovery message contains the name, a unique ID, the state topic, the unit of
++measurement and the device class if known (see B<Type> below), and an
++expiration time of twice the interval, after which I<Home Assistant> considers
++the sensor unavailable if no new value has arrived.
++
++Values of the C<bool> type, and of the types configured so (see B<Type> below),
++are announced as I<binary sensors> instead, below C<binary_sensor> rather than
++C<sensor>, and their state is published as C<1> if the value is not zero and
++C<0> if it is. So is the link state that the I<connectivity plugin> dispatches
++with its B<DispatchValues> option, with the device class C<connectivity> and
++named after the interface:
++
++ <DiscoveryPrefix>/binary_sensor/<host>/connectivity_<interface>/config
++
++The values themselves are published as plain numbers to a state topic each:
++
++ <Prefix>/<host>/<plugin>-<plugin instance>/<type>-<type instance>
++ <Prefix>/<host>/<plugin>-<plugin instance>/<type>-<type instance>/<data source>
++
++The latter form is used for types with more than one data source, for example:
++
++ collectd/example.com/interface-eth0/if_octets/rx
++
++Values that are not a number are not published. The plugin also maintains the
++retained availability topic C<I<Prefix>/I<hostname>/status>, with I<hostname>
++being the name of the host I<collectd> runs on, which holds C<online> while
++I<collectd> is connected and C<offline> otherwise, the latter by means of an
++MQTT I<Last Will> if the connection is lost. All sensors are unavailable while
++I<collectd> is offline.
++
++B<Synopsis:>
++
++ <Plugin write_homeassistant>
++   <Node "example">
++     Host "mqtt.example.com"
++     User "collectd"
++     Password "secret"
++     <Type "gauge">
++       Unit "ppm"
++       DeviceClass "carbon_dioxide"
++     </Type>
++   </Node>
++ </Plugin>
++
++The configuration consists of one or more B<Node> blocks, each of which
++describes a connection to a broker. The plugin registers a write callback
++named C<write_homeassistant/I<name>> for each, where I<name> is the string
++argument given to the B<Node> block. Inside the B<Node> blocks, the following
++options are recognized:
++
++=over 4
++
++=item B<Host> I<Hostname>
++
++Hostname of the MQTT broker to connect to. Defaults to B<localhost>.
++
++=item B<Port> I<Service>
++
++Port number or service name of the MQTT broker to connect to. Defaults to
++B<1883>.
++
++=item B<User> I<UserName>
++
++Username used when authenticating to the MQTT broker.
++
++=item B<Password> I<Password>
++
++Password used when authenticating to the MQTT broker.
++
++=item B<ClientId> I<ClientId>
++
++MQTT client ID to use. Defaults to C<collectd-ha-I<hostname>>. A broker allows
++only one connection per client ID, so it has to differ from the one used by
++the I<mqtt plugin>, if that is in use as well.
++
++=item B<QoS> [B<0>-B<2>]
++
++Sets the I<Quality of Service> of all published messages: at most once (B<0>),
++at least once (B<1>) or exactly once (B<2>). Defaults to B<0>.
++
++=item B<Prefix> I<Prefix>
++
++First path element of the state topics and of the availability topic. Defaults
++to B<collectd>.
++
++=item B<DiscoveryPrefix> I<Prefix>
++
++First path element of the discovery topics. This has to match the discovery
++prefix configured in the MQTT integration of I<Home Assistant>. Defaults to
++B<homeassistant>.
++
++=item B<StoreRates> B<true>|B<false>
++
++Controls whether C<DERIVE> and C<COUNTER> metrics are converted to a I<rate>
++before sending. Defaults to B<true>. Rates and C<GAUGE> values are announced
++with the state class C<measurement>. Calculated rates are rounded to two
++decimal places and announced with a matching suggested display precision. If set to B<false>, the
++counter values are published as they are and announced with the state class
++C<total_increasing>, or C<total> in the case of C<DERIVE>, which may decrease.
++
++=item B<Retain> B<false>|B<true>
++
++Controls whether the MQTT broker will retain (keep a copy of) the last value
++sent to each state topic and deliver it to new subscribers. Defaults to
++B<false>. The discovery messages and the availability topic are always
++retained.
++
++=item B<CACert> I<file>
++
++Path to the PEM-encoded CA certificate file. Setting this option enables TLS
++communication with the MQTT broker, and as such, B<Port> should be the
++TLS-enabled port of the MQTT broker.
++
++=item B<CertificateFile> I<file>
++
++Path to the PEM-encoded certificate file to use as client certificate when
++connecting to the MQTT broker.
++Only valid if B<CACert> and B<CertificateKeyFile> are also set.
++
++=item B<CertificateKeyFile> I<file>
++
++Path to the unencrypted PEM-encoded key file corresponding to
++B<CertificateFile>.
++Only valid if B<CACert> and B<CertificateFile> are also set.
++
++=item B<TLSProtocol> I<protocol>
++
++If configured, this specifies the string protocol version (e.g. C<tlsv1>,
++C<tlsv1.2>) to use for the TLS connection to the broker. If not set a default
++version is used which depends on the version of OpenSSL the Mosquitto library
++was linked against.
++Only valid if B<CACert> is set.
++
++=item B<CipherSuite> I<ciphersuite>
++
++A string describing the ciphers available for use. See L<ciphers(1)> and the
++C<openssl ciphers> utility for more information. If unset, the default ciphers
++will be used.
++Only valid if B<CACert> is set.
++
++=item E<lt>B<Type> I<Name>E<gt>
++
++Sets the unit of measurement and the device class that sensors of the type
++I<Name> (see L<types.db(5)>) are announced with. The plugin knows these for a
++number of common types, such as C<temperature>, C<percent>, C<memory> and
++C<if_octets>, and for some types as they are used by one plugin, e.g. the
++charge of a battery reported by the I<battery> and I<nut> plugins; sensors of
++other types are announced without a unit unless configured here. What is
++configured here applies to all values of the type, whichever plugin they are
++from. For C<DERIVE> and C<COUNTER> types the built-in units describe
++the rate and are therefore only used if B<StoreRates> is enabled, while units
++configured here are used as they are.
++
++=over 4
++
++=item B<Unit> I<Unit>
++
++The unit of measurement, e.g. C<W>.
++
++=item B<DeviceClass> I<Class>
++
++The I<Home Assistant> device class of the sensor, e.g. C<power>. I<Home
++Assistant> only accepts a device class together with a unit that is valid for
++it.
++
++=item B<Binary> B<false>|B<true>
++
++If set to B<true>, C<GAUGE> values of this type are announced as a I<binary
++sensor>, which is on if the value is not zero, rather than as a number. A
++binary sensor has no unit, and B<DeviceClass> is one of those I<Home Assistant>
++knows for binary sensors, e.g. C<problem>. Defaults to B<false>, except for the
++C<bool> type.
++
++=back
++
++=back
++
+ =head2 Plugin C<write_http>
+ 
+ This output plugin submits values to an HTTP server using POST requests and
+--- /dev/null
++++ b/src/write_homeassistant.c
+@@ -0,0 +1,1166 @@
++/**
++ * collectd - src/write_homeassistant.c
++ * Copyright © 2026 David Woodhouse
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ *
++ * Authors:
++ *   David Woodhouse <dwmw2 at infradead.org>
++ **/
++
++/*
++ * Publishes metrics to an MQTT broker in the way a Home Assistant "MQTT
++ * discovery" device does: for each data source a retained "config" message
++ * describing the sensor is published below the discovery prefix, and the
++ * values are then published to a state topic of their own.
++ *
++ * Reference: https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery
++ */
++
++#include "collectd.h"
++
++#include "plugin.h"
++#include "utils/avltree/avltree.h"
++#include "utils/common/common.h"
++#include "utils_cache.h"
++#include "utils_complain.h"
++
++#include <mosquitto.h>
++
++#if LIBMOSQUITTO_MAJOR == 0
++#error "The write_homeassistant plugin requires libmosquitto 1.0 or later."
++#endif
++
++#define WHA_TOPIC_SIZE 1024
++#define WHA_PAYLOAD_SIZE 4096
++#define WHA_DEFAULT_HOST "localhost"
++#define WHA_DEFAULT_PORT 1883
++#define WHA_DEFAULT_TOPIC_PREFIX "collectd"
++#define WHA_DEFAULT_DISCOVERY_PREFIX "homeassistant"
++#define WHA_KEEPALIVE 60
++#define WHA_CONNECT_GRACE 10 /* seconds */
++#define WHA_RATE_PRECISION 2
++#define WHA_PAYLOAD_ONLINE "online"
++#define WHA_PAYLOAD_OFFLINE "offline"
++#define WHA_PAYLOAD_ON "1"
++#define WHA_PAYLOAD_OFF "0"
++#ifndef SSL_VERIFY_PEER
++#define SSL_VERIFY_PEER 1
++#endif
++
++/*
++ * Data types
++ */
++struct wha_type_s {
++  char *type;
++  char *unit;
++  char *device_class;
++  bool binary; /* a gauge which is either zero or not */
++  /* Only in the built-in table: restricts the entry to the values of one
++   * plugin, or to one type instance, where the type alone doesn't tell. */
++  char const *plugin;
++  char const *type_instance;
++};
++typedef struct wha_type_s wha_type_t;
++
++/* What a data source is announced as. */
++enum wha_kind_e {
++  WHA_KIND_SENSOR, /* a number */
++  WHA_KIND_BINARY, /* a binary sensor, on if the value is not zero */
++  WHA_KIND_LINK,   /* the link state reported by the connectivity plugin */
++};
++typedef enum wha_kind_e wha_kind_t;
++
++struct wha_conf_s {
++  char *name;
++
++  struct mosquitto *mosq;
++  bool connected;
++  cdtime_t connect_deadline; /* end of the grace period, zero once over */
++
++  char *host;
++  int port;
++  char *client_id;
++  char *username;
++  char *password;
++  int qos;
++  char *cacertificatefile;
++  char *certificatefile;
++  char *certificatekeyfile;
++  char *tlsprotocol;
++  char *ciphersuite;
++
++  char *topic_prefix;
++  char *discovery_prefix;
++  char *availability_topic;
++  bool store_rates;
++  bool retain;
++
++  /* Per-type overrides from the configuration. */
++  wha_type_t *types;
++  size_t types_num;
++
++  /* Discovery topics which have been published on the current connection. */
++  c_avl_tree_t *announced;
++
++  /* Used by the network thread only. That has no plugin context, which
++   * c_complain() depends on. */
++  bool complained_connect;
++  c_complain_t complaint_publish; /* protected by lock */
++  pthread_mutex_t lock;
++};
++typedef struct wha_conf_s wha_conf_t;
++
++/* Units and device classes for well-known types. For COUNTER and DERIVE data
++ * sources these describe the rate, so they only apply when StoreRates is
++ * enabled. The first entry that matches is used. */
++static const wha_type_t wha_builtin_types[] = {
++    /* Types whose meaning or unit depends on the plugin. The time left that
++     * the apcups plugin reports is in minutes or seconds depending on its
++     * configuration, so that is not listed. */
++    {"charge", "%", "battery", .plugin = "apcups"},
++    {"delay", "s", "duration", .plugin = "ntpd"},
++    {"energy_wh", "Wh", "energy_storage", .plugin = "battery"},
++    {"percent", "%", "battery", .plugin = "battery",
++     .type_instance = "charged"},
++    {"percent", "%", "battery", .plugin = "nut", .type_instance = "charge"},
++    {"pressure", "hPa", "atmospheric_pressure", .plugin = "barometer"},
++    {"timeleft", "s", "duration", .plugin = "nut"},
++
++    /* Types which mean the same wherever they are used. */
++    {"bitrate", "bit/s", "data_rate"},
++    {"bool", NULL, NULL, .binary = true},
++    {"bytes", "B", "data_size"},
++    {"cpufreq", "Hz", "frequency"},
++    {"current", "A", "current"},
++    {"df_complex", "B", "data_size"},
++    {"disk_octets", "B/s", "data_rate"},
++    {"disk_ops", "ops/s", NULL},
++    {"duration", "s", "duration"},
++    {"fanspeed", "rpm", NULL},
++    {"file_size", "B", "data_size"},
++    {"frequency", "Hz", "frequency"},
++    {"humidity", "%", "humidity"},
++    {"if_dropped", "packets/s", NULL},
++    {"if_errors", "errors/s", NULL},
++    {"if_octets", "B/s", "data_rate"},
++    {"if_packets", "packets/s", NULL},
++    {"ipt_bytes", "B/s", "data_rate"},
++    {"ipt_packets", "packets/s", NULL},
++    {"memory", "B", "data_size"},
++    {"percent", "%", NULL},
++    {"percent_bytes", "%", NULL},
++    {"percent_inodes", "%", NULL},
++    {"ping", "ms", "duration"},
++    {"power", "W", "power"},
++    {"ps_disk_octets", "B/s", "data_rate"},
++    {"ps_disk_ops", "ops/s", NULL},
++    {"ps_rss", "B", "data_size"},
++    {"ps_vm", "B", "data_size"},
++    {"signal_noise", "dBm", "signal_strength"},
++    {"signal_power", "dBm", "signal_strength"},
++    {"smart_poweron", "s", "duration"},
++    {"smart_temperature", "°C", "temperature"},
++    {"snr", "dB", "signal_strength"},
++    {"swap", "B", "data_size"},
++    {"temperature", "°C", "temperature"},
++    {"time_dispersion", "s", "duration"},
++    {"time_offset", "s", "duration"},
++    {"total_bytes", "B/s", "data_rate"},
++    {"uptime", "s", "duration"},
++    {"voltage", "V", "voltage"},
++};
++
++/*
++ * String helpers
++ */
++struct wha_buf_s {
++  char *ptr;
++  size_t size;
++  size_t pos;
++  bool truncated;
++};
++typedef struct wha_buf_s wha_buf_t;
++
++__attribute__((format(printf, 2, 3))) static void
++wha_buf_printf(wha_buf_t *b, char const *format, ...) {
++  if (b->truncated)
++    return;
++
++  va_list ap;
++  va_start(ap, format);
++  int status = vsnprintf(b->ptr + b->pos, b->size - b->pos, format, ap);
++  va_end(ap);
++
++  if ((status < 0) || ((size_t)status >= (b->size - b->pos))) {
++    b->truncated = true;
++    return;
++  }
++  b->pos += (size_t)status;
++}
++
++/* Appends "str" as a quoted JSON string. */
++static void wha_buf_json_string(wha_buf_t *b, char const *str) {
++  wha_buf_printf(b, "\"");
++  for (unsigned char const *c = (unsigned char const *)str; *c != 0; c++) {
++    if ((*c == '"') || (*c == '\\'))
++      wha_buf_printf(b, "\\%c", *c);
++    else if (*c < 0x20)
++      wha_buf_printf(b, "\\u%04x", (unsigned int)*c);
++    else
++      wha_buf_printf(b, "%c", *c);
++  }
++  wha_buf_printf(b, "\"");
++}
++
++/* Home Assistant only accepts [a-zA-Z0-9_-] in the node ID and object ID parts
++ * of a discovery topic. */
++static void wha_sanitize_id(char *str) {
++  for (; *str != 0; str++) {
++    if (!isalnum((unsigned char)*str) && (*str != '_') && (*str != '-'))
++      *str = '_';
++  }
++}
++
++/* The wildcard characters are not allowed in topics published to. */
++static void wha_sanitize_topic(char *str) {
++  for (; *str != 0; str++) {
++    if ((*str == '#') || (*str == '+'))
++      *str = '_';
++  }
++}
++
++static wha_type_t const *wha_lookup_type(wha_conf_t const *conf,
++                                         value_list_t const *vl, bool is_rate) {
++  for (size_t i = 0; i < conf->types_num; i++) {
++    if (strcasecmp(vl->type, conf->types[i].type) == 0)
++      return conf->types + i;
++  }
++
++  if (!is_rate)
++    return NULL;
++
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(wha_builtin_types); i++) {
++    wha_type_t const *t = wha_builtin_types + i;
++
++    if (strcmp(vl->type, t->type) != 0)
++      continue;
++    if ((t->plugin != NULL) && (strcmp(vl->plugin, t->plugin) != 0))
++      continue;
++    if ((t->type_instance != NULL) &&
++        (strcmp(vl->type_instance, t->type_instance) != 0))
++      continue;
++    return t;
++  }
++
++  return NULL;
++}
++
++static wha_kind_t wha_entity_kind(wha_conf_t const *conf, data_set_t const *ds,
++                                  value_list_t const *vl, size_t ds_index) {
++  if (ds->ds[ds_index].type != DS_TYPE_GAUGE)
++    return WHA_KIND_SENSOR;
++
++  /* The connectivity plugin uses the generic "gauge" type, so the type alone
++   * doesn't tell. */
++  if ((strcmp(vl->plugin, "connectivity") == 0) &&
++      (strcmp(vl->type, "gauge") == 0) &&
++      (strcmp(vl->type_instance, "interface_status") == 0) &&
++      (vl->plugin_instance[0] != 0))
++    return WHA_KIND_LINK;
++
++  wha_type_t const *type = wha_lookup_type(conf, vl, /* is_rate = */ true);
++  if ((type != NULL) && type->binary)
++    return WHA_KIND_BINARY;
++
++  return WHA_KIND_SENSOR;
++}
++
++/*
++ * Formatting of topics and of the discovery message
++ */
++
++/* State topic: <prefix>/<host>/<plugin>[-<instance>]/<type>[-<instance>], with
++ * the name of the data source appended if the type has more than one. */
++static int wha_format_state_topic(char *buf, size_t buf_size,
++                                  wha_conf_t const *conf, data_set_t const *ds,
++                                  value_list_t const *vl, size_t ds_index) {
++  char name[WHA_TOPIC_SIZE];
++  wha_buf_t b = {.ptr = buf, .size = buf_size};
++
++  int status = FORMAT_VL(name, sizeof(name), vl);
++  if (status != 0)
++    return status;
++
++  if ((conf->topic_prefix != NULL) && (conf->topic_prefix[0] != 0))
++    wha_buf_printf(&b, "%s/", conf->topic_prefix);
++  wha_buf_printf(&b, "%s", name);
++  if (ds->ds_num > 1)
++    wha_buf_printf(&b, "/%s", ds->ds[ds_index].name);
++  if (b.truncated)
++    return ENOBUFS;
++
++  wha_sanitize_topic(buf);
++  return 0;
++}
++
++/* The node ID identifies the host, the object ID the data source on it. */
++static int wha_format_ids(char *node_id, size_t node_id_size, char *object_id,
++                          size_t object_id_size, wha_conf_t const *conf,
++                          data_set_t const *ds, value_list_t const *vl,
++                          size_t ds_index) {
++  wha_buf_t node = {.ptr = node_id, .size = node_id_size};
++  wha_buf_t object = {.ptr = object_id, .size = object_id_size};
++
++  wha_buf_printf(&node, "%s", vl->host);
++
++  wha_buf_printf(&object, "%s", vl->plugin);
++  if (vl->plugin_instance[0] != 0)
++    wha_buf_printf(&object, "_%s", vl->plugin_instance);
++  /* The type of the link state says nothing: "connectivity_eth0" */
++  if (wha_entity_kind(conf, ds, vl, ds_index) != WHA_KIND_LINK) {
++    wha_buf_printf(&object, "_%s", vl->type);
++    if (vl->type_instance[0] != 0)
++      wha_buf_printf(&object, "_%s", vl->type_instance);
++    if (ds->ds_num > 1)
++      wha_buf_printf(&object, "_%s", ds->ds[ds_index].name);
++  }
++
++  if (node.truncated || object.truncated)
++    return ENOBUFS;
++
++  wha_sanitize_id(node_id);
++  wha_sanitize_id(object_id);
++  return 0;
++}
++
++/* Discovery topic: <discovery prefix>/<component>/<node ID>/<object ID>/config,
++ * the component being "sensor" or "binary_sensor". */
++static int wha_format_discovery_topic(char *buf, size_t buf_size,
++                                      wha_conf_t const *conf,
++                                      data_set_t const *ds,
++                                      value_list_t const *vl, size_t ds_index) {
++  char node_id[DATA_MAX_NAME_LEN];
++  char object_id[5 * DATA_MAX_NAME_LEN];
++  wha_buf_t b = {.ptr = buf, .size = buf_size};
++
++  int status = wha_format_ids(node_id, sizeof(node_id), object_id,
++                              sizeof(object_id), conf, ds, vl, ds_index);
++  if (status != 0)
++    return status;
++
++  bool binary = wha_entity_kind(conf, ds, vl, ds_index) != WHA_KIND_SENSOR;
++  wha_buf_printf(&b, "%s/%s/%s/%s/config", conf->discovery_prefix,
++                 binary ? "binary_sensor" : "sensor", node_id, object_id);
++  if (b.truncated)
++    return ENOBUFS;
++
++  wha_sanitize_topic(buf);
++  return 0;
++}
++
++/* Friendly name of the entity. Home Assistant prefixes it with the name of the
++ * device, i.e. the host name, so that is not included here. */
++static void wha_format_entity_name(wha_buf_t *b, wha_kind_t kind,
++                                   data_set_t const *ds, value_list_t const *vl,
++                                   size_t ds_index) {
++  /* The device class tells what it is, so the interface is all it takes. */
++  if (kind == WHA_KIND_LINK) {
++    wha_buf_printf(b, "%s", vl->plugin_instance);
++    return;
++  }
++
++  wha_buf_printf(b, "%s", vl->plugin);
++  if (vl->plugin_instance[0] != 0)
++    wha_buf_printf(b, "-%s", vl->plugin_instance);
++
++  /* Many plugins use a type of the same name, e.g. "memory/memory-used". */
++  if (strcmp(vl->plugin, vl->type) != 0) {
++    wha_buf_printf(b, " %s", vl->type);
++    if (vl->type_instance[0] != 0)
++      wha_buf_printf(b, "-%s", vl->type_instance);
++  } else if (vl->type_instance[0] != 0) {
++    wha_buf_printf(b, " %s", vl->type_instance);
++  }
++
++  if (ds->ds_num > 1)
++    wha_buf_printf(b, " %s", ds->ds[ds_index].name);
++}
++
++static int wha_format_discovery(char *buf, size_t buf_size,
++                                wha_conf_t const *conf, data_set_t const *ds,
++                                value_list_t const *vl, size_t ds_index,
++                                bool is_rate) {
++  char node_id[DATA_MAX_NAME_LEN];
++  char object_id[5 * DATA_MAX_NAME_LEN];
++  char state_topic[WHA_TOPIC_SIZE];
++  char name[6 * DATA_MAX_NAME_LEN];
++  char tmp[7 * DATA_MAX_NAME_LEN];
++  wha_buf_t b = {.ptr = buf, .size = buf_size};
++  wha_buf_t name_buf = {.ptr = name, .size = sizeof(name)};
++
++  wha_kind_t kind = wha_entity_kind(conf, ds, vl, ds_index);
++
++  int status = wha_format_ids(node_id, sizeof(node_id), object_id,
++                              sizeof(object_id), conf, ds, vl, ds_index);
++  if (status != 0)
++    return status;
++
++  status = wha_format_state_topic(state_topic, sizeof(state_topic), conf, ds,
++                                  vl, ds_index);
++  if (status != 0)
++    return status;
++
++  wha_format_entity_name(&name_buf, kind, ds, vl, ds_index);
++  if (name_buf.truncated)
++    return ENOBUFS;
++
++  wha_buf_printf(&b, "{\"name\":");
++  wha_buf_json_string(&b, name);
++
++  ssnprintf(tmp, sizeof(tmp), "collectd_%s_%s", node_id, object_id);
++  wha_buf_printf(&b, ",\"unique_id\":");
++  wha_buf_json_string(&b, tmp);
++
++  wha_buf_printf(&b, ",\"state_topic\":");
++  wha_buf_json_string(&b, state_topic);
++
++  wha_buf_printf(&b, ",\"availability_topic\":");
++  wha_buf_json_string(&b, conf->availability_topic);
++
++  wha_type_t const *type = wha_lookup_type(conf, vl, is_rate);
++  char const *device_class = (type != NULL) ? type->device_class : NULL;
++  int ds_type = ds->ds[ds_index].type;
++
++  if (kind != WHA_KIND_SENSOR) {
++    /* A binary sensor has neither a state class nor a unit. */
++    if (kind == WHA_KIND_LINK)
++      device_class = "connectivity";
++    wha_buf_printf(&b, ",\"payload_on\":\"" WHA_PAYLOAD_ON
++                       "\",\"payload_off\":\"" WHA_PAYLOAD_OFF "\"");
++  } else {
++    /* A raw counter only ever increases, apart from being reset to zero. A
++     * DERIVE is signed and may decrease, which must not be taken for a reset.
++     */
++    char const *state_class = "measurement";
++    if (!is_rate)
++      state_class = (ds_type == DS_TYPE_DERIVE) ? "total" : "total_increasing";
++    wha_buf_printf(&b, ",\"state_class\":\"%s\"", state_class);
++
++    if ((type != NULL) && (type->unit != NULL)) {
++      wha_buf_printf(&b, ",\"unit_of_measurement\":");
++      wha_buf_json_string(&b, type->unit);
++    }
++  }
++
++  if (device_class != NULL) {
++    wha_buf_printf(&b, ",\"device_class\":");
++    wha_buf_json_string(&b, device_class);
++  }
++
++  /* Calculated rates have many more digits than are meaningful. */
++  if (is_rate && (ds_type != DS_TYPE_GAUGE))
++    wha_buf_printf(&b, ",\"suggested_display_precision\":%d",
++                   WHA_RATE_PRECISION);
++
++  /* Mark the sensor as unavailable when its values stop arriving. */
++  double interval = CDTIME_T_TO_DOUBLE(vl->interval);
++  if (interval > 0.0)
++    wha_buf_printf(&b, ",\"expire_after\":%.0f", ceil(2.0 * interval));
++
++  ssnprintf(tmp, sizeof(tmp), "collectd_%s", node_id);
++  wha_buf_printf(&b, ",\"device\":{\"identifiers\":[");
++  wha_buf_json_string(&b, tmp);
++  wha_buf_printf(&b, "],\"name\":");
++  wha_buf_json_string(&b, vl->host);
++  wha_buf_printf(&b, ",\"model\":\"" PACKAGE_NAME "\"}");
++
++  wha_buf_printf(&b, ",\"origin\":{\"name\":\"" PACKAGE_NAME
++                     "\",\"sw_version\":\"" PACKAGE_VERSION
++                     "\",\"support_url\":\"https://collectd.org/\"}}");
++
++  if (b.truncated)
++    return ENOBUFS;
++  return 0;
++}
++
++/* A rate is the quotient of two measured differences, most digits of which are
++ * noise. Round it and drop the trailing zeros, e.g. "136.4" or "0". */
++static void wha_format_rate(wha_buf_t *b, gauge_t rate) {
++  if (fabs(rate) >= 1e15) { /* would not fit, and has no decimals anyway */
++    wha_buf_printf(b, GAUGE_FORMAT, rate);
++    return;
++  }
++
++  size_t start = b->pos;
++  wha_buf_printf(b, "%.*f", WHA_RATE_PRECISION, rate);
++  if (b->truncated)
++    return;
++
++  if (strchr(b->ptr + start, '.') != NULL) {
++    while (b->ptr[b->pos - 1] == '0')
++      b->pos--;
++    if (b->ptr[b->pos - 1] == '.')
++      b->pos--;
++    b->ptr[b->pos] = 0;
++  }
++  if (strcmp(b->ptr + start, "-0") == 0) {
++    b->pos = start;
++    wha_buf_printf(b, "0");
++  }
++}
++
++/* Formats the value of one data source. Returns ENOENT if there is no value
++ * to publish (yet), and sets "is_rate" if the value is a gauge. */
++static int wha_format_value(char *buf, size_t buf_size, data_set_t const *ds,
++                            value_list_t const *vl, size_t ds_index,
++                            gauge_t const *rates, bool *is_rate) {
++  int ds_type = ds->ds[ds_index].type;
++  wha_buf_t b = {.ptr = buf, .size = buf_size};
++
++  *is_rate = true;
++  if (ds_type == DS_TYPE_GAUGE) {
++    if (!isfinite(vl->values[ds_index].gauge))
++      return ENOENT;
++    wha_buf_printf(&b, GAUGE_FORMAT, vl->values[ds_index].gauge);
++  } else if (rates != NULL) {
++    if (!isfinite(rates[ds_index]))
++      return ENOENT;
++    wha_format_rate(&b, rates[ds_index]);
++  } else {
++    *is_rate = false;
++    if (ds_type == DS_TYPE_COUNTER)
++      wha_buf_printf(&b, "%" PRIu64, (uint64_t)vl->values[ds_index].counter);
++    else if (ds_type == DS_TYPE_DERIVE)
++      wha_buf_printf(&b, "%" PRIi64, vl->values[ds_index].derive);
++    else if (ds_type == DS_TYPE_ABSOLUTE)
++      wha_buf_printf(&b, "%" PRIu64, vl->values[ds_index].absolute);
++    else
++      return EINVAL;
++  }
++
++  return b.truncated ? ENOBUFS : 0;
++}
++
++/*
++ * MQTT connection
++ */
++static void wha_announced_clear(wha_conf_t *conf) {
++  void *key;
++  void *value;
++
++  while (c_avl_pick(conf->announced, &key, &value) == 0)
++    sfree(key);
++}
++
++static void wha_on_connect(struct mosquitto *mosq, void *arg, int rc) {
++  wha_conf_t *conf = arg;
++
++  if (rc != 0) {
++    if (!conf->complained_connect)
++      ERROR("write_homeassistant plugin: broker \"%s:%d\" refused the "
++            "connection: %s",
++            conf->host, conf->port, mosquitto_connack_string(rc));
++    conf->complained_connect = true;
++    return;
++  }
++
++  if (conf->complained_connect)
++    INFO("write_homeassistant plugin: connected to broker \"%s:%d\"",
++         conf->host, conf->port);
++  conf->complained_connect = false;
++
++  int status = mosquitto_publish(
++      mosq, /* message_id = */ NULL, conf->availability_topic,
++      (int)strlen(WHA_PAYLOAD_ONLINE), WHA_PAYLOAD_ONLINE, conf->qos,
++      /* retain = */ true);
++  if (status != MOSQ_ERR_SUCCESS)
++    ERROR("write_homeassistant plugin: publishing to \"%s\" failed: %s",
++          conf->availability_topic, mosquitto_strerror(status));
++
++  /* The broker may have lost its retained messages while we were away, so
++   * publish the discovery messages again. */
++  pthread_mutex_lock(&conf->lock);
++  wha_announced_clear(conf);
++  conf->connected = true;
++  conf->connect_deadline = 0;
++  pthread_mutex_unlock(&conf->lock);
++}
++
++static void wha_on_disconnect(__attribute__((unused)) struct mosquitto *mosq,
++                              void *arg, int rc) {
++  wha_conf_t *conf = arg;
++
++  pthread_mutex_lock(&conf->lock);
++  conf->connected = false;
++  pthread_mutex_unlock(&conf->lock);
++
++  /* This is called for refused connections as well. */
++  if ((rc != 0) && !conf->complained_connect) {
++    WARNING("write_homeassistant plugin: lost connection to broker "
++            "\"%s:%d\": %s",
++            conf->host, conf->port, mosquitto_strerror(rc));
++    conf->complained_connect = true;
++  }
++}
++
++/* Sets the defaults which depend on the name of the local host. That is not
++ * known yet when the configuration is being read. */
++static int wha_set_local_names(wha_conf_t *conf) {
++  /* The mqtt plugin defaults to the plain host name. A broker only allows one
++   * connection per client ID, so don't use the same one. */
++  if (conf->client_id == NULL) {
++    conf->client_id = ssnprintf_alloc("collectd-ha-%s", hostname_g);
++    if (conf->client_id == NULL)
++      return ENOMEM;
++  }
++
++  /* This describes the collectd instance rather than a host that metrics are
++   * about, so it gets a level less than the state topics have. */
++  if (conf->availability_topic == NULL) {
++    if ((conf->topic_prefix != NULL) && (conf->topic_prefix[0] != 0))
++      conf->availability_topic =
++          ssnprintf_alloc("%s/%s/status", conf->topic_prefix, hostname_g);
++    else
++      conf->availability_topic = ssnprintf_alloc("%s/status", hostname_g);
++    if (conf->availability_topic == NULL)
++      return ENOMEM;
++    wha_sanitize_topic(conf->availability_topic);
++  }
++
++  return 0;
++}
++
++/* Must hold conf->lock when calling. Creates the client and starts the network
++ * thread, which then (re)connects to the broker on its own. */
++static int wha_connect(wha_conf_t *conf) {
++  int status;
++
++  if (conf->mosq != NULL)
++    return 0;
++
++  status = wha_set_local_names(conf);
++  if (status != 0) {
++    ERROR("write_homeassistant plugin: out of memory.");
++    return status;
++  }
++
++  struct mosquitto *mosq = mosquitto_new(conf->client_id,
++                                         /* clean_session = */ true, conf);
++  if (mosq == NULL) {
++    ERROR("write_homeassistant plugin: mosquitto_new failed: %s", STRERRNO);
++    return -1;
++  }
++
++  mosquitto_connect_callback_set(mosq, wha_on_connect);
++  mosquitto_disconnect_callback_set(mosq, wha_on_disconnect);
++  mosquitto_reconnect_delay_set(mosq, /* delay = */ 1, /* delay_max = */ 30,
++                                /* exponential_backoff = */ true);
++
++  /* If we go away without saying goodbye the broker marks all of our sensors
++   * as unavailable. */
++  status = mosquitto_will_set(mosq, conf->availability_topic,
++                              (int)strlen(WHA_PAYLOAD_OFFLINE),
++                              WHA_PAYLOAD_OFFLINE, conf->qos,
++                              /* retain = */ true);
++  if (status != MOSQ_ERR_SUCCESS) {
++    ERROR("write_homeassistant plugin: mosquitto_will_set failed: %s",
++          mosquitto_strerror(status));
++    goto fail;
++  }
++
++  if (conf->cacertificatefile != NULL) {
++    status = mosquitto_tls_set(mosq, conf->cacertificatefile, NULL,
++                               conf->certificatefile, conf->certificatekeyfile,
++                               /* pw_callback = */ NULL);
++    if (status != MOSQ_ERR_SUCCESS) {
++      ERROR("write_homeassistant plugin: mosquitto_tls_set failed: %s",
++            mosquitto_strerror(status));
++      goto fail;
++    }
++
++    status = mosquitto_tls_opts_set(mosq, SSL_VERIFY_PEER, conf->tlsprotocol,
++                                    conf->ciphersuite);
++    if (status != MOSQ_ERR_SUCCESS) {
++      ERROR("write_homeassistant plugin: mosquitto_tls_opts_set failed: %s",
++            mosquitto_strerror(status));
++      goto fail;
++    }
++  }
++
++  if (conf->username != NULL) {
++    status = mosquitto_username_pw_set(mosq, conf->username, conf->password);
++    if (status != MOSQ_ERR_SUCCESS) {
++      ERROR("write_homeassistant plugin: mosquitto_username_pw_set failed: %s",
++            mosquitto_strerror(status));
++      goto fail;
++    }
++  }
++
++  status = mosquitto_connect_async(mosq, conf->host, conf->port, WHA_KEEPALIVE);
++  /* A failure to resolve or reach the broker is retried by the network
++   * thread; anything else is a configuration problem. */
++  if ((status != MOSQ_ERR_SUCCESS) && (status != MOSQ_ERR_ERRNO) &&
++      (status != MOSQ_ERR_EAI)) {
++    ERROR("write_homeassistant plugin: mosquitto_connect_async failed: %s",
++          mosquitto_strerror(status));
++    goto fail;
++  }
++
++  status = mosquitto_loop_start(mosq);
++  if (status != MOSQ_ERR_SUCCESS) {
++    ERROR("write_homeassistant plugin: mosquitto_loop_start failed: %s",
++          mosquitto_strerror(status));
++    goto fail;
++  }
++
++  conf->mosq = mosq;
++  conf->connect_deadline = cdtime() + TIME_T_TO_CDTIME_T(WHA_CONNECT_GRACE);
++  return 0;
++
++fail:
++  mosquitto_destroy(mosq);
++  return -1;
++}
++
++static void wha_free(void *arg) {
++  wha_conf_t *conf = arg;
++
++  if (conf == NULL)
++    return;
++
++  if (conf->mosq != NULL) {
++    pthread_mutex_lock(&conf->lock);
++    bool connected = conf->connected;
++    pthread_mutex_unlock(&conf->lock);
++
++    /* A clean disconnect does not trigger the will. */
++    if (connected)
++      (void)mosquitto_publish(
++          conf->mosq, /* message_id = */ NULL, conf->availability_topic,
++          (int)strlen(WHA_PAYLOAD_OFFLINE), WHA_PAYLOAD_OFFLINE, conf->qos,
++          /* retain = */ true);
++
++    /* The network thread sends what is queued and then exits, unless there is
++     * no connection, in which case it has to be cancelled. */
++    int status = mosquitto_disconnect(conf->mosq);
++    (void)mosquitto_loop_stop(conf->mosq,
++                              /* force = */ status != MOSQ_ERR_SUCCESS);
++    mosquitto_destroy(conf->mosq);
++  }
++
++  if (conf->announced != NULL) {
++    wha_announced_clear(conf);
++    c_avl_destroy(conf->announced);
++  }
++
++  for (size_t i = 0; i < conf->types_num; i++) {
++    sfree(conf->types[i].type);
++    sfree(conf->types[i].unit);
++    sfree(conf->types[i].device_class);
++  }
++  sfree(conf->types);
++
++  sfree(conf->name);
++  sfree(conf->host);
++  sfree(conf->client_id);
++  sfree(conf->username);
++  sfree(conf->password);
++  sfree(conf->cacertificatefile);
++  sfree(conf->certificatefile);
++  sfree(conf->certificatekeyfile);
++  sfree(conf->tlsprotocol);
++  sfree(conf->ciphersuite);
++  sfree(conf->topic_prefix);
++  sfree(conf->discovery_prefix);
++  sfree(conf->availability_topic);
++  pthread_mutex_destroy(&conf->lock);
++  sfree(conf);
++}
++
++static int wha_publish(wha_conf_t *conf, char const *topic, char const *payload,
++                       bool retain) {
++  int status =
++      mosquitto_publish(conf->mosq, /* message_id = */ NULL, topic,
++                        (int)strlen(payload), payload, conf->qos, retain);
++
++  pthread_mutex_lock(&conf->lock);
++  if (status != MOSQ_ERR_SUCCESS)
++    c_complain(LOG_ERR, &conf->complaint_publish,
++               "write_homeassistant plugin: mosquitto_publish failed: %s",
++               (status == MOSQ_ERR_ERRNO) ? STRERRNO
++                                          : mosquitto_strerror(status));
++  else
++    c_release(LOG_INFO, &conf->complaint_publish,
++              "write_homeassistant plugin: publishing to broker \"%s:%d\" "
++              "works again",
++              conf->host, conf->port);
++  pthread_mutex_unlock(&conf->lock);
++
++  return (status == MOSQ_ERR_SUCCESS) ? 0 : -1;
++}
++
++/* Publishes the discovery message for a data source, unless that has been done
++ * on this connection already. */
++static int wha_announce(wha_conf_t *conf, data_set_t const *ds,
++                        value_list_t const *vl, size_t ds_index, bool is_rate) {
++  char topic[WHA_TOPIC_SIZE];
++  char payload[WHA_PAYLOAD_SIZE];
++
++  int status =
++      wha_format_discovery_topic(topic, sizeof(topic), conf, ds, vl, ds_index);
++  if (status != 0) {
++    ERROR("write_homeassistant plugin: wha_format_discovery_topic failed "
++          "with status %d.",
++          status);
++    return status;
++  }
++
++  char *key = strdup(topic);
++  if (key == NULL)
++    return ENOMEM;
++
++  /* c_avl_insert returns a positive value if the key exists already. */
++  pthread_mutex_lock(&conf->lock);
++  status = c_avl_insert(conf->announced, key, /* value = */ NULL);
++  pthread_mutex_unlock(&conf->lock);
++  if (status != 0) {
++    sfree(key);
++    return (status > 0) ? 0 : ENOMEM;
++  }
++
++  status = wha_format_discovery(payload, sizeof(payload), conf, ds, vl,
++                                ds_index, is_rate);
++  if (status != 0)
++    ERROR("write_homeassistant plugin: wha_format_discovery failed with "
++          "status %d.",
++          status);
++  else
++    status = wha_publish(conf, topic, payload, /* retain = */ true);
++
++  if (status != 0) {
++    /* Try again with the next value. The key is gone already if the
++     * connection has been re-established in the meantime. */
++    void *rkey = NULL;
++    pthread_mutex_lock(&conf->lock);
++    if (c_avl_remove(conf->announced, topic, &rkey, /* rvalue = */ NULL) == 0)
++      sfree(rkey);
++    pthread_mutex_unlock(&conf->lock);
++  }
++
++  return status;
++}
++
++static int wha_write(data_set_t const *ds, value_list_t const *vl,
++                     user_data_t *user_data) {
++  if ((user_data == NULL) || (user_data->data == NULL))
++    return EINVAL;
++  wha_conf_t *conf = user_data->data;
++
++  pthread_mutex_lock(&conf->lock);
++  int status = wha_connect(conf);
++  bool connected = conf->connected;
++  if ((status == 0) && !connected) {
++    /* The connection is established in the background. Don't complain about
++     * the values that are dispatched while the first attempt is under way. */
++    if ((conf->connect_deadline == 0) || (cdtime() >= conf->connect_deadline)) {
++      conf->connect_deadline = 0;
++      c_complain(LOG_ERR, &conf->complaint_publish,
++                 "write_homeassistant plugin: not connected to broker "
++                 "\"%s:%d\"",
++                 conf->host, conf->port);
++      status = ENOTCONN;
++    }
++  }
++  pthread_mutex_unlock(&conf->lock);
++  if ((status != 0) || !connected)
++    return status;
++
++  gauge_t *rates = NULL;
++  if (conf->store_rates) {
++    for (size_t i = 0; i < ds->ds_num; i++) {
++      if (ds->ds[i].type == DS_TYPE_GAUGE)
++        continue;
++
++      rates = uc_get_rate(ds, vl);
++      if (rates == NULL) {
++        ERROR("write_homeassistant plugin: uc_get_rate failed.");
++        return -1;
++      }
++      break;
++    }
++  }
++
++  int ret = 0;
++  for (size_t i = 0; i < ds->ds_num; i++) {
++    char topic[WHA_TOPIC_SIZE];
++    char payload[64];
++    bool is_rate;
++
++    status =
++        wha_format_value(payload, sizeof(payload), ds, vl, i, rates, &is_rate);
++    if (status == ENOENT) /* no value (yet) */
++      continue;
++    /* Binary sensors are always gauges. Their state has to match one of the
++     * two payloads announced exactly. */
++    if ((status == 0) && (wha_entity_kind(conf, ds, vl, i) != WHA_KIND_SENSOR))
++      sstrncpy(payload,
++               (vl->values[i].gauge != 0) ? WHA_PAYLOAD_ON : WHA_PAYLOAD_OFF,
++               sizeof(payload));
++    if (status == 0)
++      status = wha_format_state_topic(topic, sizeof(topic), conf, ds, vl, i);
++    if (status != 0) {
++      ERROR("write_homeassistant plugin: formatting the value failed with "
++            "status %d.",
++            status);
++      ret = status;
++      continue;
++    }
++
++    status = wha_announce(conf, ds, vl, i, is_rate);
++    if (status == 0)
++      status = wha_publish(conf, topic, payload, conf->retain);
++    if (status != 0)
++      ret = status;
++  }
++
++  sfree(rates);
++  return ret;
++}
++
++/*
++ * Configuration
++ */
++
++/*
++ * <Type "temperature">
++ *   Unit "°C"
++ *   DeviceClass "temperature"
++ *   Binary false
++ * </Type>
++ */
++static int wha_config_type(wha_conf_t *conf, oconfig_item_t *ci) {
++  wha_type_t type = {0};
++
++  int status = cf_util_get_string(ci, &type.type);
++  if (status != 0)
++    return status;
++
++  /* Options which are not given keep what is built in. */
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(wha_builtin_types); i++) {
++    if ((wha_builtin_types[i].plugin == NULL) &&
++        (strcasecmp(type.type, wha_builtin_types[i].type) == 0))
++      type.binary = wha_builtin_types[i].binary;
++  }
++
++  for (int i = 0; i < ci->children_num; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Unit", child->key) == 0)
++      status = cf_util_get_string(child, &type.unit);
++    else if (strcasecmp("DeviceClass", child->key) == 0)
++      status = cf_util_get_string(child, &type.device_class);
++    else if (strcasecmp("Binary", child->key) == 0)
++      status = cf_util_get_boolean(child, &type.binary);
++    else {
++      ERROR("write_homeassistant plugin: Unknown config option: %s",
++            child->key);
++      status = EINVAL;
++    }
++
++    if (status != 0)
++      break;
++  }
++
++  wha_type_t *tmp = NULL;
++  if (status == 0) {
++    tmp = realloc(conf->types, sizeof(*conf->types) * (conf->types_num + 1));
++    if (tmp == NULL)
++      status = ENOMEM;
++  }
++  if (status != 0) {
++    sfree(type.type);
++    sfree(type.unit);
++    sfree(type.device_class);
++    return status;
++  }
++
++  conf->types = tmp;
++  conf->types[conf->types_num] = type;
++  conf->types_num++;
++  return 0;
++}
++
++/*
++ * <Node "name">
++ *   Host "example.com"
++ *   Port 1883
++ *   ClientId "collectd"
++ *   User "guest"
++ *   Password "secret"
++ *   QoS 0
++ *   Prefix "collectd"
++ *   DiscoveryPrefix "homeassistant"
++ *   StoreRates true
++ *   Retain false
++ *   CACert "ca.pem"                      Enables TLS if set
++ *   CertificateFile "client-cert.pem"    optional
++ *   CertificateKeyFile "client-key.pem"  optional
++ *   TLSProtocol "tlsv1.2"                optional
++ *   CipherSuite "ciphers"                optional
++ *   <Type "name">
++ *     Unit "unit"
++ *     DeviceClass "class"
++ *     Binary false
++ *   </Type>
++ * </Node>
++ */
++static int wha_config_node(oconfig_item_t *ci) {
++  char cb_name[1024];
++
++  wha_conf_t *conf = calloc(1, sizeof(*conf));
++  if (conf == NULL) {
++    ERROR("write_homeassistant plugin: calloc failed.");
++    return ENOMEM;
++  }
++  pthread_mutex_init(&conf->lock, /* attr = */ NULL);
++  C_COMPLAIN_INIT(&conf->complaint_publish);
++
++  int status = cf_util_get_string(ci, &conf->name);
++  if (status != 0) {
++    wha_free(conf);
++    return status;
++  }
++
++  conf->host = strdup(WHA_DEFAULT_HOST);
++  conf->port = WHA_DEFAULT_PORT;
++  conf->topic_prefix = strdup(WHA_DEFAULT_TOPIC_PREFIX);
++  conf->discovery_prefix = strdup(WHA_DEFAULT_DISCOVERY_PREFIX);
++  conf->store_rates = true;
++  conf->announced = c_avl_create((int (*)(const void *, const void *))strcmp);
++  if ((conf->host == NULL) || (conf->topic_prefix == NULL) ||
++      (conf->discovery_prefix == NULL) || (conf->announced == NULL)) {
++    ERROR("write_homeassistant plugin: out of memory.");
++    wha_free(conf);
++    return ENOMEM;
++  }
++
++  for (int i = 0; i < ci->children_num; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Host", child->key) == 0)
++      status = cf_util_get_string(child, &conf->host);
++    else if (strcasecmp("Port", child->key) == 0) {
++      int tmp = cf_util_get_port_number(child);
++      if (tmp < 0)
++        status = EINVAL;
++      else
++        conf->port = tmp;
++    } else if (strcasecmp("ClientId", child->key) == 0)
++      status = cf_util_get_string(child, &conf->client_id);
++    else if (strcasecmp("User", child->key) == 0)
++      status = cf_util_get_string(child, &conf->username);
++    else if (strcasecmp("Password", child->key) == 0)
++      status = cf_util_get_string(child, &conf->password);
++    else if (strcasecmp("QoS", child->key) == 0) {
++      int tmp = -1;
++      status = cf_util_get_int(child, &tmp);
++      if ((status == 0) && ((tmp < 0) || (tmp > 2))) {
++        ERROR("write_homeassistant plugin: Not a valid QoS setting.");
++        status = EINVAL;
++      } else if (status == 0)
++        conf->qos = tmp;
++    } else if (strcasecmp("Prefix", child->key) == 0)
++      status = cf_util_get_string(child, &conf->topic_prefix);
++    else if (strcasecmp("DiscoveryPrefix", child->key) == 0)
++      status = cf_util_get_string(child, &conf->discovery_prefix);
++    else if (strcasecmp("StoreRates", child->key) == 0)
++      status = cf_util_get_boolean(child, &conf->store_rates);
++    else if (strcasecmp("Retain", child->key) == 0)
++      status = cf_util_get_boolean(child, &conf->retain);
++    else if (strcasecmp("CACert", child->key) == 0)
++      status = cf_util_get_string(child, &conf->cacertificatefile);
++    else if (strcasecmp("CertificateFile", child->key) == 0)
++      status = cf_util_get_string(child, &conf->certificatefile);
++    else if (strcasecmp("CertificateKeyFile", child->key) == 0)
++      status = cf_util_get_string(child, &conf->certificatekeyfile);
++    else if (strcasecmp("TLSProtocol", child->key) == 0)
++      status = cf_util_get_string(child, &conf->tlsprotocol);
++    else if (strcasecmp("CipherSuite", child->key) == 0)
++      status = cf_util_get_string(child, &conf->ciphersuite);
++    else if (strcasecmp("Type", child->key) == 0)
++      status = wha_config_type(conf, child);
++    else {
++      ERROR("write_homeassistant plugin: Unknown config option: %s",
++            child->key);
++      status = EINVAL;
++    }
++
++    if (status != 0)
++      break;
++  }
++
++  if ((status == 0) && (conf->discovery_prefix[0] == 0)) {
++    ERROR("write_homeassistant plugin: DiscoveryPrefix must not be empty.");
++    status = EINVAL;
++  }
++
++  if (status != 0) {
++    wha_free(conf);
++    return status;
++  }
++
++  ssnprintf(cb_name, sizeof(cb_name), "write_homeassistant/%s", conf->name);
++  return plugin_register_write(cb_name, wha_write,
++                               &(user_data_t){
++                                   .data = conf,
++                                   .free_func = wha_free,
++                               });
++}
++
++/*
++ * <Plugin write_homeassistant>
++ *   <Node "name">
++ *     # ...
++ *   </Node>
++ * </Plugin>
++ */
++static int wha_config(oconfig_item_t *ci) {
++  for (int i = 0; i < ci->children_num; i++) {
++    oconfig_item_t *child = ci->children + i;
++
++    if (strcasecmp("Node", child->key) == 0)
++      wha_config_node(child);
++    else
++      ERROR("write_homeassistant plugin: Unknown config option: %s",
++            child->key);
++  }
++
++  return 0;
++}
++
++static int wha_init(void) {
++  mosquitto_lib_init();
++  return 0;
++}
++
++void module_register(void) {
++  plugin_register_complex_config("write_homeassistant", wha_config);
++  plugin_register_init("write_homeassistant", wha_init);
++}
+--- /dev/null
++++ b/src/write_homeassistant_test.c
+@@ -0,0 +1,445 @@
++/**
++ * collectd - src/write_homeassistant_test.c
++ * Copyright © 2026 David Woodhouse
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ *
++ * Authors:
++ *   David Woodhouse <dwmw2 at infradead.org>
++ **/
++
++#include "write_homeassistant.c"
++
++#include "testing.h"
++
++static wha_type_t user_types[] = {
++    {"gauge", "ppm", "carbon_dioxide"},
++    {"if_octets", "B", "data_size"},
++};
++
++static wha_conf_t conf = {
++    .topic_prefix = "collectd",
++    .discovery_prefix = "homeassistant",
++    .availability_topic = "collectd/example.com/status",
++    .types = user_types,
++    .types_num = STATIC_ARRAY_SIZE(user_types),
++};
++
++static data_source_t dsrc_gauge[] = {{"value", DS_TYPE_GAUGE, NAN, NAN}};
++static data_set_t ds_temperature = {"temperature", 1, dsrc_gauge};
++static data_set_t ds_memory = {"memory", 1, dsrc_gauge};
++
++static data_source_t dsrc_if_octets[] = {{"rx", DS_TYPE_DERIVE, 0, NAN},
++                                         {"tx", DS_TYPE_DERIVE, 0, NAN}};
++static data_set_t ds_if_octets = {"if_octets", 2, dsrc_if_octets};
++
++static value_list_t vl_temperature = {
++    .values = &(value_t){.gauge = 21.5},
++    .values_len = 1,
++    .interval = TIME_T_TO_CDTIME_T_STATIC(10),
++    .host = "host.example.com",
++    .plugin = "sensors",
++    .plugin_instance = "coretemp-isa-0000",
++    .type = "temperature",
++    .type_instance = "temp1",
++};
++
++static value_list_t vl_memory = {
++    .values = &(value_t){.gauge = 1024},
++    .values_len = 1,
++    .interval = TIME_T_TO_CDTIME_T_STATIC(10),
++    .host = "host.example.com",
++    .plugin = "memory",
++    .type = "memory",
++    .type_instance = "used",
++};
++
++static value_list_t vl_if_octets = {
++    .values = (value_t[]){{.derive = 1000}, {.derive = 2000}},
++    .values_len = 2,
++    .interval = TIME_T_TO_CDTIME_T_STATIC(10),
++    .host = "host.example.com",
++    .plugin = "interface",
++    .plugin_instance = "eth+0#\"x\"",
++    .type = "if_octets",
++};
++
++DEF_TEST(state_topic) {
++  char buf[WHA_TOPIC_SIZE];
++
++  CHECK_ZERO(wha_format_state_topic(buf, sizeof(buf), &conf, &ds_temperature,
++                                    &vl_temperature, 0));
++  EXPECT_EQ_STR("collectd/host.example.com/sensors-coretemp-isa-0000/"
++                "temperature-temp1",
++                buf);
++
++  /* The data source is appended and wildcards are replaced. */
++  CHECK_ZERO(wha_format_state_topic(buf, sizeof(buf), &conf, &ds_if_octets,
++                                    &vl_if_octets, 1));
++  EXPECT_EQ_STR("collectd/host.example.com/interface-eth_0_\"x\"/if_octets/tx",
++                buf);
++
++  wha_conf_t no_prefix = conf;
++  no_prefix.topic_prefix = "";
++  CHECK_ZERO(wha_format_state_topic(buf, sizeof(buf), &no_prefix, &ds_memory,
++                                    &vl_memory, 0));
++  EXPECT_EQ_STR("host.example.com/memory/memory-used", buf);
++
++  EXPECT_EQ_INT(ENOBUFS, wha_format_state_topic(buf, 16, &conf, &ds_memory,
++                                                &vl_memory, 0));
++
++  return 0;
++}
++
++DEF_TEST(discovery_topic) {
++  char buf[WHA_TOPIC_SIZE];
++
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &conf,
++                                        &ds_temperature, &vl_temperature, 0));
++  EXPECT_EQ_STR("homeassistant/sensor/host_example_com/"
++                "sensors_coretemp-isa-0000_temperature_temp1/config",
++                buf);
++
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &conf, &ds_if_octets,
++                                        &vl_if_octets, 0));
++  EXPECT_EQ_STR("homeassistant/sensor/host_example_com/"
++                "interface_eth_0__x__if_octets_rx/config",
++                buf);
++
++  return 0;
++}
++
++DEF_TEST(discovery) {
++  char buf[WHA_PAYLOAD_SIZE];
++
++  /* Built-in unit and device class. */
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &conf, &ds_temperature,
++                                  &vl_temperature, 0, /* is_rate = */ true));
++  EXPECT_EQ_STR("{\"name\":\"sensors-coretemp-isa-0000 temperature-temp1\","
++                "\"unique_id\":\"collectd_host_example_com_"
++                "sensors_coretemp-isa-0000_temperature_temp1\","
++                "\"state_topic\":\"collectd/host.example.com/"
++                "sensors-coretemp-isa-0000/temperature-temp1\","
++                "\"availability_topic\":\"collectd/example.com/status\","
++                "\"state_class\":\"measurement\","
++                "\"unit_of_measurement\":\"°C\","
++                "\"device_class\":\"temperature\","
++                "\"expire_after\":20,"
++                "\"device\":{\"identifiers\":[\"collectd_host_example_com\"],"
++                "\"name\":\"host.example.com\",\"model\":\"" PACKAGE_NAME "\"},"
++                "\"origin\":{\"name\":\"" PACKAGE_NAME
++                "\",\"sw_version\":\"" PACKAGE_VERSION
++                "\",\"support_url\":\"https://collectd.org/\"}}",
++                buf);
++
++  /* The type is left out of the name if it equals the plugin. */
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &conf, &ds_memory,
++                                  &vl_memory, 0, /* is_rate = */ true));
++  OK(strstr(buf, "{\"name\":\"memory used\",") == buf);
++  OK(strstr(buf,
++            "\"unit_of_measurement\":\"B\",\"device_class\":\"data_size\"") !=
++     NULL);
++
++  /* Strings are escaped; a configured type takes precedence. */
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &conf, &ds_if_octets,
++                                  &vl_if_octets, 1, /* is_rate = */ true));
++  OK(strstr(buf, "{\"name\":\"interface-eth+0#\\\"x\\\" if_octets tx\",") ==
++     buf);
++  OK(strstr(buf, "\"state_topic\":\"collectd/host.example.com/"
++                 "interface-eth_0_\\\"x\\\"/if_octets/tx\",") != NULL);
++  OK(strstr(buf, "\"state_class\":\"measurement\","
++                 "\"unit_of_measurement\":\"B\","
++                 "\"device_class\":\"data_size\","
++                 "\"suggested_display_precision\":2,"
++                 "\"expire_after\":20,") != NULL);
++
++  /* Built-in units describe rates, so they don't apply to raw counters. */
++  wha_conf_t no_types = conf;
++  no_types.types_num = 0;
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &no_types, &ds_if_octets,
++                                  &vl_if_octets, 0, /* is_rate = */ false));
++  OK(strstr(buf, "\"state_class\":\"total\",\"expire_after\"") != NULL);
++
++  /* Unlike a DERIVE, a COUNTER never decreases. */
++  data_source_t dsrc_counter[] = {{"value", DS_TYPE_COUNTER, 0, NAN}};
++  data_set_t ds_counter = {"counter", 1, dsrc_counter};
++  value_list_t vl_counter = vl_memory;
++  vl_counter.values = &(value_t){.counter = 42};
++  sstrncpy(vl_counter.type, "counter", sizeof(vl_counter.type));
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &no_types, &ds_counter,
++                                  &vl_counter, 0, /* is_rate = */ false));
++  OK(strstr(buf, "\"state_class\":\"total_increasing\",\"expire_after\"") !=
++     NULL);
++
++  /* Rates of types without a device class have a unit as well. */
++  data_set_t ds_if_packets = {"if_packets", 2, dsrc_if_octets};
++  value_list_t vl_if_packets = vl_if_octets;
++  sstrncpy(vl_if_packets.type, "if_packets", sizeof(vl_if_packets.type));
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &no_types, &ds_if_packets,
++                                  &vl_if_packets, 0, /* is_rate = */ true));
++  OK(strstr(buf, "\"state_class\":\"measurement\","
++                 "\"unit_of_measurement\":\"packets/s\","
++                 "\"suggested_display_precision\":2,") != NULL);
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &no_types, &ds_if_octets,
++                                  &vl_if_octets, 0, /* is_rate = */ true));
++  OK(strstr(buf, "\"unit_of_measurement\":\"B/s\","
++                 "\"device_class\":\"data_rate\",") != NULL);
++
++  EXPECT_EQ_INT(ENOBUFS,
++                wha_format_discovery(buf, 128, &conf, &ds_memory, &vl_memory, 0,
++                                     /* is_rate = */ true));
++
++  return 0;
++}
++
++DEF_TEST(lookup_type) {
++  wha_conf_t no_types = conf;
++  no_types.types_num = 0;
++
++  struct {
++    char const *plugin;
++    char const *type;
++    char const *type_instance;
++    char const *unit;
++    char const *device_class;
++  } cases[] = {
++      /* The charge of a battery is a percentage like any other, but for its
++       * device class. */
++      {"battery", "percent", "charged", "%", "battery"},
++      {"battery", "percent", "degraded", "%", NULL},
++      {"nut", "percent", "charge", "%", "battery"},
++      {"nut", "percent", "load", "%", NULL},
++      {"df", "percent", "charged", "%", NULL},
++      /* Units which only one plugin is known to use. */
++      {"nut", "timeleft", "battery", "s", "duration"},
++      {"apcups", "timeleft", "", NULL, NULL},
++      {"apcups", "charge", "", "%", "battery"},
++      {"battery", "charge", "", NULL, NULL},
++      {"barometer", "pressure", "", "hPa", "atmospheric_pressure"},
++      {"sensors", "pressure", "", NULL, NULL},
++      {"battery", "energy_wh", "", "Wh", "energy_storage"},
++      {"ntpd", "delay", "example.com", "s", "duration"},
++      {"netapp", "delay", "", NULL, NULL},
++      /* Any plugin. */
++      {"chrony", "time_offset", "", "s", "duration"},
++      {"smart", "smart_temperature", "", "°C", "temperature"},
++  };
++
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(cases); i++) {
++    value_list_t vl = {0};
++    sstrncpy(vl.plugin, cases[i].plugin, sizeof(vl.plugin));
++    sstrncpy(vl.type, cases[i].type, sizeof(vl.type));
++    sstrncpy(vl.type_instance, cases[i].type_instance,
++             sizeof(vl.type_instance));
++
++    wha_type_t const *t = wha_lookup_type(&no_types, &vl, /* is_rate = */ true);
++    printf("# %s/%s-%s\n", cases[i].plugin, cases[i].type,
++           cases[i].type_instance);
++    if (cases[i].unit == NULL) {
++      OK(t == NULL);
++      continue;
++    }
++    OK(t != NULL);
++    EXPECT_EQ_STR(cases[i].unit, t->unit);
++    if (cases[i].device_class == NULL)
++      OK(t->device_class == NULL);
++    else
++      EXPECT_EQ_STR(cases[i].device_class, t->device_class);
++  }
++
++  /* A configured type applies whatever the plugin is. */
++  value_list_t vl = {.plugin = "battery", .type = "gauge"};
++  wha_type_t const *t = wha_lookup_type(&conf, &vl, /* is_rate = */ true);
++  OK(t != NULL);
++  EXPECT_EQ_STR("ppm", t->unit);
++
++  return 0;
++}
++
++DEF_TEST(binary_sensor) {
++  char buf[WHA_PAYLOAD_SIZE];
++
++  /* The link state of the connectivity plugin. */
++  data_set_t ds_gauge = {"gauge", 1, dsrc_gauge};
++  value_list_t vl_link = {
++      .values = &(value_t){.gauge = 1},
++      .values_len = 1,
++      .interval = TIME_T_TO_CDTIME_T_STATIC(10),
++      .host = "host.example.com",
++      .plugin = "connectivity",
++      .plugin_instance = "eth0",
++      .type = "gauge",
++      .type_instance = "interface_status",
++  };
++
++  EXPECT_EQ_INT(WHA_KIND_LINK, wha_entity_kind(&conf, &ds_gauge, &vl_link, 0));
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &conf, &ds_gauge,
++                                        &vl_link, 0));
++  EXPECT_EQ_STR("homeassistant/binary_sensor/host_example_com/"
++                "connectivity_eth0/config",
++                buf);
++
++  /* The unit configured for "gauge" does not apply. */
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &conf, &ds_gauge, &vl_link,
++                                  0, /* is_rate = */ true));
++  EXPECT_EQ_STR("{\"name\":\"eth0\","
++                "\"unique_id\":\"collectd_host_example_com_connectivity_eth0\","
++                "\"state_topic\":\"collectd/host.example.com/connectivity-eth0/"
++                "gauge-interface_status\","
++                "\"availability_topic\":\"collectd/example.com/status\","
++                "\"payload_on\":\"1\",\"payload_off\":\"0\","
++                "\"device_class\":\"connectivity\","
++                "\"expire_after\":20,"
++                "\"device\":{\"identifiers\":[\"collectd_host_example_com\"],"
++                "\"name\":\"host.example.com\",\"model\":\"" PACKAGE_NAME "\"},"
++                "\"origin\":{\"name\":\"" PACKAGE_NAME
++                "\",\"sw_version\":\"" PACKAGE_VERSION
++                "\",\"support_url\":\"https://collectd.org/\"}}",
++                buf);
++
++  /* Other gauges of that plugin, or of others, are ordinary sensors. */
++  value_list_t vl_other = vl_link;
++  sstrncpy(vl_other.plugin, "snmp", sizeof(vl_other.plugin));
++  EXPECT_EQ_INT(WHA_KIND_SENSOR,
++                wha_entity_kind(&conf, &ds_gauge, &vl_other, 0));
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &conf, &ds_gauge,
++                                        &vl_other, 0));
++  EXPECT_EQ_STR("homeassistant/sensor/host_example_com/"
++                "snmp_eth0_gauge_interface_status/config",
++                buf);
++
++  /* The "bool" type is binary without being configured. */
++  data_set_t ds_bool = {"bool", 1, dsrc_gauge};
++  value_list_t vl_bool = vl_memory;
++  sstrncpy(vl_bool.plugin, "mysql", sizeof(vl_bool.plugin));
++  sstrncpy(vl_bool.type, "bool", sizeof(vl_bool.type));
++  sstrncpy(vl_bool.type_instance, "slave-sql-running",
++           sizeof(vl_bool.type_instance));
++  EXPECT_EQ_INT(WHA_KIND_BINARY, wha_entity_kind(&conf, &ds_bool, &vl_bool, 0));
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &conf, &ds_bool,
++                                        &vl_bool, 0));
++  EXPECT_EQ_STR("homeassistant/binary_sensor/host_example_com/"
++                "mysql_bool_slave-sql-running/config",
++                buf);
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &conf, &ds_bool, &vl_bool,
++                                  0, /* is_rate = */ true));
++  OK(strstr(buf, "\"payload_on\":\"1\",\"payload_off\":\"0\","
++                 "\"expire_after\":20,") != NULL);
++  OK(strstr(buf, "state_class") == NULL);
++
++  /* Other types are if configured so, with the device class given. */
++  wha_type_t binary_types[] = {
++      {"memory", "ignored", "problem", .binary = true},
++  };
++  wha_conf_t binary_conf = conf;
++  binary_conf.types = binary_types;
++  binary_conf.types_num = STATIC_ARRAY_SIZE(binary_types);
++  EXPECT_EQ_INT(WHA_KIND_BINARY,
++                wha_entity_kind(&binary_conf, &ds_memory, &vl_memory, 0));
++  CHECK_ZERO(wha_format_discovery(buf, sizeof(buf), &binary_conf, &ds_memory,
++                                  &vl_memory, 0, /* is_rate = */ true));
++  OK(strstr(buf, "\"payload_on\":\"1\",\"payload_off\":\"0\","
++                 "\"device_class\":\"problem\",\"expire_after\"") != NULL);
++  OK(strstr(buf, "unit_of_measurement") == NULL);
++
++  /* Only gauges can be binary. */
++  wha_type_t derive_types[] = {{"if_octets", NULL, NULL, .binary = true}};
++  binary_conf.types = derive_types;
++  EXPECT_EQ_INT(WHA_KIND_SENSOR,
++                wha_entity_kind(&binary_conf, &ds_if_octets, &vl_if_octets, 0));
++
++  return 0;
++}
++
++DEF_TEST(value) {
++  char buf[64];
++  bool is_rate = false;
++
++  CHECK_ZERO(wha_format_value(buf, sizeof(buf), &ds_temperature,
++                              &vl_temperature, 0, NULL, &is_rate));
++  EXPECT_EQ_STR("21.5", buf);
++  OK(is_rate);
++
++  /* Raw counter. */
++  CHECK_ZERO(wha_format_value(buf, sizeof(buf), &ds_if_octets, &vl_if_octets, 1,
++                              NULL, &is_rate));
++  EXPECT_EQ_STR("2000", buf);
++  OK(!is_rate);
++
++  /* Rate; not available until there are two values. */
++  gauge_t rates[] = {12.5, NAN};
++  CHECK_ZERO(wha_format_value(buf, sizeof(buf), &ds_if_octets, &vl_if_octets, 0,
++                              rates, &is_rate));
++  EXPECT_EQ_STR("12.5", buf);
++  OK(is_rate);
++  EXPECT_EQ_INT(ENOENT, wha_format_value(buf, sizeof(buf), &ds_if_octets,
++                                         &vl_if_octets, 1, rates, &is_rate));
++
++  /* Rates are rounded to two decimals, without trailing zeros. */
++  struct {
++    gauge_t rate;
++    char const *want;
++  } cases[] = {
++      {136.400599062019, "136.4"},
++      {260953.392508364, "260953.39"},
++      {3.0, "3"},
++      {100.0, "100"},
++      {0.0, "0"},
++      {-0.001, "0"},
++      {-2.5, "-2.5"},
++      {0.005001, "0.01"},
++      {1e18, "1e+18"},
++  };
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(cases); i++) {
++    rates[0] = cases[i].rate;
++    CHECK_ZERO(wha_format_value(buf, sizeof(buf), &ds_if_octets, &vl_if_octets,
++                                0, rates, &is_rate));
++    EXPECT_EQ_STR(cases[i].want, buf);
++  }
++
++  value_list_t vl_nan = vl_temperature;
++  vl_nan.values = &(value_t){.gauge = NAN};
++  EXPECT_EQ_INT(ENOENT, wha_format_value(buf, sizeof(buf), &ds_temperature,
++                                         &vl_nan, 0, NULL, &is_rate));
++
++  return 0;
++}
++
++DEF_TEST(json_string) {
++  char buf[64];
++  wha_buf_t b = {.ptr = buf, .size = sizeof(buf)};
++
++  wha_buf_json_string(&b, "a\"b\\c\n\x01°");
++  OK(!b.truncated);
++  EXPECT_EQ_STR("\"a\\\"b\\\\c\\u000a\\u0001°\"", buf);
++
++  return 0;
++}
++
++int main(void) {
++  RUN_TEST(state_topic);
++  RUN_TEST(discovery_topic);
++  RUN_TEST(discovery);
++  RUN_TEST(lookup_type);
++  RUN_TEST(binary_sensor);
++  RUN_TEST(value);
++  RUN_TEST(json_string);
++
++  END_TEST;
++}

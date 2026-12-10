@@ -1,0 +1,609 @@
+From 1447a78c058491efa035e925335ea4adc40cdb27 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Mon, 7 Dec 2026 10:32:34 +0000
+Subject: [PATCH] write_homeassistant plugin: Allow a <Type> block for one data
+ source
+
+A type may have more than one data source, each of which is a sensor of
+its own, and "%{ds_name}" is all that tells them apart in a name: the
+load can be "load shortterm" but not "Load (1 min)". Add "DataSource" to
+the <Type> block, which makes it apply to the one data source only, as
+"Plugin" and "TypeInstance" do for one plugin and one type instance.
+
+Such a block is typically there for the name alone, so options which are
+not given in a block are now taken from the closest less specific block
+which applies to all the same values, configured or built in. Before,
+they were only taken from what is built in.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+(cherry picked from commit bc8e890e2e0d3a51f600b4986b428424bf394540)
+---
+ src/collectd.conf.in           |   1 +
+ src/collectd.conf.pod          |  48 +++++++--
+ src/write_homeassistant.c      | 178 ++++++++++++++++++++-------------
+ src/write_homeassistant_test.c | 148 +++++++++++++++++++++------
+ 4 files changed, 260 insertions(+), 115 deletions(-)
+
+--- a/src/collectd.conf.in
++++ b/src/collectd.conf.in
+@@ -2031,6 +2031,7 @@
+ #		<Type "gauge">
+ #			Plugin "connectivity"
+ #			TypeInstance "interface_status"
++#			DataSource "value"
+ #			Unit ""
+ #			DeviceClass "connectivity"
+ #			Binary true
+--- a/src/collectd.conf.pod
++++ b/src/collectd.conf.pod
+@@ -11227,15 +11227,17 @@ and C<COUNTER> types the built-in units
+ only used if B<StoreRates> is enabled, while units configured here are used as
+ they are.
+ 
+-A block applies to all values of the type unless B<Plugin> or B<TypeInstance>
+-restrict it, and there may be several blocks for the same type which differ in
+-these. The most specific block applies to a value: one with B<Plugin> rather
+-than one with only B<TypeInstance>, and either rather than one with neither.
+-That holds for what is built in as well, so a block for all values of a type
+-does not change the values of one plugin for which a more specific block is
+-built in. Options which are not given in a block keep what is built in for the
+-values it applies to, so a block for the values of one plugin still has the
+-unit which is built in for the type.
++A block applies to all values of the type, unless it has B<Plugin>,
++B<TypeInstance> or B<DataSource>, each of which makes it apply only to the
++values which match. There may be several blocks for the same type which differ
++in these. The most specific block applies to a value: one with
++B<Plugin> rather than one without, then one with B<TypeInstance>, then one with
++B<DataSource>. That holds for what is built in as well, so a block for all
++values of a type does not change the values of one plugin for which a more
++specific block is built in. Options which are not given in a block are taken
++from the closest less specific block which applies to all the same values, be
++that configured or built in. So a block which only names the values of one
++plugin, or one data source, still has the unit of the type.
+ 
+ =over 4
+ 
+@@ -11247,6 +11249,12 @@ Only apply this block to values of the p
+ 
+ Only apply this block to values with the type instance I<TypeInstance>.
+ 
++=item B<DataSource> I<Name>
++
++Only apply this block to the data source I<Name> of the type, e.g.
++C<shortterm> of the C<load> type. Each data source of a value is a sensor of
++its own.
++
+ =item B<Unit> I<Unit>
+ 
+ The unit of measurement, e.g. C<W>. An empty string announces the sensor
+@@ -11288,8 +11296,26 @@ C<%{type_instance}> and C<%{ds_name}> ar
+ value and the name of the data source. The object ID has to be unique among
+ the values of a host, so for a type with more than one data source it needs
+ C<%{ds_name}>. Characters which are not allowed in an object ID are replaced
+-with underscores. For example, this is the block which is built in for the
+-link state:
++with underscores. For example, this names the three sensors of the I<load
++plugin>, and rounds them all:
++
++ <Type "load">
++   AccuracyDecimals 2
++ </Type>
++ <Type "load">
++   DataSource "shortterm"
++   EntityNameFormat "Load (1 min)"
++ </Type>
++ <Type "load">
++   DataSource "midterm"
++   EntityNameFormat "Load (5 min)"
++ </Type>
++ <Type "load">
++   DataSource "longterm"
++   EntityNameFormat "Load (15 min)"
++ </Type>
++
++And this is the block which is built in for the link state:
+ 
+  <Type "gauge">
+    Plugin "connectivity"
+--- a/src/write_homeassistant.c
++++ b/src/write_homeassistant.c
+@@ -73,13 +73,16 @@ struct wha_type_s {
+   char *unit;
+   char *device_class;
+   bool binary; /* a gauge which is either zero or not */
++  bool has_binary;
+   /* The number of decimals which gauges and rates are rounded to. */
+   bool has_accuracy_decimals;
+   int accuracy_decimals;
+-  /* Restrict the entry to the values of one plugin, or to one type instance,
+-   * where the type alone doesn't tell what a value is. */
++  /* Restrict the entry to the values of one plugin, to one type instance, or
++   * to one data source of the type, where the type alone doesn't tell what a
++   * value is. */
+   char *plugin;
+   char *type_instance;
++  char *data_source;
+   /* Templates for the object ID and the name of the entity, to replace the
+    * defaults which are made of the whole identifier. */
+   char *id_format;
+@@ -306,7 +309,8 @@ static wha_state_class_t wha_state_class
+ 
+ /* How much an entry narrows down what it applies to. */
+ static int wha_type_specificity(wha_type_t const *t) {
+-  return ((t->plugin != NULL) ? 2 : 0) + ((t->type_instance != NULL) ? 1 : 0);
++  return ((t->plugin != NULL) ? 4 : 0) + ((t->type_instance != NULL) ? 2 : 0) +
++         ((t->data_source != NULL) ? 1 : 0);
+ }
+ 
+ static int wha_strcmp_null(char const *a, char const *b) {
+@@ -333,7 +337,11 @@ static int wha_type_cmp(void const *a, v
+   if (status != 0)
+     return status;
+ 
+-  return wha_strcmp_null(ta->type_instance, tb->type_instance);
++  status = wha_strcmp_null(ta->type_instance, tb->type_instance);
++  if (status != 0)
++    return status;
++
++  return wha_strcmp_null(ta->data_source, tb->data_source);
+ }
+ 
+ static int wha_type_key_cmp(void const *key, void const *elem) {
+@@ -341,10 +349,11 @@ static int wha_type_key_cmp(void const *
+   return strcmp(key, t->type);
+ }
+ 
+-/* Returns the most specific entry of a sorted array which applies to "vl". */
++/* Returns the most specific entry of a sorted array which applies to the data
++ * source "ds_name" of "vl". */
+ static wha_type_t const *wha_find_type(wha_type_t const *types,
+-                                       size_t types_num,
+-                                       value_list_t const *vl) {
++                                       size_t types_num, value_list_t const *vl,
++                                       char const *ds_name) {
+   if (types_num == 0)
+     return NULL;
+ 
+@@ -363,6 +372,8 @@ static wha_type_t const *wha_find_type(w
+     if ((t->type_instance != NULL) &&
+         (strcmp(vl->type_instance, t->type_instance) != 0))
+       continue;
++    if ((t->data_source != NULL) && (strcmp(ds_name, t->data_source) != 0))
++      continue;
+     return t;
+   }
+ 
+@@ -371,16 +382,17 @@ static wha_type_t const *wha_find_type(w
+ 
+ static wha_type_t const *wha_lookup_type(wha_conf_t const *conf,
+                                          value_list_t const *vl,
++                                         char const *ds_name,
+                                          wha_state_class_t state_class) {
+   wha_type_t const *configured =
+-      wha_find_type(conf->types, conf->types_num, vl);
++      wha_find_type(conf->types, conf->types_num, vl, ds_name);
+ 
+   /* What is built in describes gauges and rates. */
+   if (state_class != WHA_STATE_CLASS_MEASUREMENT)
+     return configured;
+ 
+   wha_type_t const *builtin = wha_find_type(
+-      wha_builtin_types, STATIC_ARRAY_SIZE(wha_builtin_types), vl);
++      wha_builtin_types, STATIC_ARRAY_SIZE(wha_builtin_types), vl, ds_name);
+   if ((configured == NULL) || (builtin == NULL))
+     return (configured != NULL) ? configured : builtin;
+ 
+@@ -394,7 +406,8 @@ static wha_type_t const *wha_ds_type(wha
+                                      data_set_t const *ds,
+                                      value_list_t const *vl, size_t ds_index) {
+   return wha_lookup_type(
+-      conf, vl, wha_state_class(ds->ds[ds_index].type, conf->store_rates));
++      conf, vl, ds->ds[ds_index].name,
++      wha_state_class(ds->ds[ds_index].type, conf->store_rates));
+ }
+ 
+ /* Returns the number of decimals to round a value to, or -1 to publish it as
+@@ -557,7 +570,7 @@ static int wha_format_discovery(char *bu
+ 
+   int ds_type = ds->ds[ds_index].type;
+   wha_state_class_t state_class = wha_state_class(ds_type, conf->store_rates);
+-  wha_type_t const *type = wha_lookup_type(conf, vl, state_class);
++  wha_type_t const *type = wha_ds_type(conf, ds, vl, ds_index);
+   wha_kind_t kind = wha_entity_kind(conf, ds, vl, ds_index);
+ 
+   int status = wha_format_ids(node_id, sizeof(node_id), object_id,
+@@ -885,6 +898,7 @@ static void wha_type_free(wha_type_t *ty
+   sfree(type->device_class);
+   sfree(type->plugin);
+   sfree(type->type_instance);
++  sfree(type->data_source);
+   sfree(type->id_format);
+   sfree(type->name_format);
+ }
+@@ -1107,37 +1121,92 @@ static int wha_write(data_set_t const *d
+  * Configuration
+  */
+ 
+-/* Returns what is built in for the values which a block applies to: the most
+- * specific entry which is not restricted to anything the block is not. */
+-static wha_type_t const *wha_builtin_for_block(wha_type_t const *type) {
+-  for (size_t i = 0; i < STATIC_ARRAY_SIZE(wha_builtin_types); i++) {
+-    wha_type_t const *builtin = wha_builtin_types + i;
+-
+-    if (strcmp(type->type, builtin->type) != 0)
+-      continue;
+-    if ((builtin->plugin != NULL) &&
+-        (wha_strcmp_null(type->plugin, builtin->plugin) != 0))
+-      continue;
+-    if ((builtin->type_instance != NULL) &&
+-        (wha_strcmp_null(type->type_instance, builtin->type_instance) != 0))
+-      continue;
+-    return builtin;
+-  }
+-
+-  return NULL;
++/* Whether "general" applies to all the values that "specific" applies to. */
++static bool wha_type_covers(wha_type_t const *general,
++                            wha_type_t const *specific) {
++  if (strcmp(general->type, specific->type) != 0)
++    return false;
++  if ((general->plugin != NULL) &&
++      (wha_strcmp_null(specific->plugin, general->plugin) != 0))
++    return false;
++  if ((general->type_instance != NULL) &&
++      (wha_strcmp_null(specific->type_instance, general->type_instance) != 0))
++    return false;
++  if ((general->data_source != NULL) &&
++      (wha_strcmp_null(specific->data_source, general->data_source) != 0))
++    return false;
++  return true;
+ }
+ 
+-static int wha_strdup_opt(char **dest, char const *src) {
+-  if (src == NULL)
++static int wha_strdup_unset(char **dest, char const *src) {
++  if ((*dest != NULL) || (src == NULL))
+     return 0;
+   *dest = strdup(src);
+   return (*dest != NULL) ? 0 : ENOMEM;
+ }
+ 
++/* Options which are not given in a block are those of the closest block which
++ * applies to all its values, be that configured or built in. So a block which
++ * names the percentages of one plugin, or one data source of a type, still has
++ * the unit. Sorts the blocks, which wha_find_type() relies on. */
++static int wha_resolve_types(wha_conf_t *conf) {
++  if (conf->types_num == 0)
++    return 0;
++
++  qsort(conf->types, conf->types_num, sizeof(*conf->types), wha_type_cmp);
++  for (size_t i = 1; i < conf->types_num; i++) {
++    if (wha_type_cmp(conf->types + i - 1, conf->types + i) != 0)
++      continue;
++    ERROR("write_homeassistant plugin: There is more than one \"Type\" "
++          "block for \"%s\" in node \"%s\".",
++          conf->types[i].type, conf->name);
++    return EINVAL;
++  }
++
++  /* From the least to the most specific block of each type, so that what a
++   * block inherits from is complete already. */
++  for (size_t i = conf->types_num; i-- > 0;) {
++    wha_type_t *type = conf->types + i;
++    wha_type_t const *parent = NULL;
++
++    for (size_t j = i + 1; (parent == NULL) && (j < conf->types_num); j++)
++      if (wha_type_covers(conf->types + j, type))
++        parent = conf->types + j;
++
++    for (size_t j = 0; j < STATIC_ARRAY_SIZE(wha_builtin_types); j++) {
++      wha_type_t const *builtin = wha_builtin_types + j;
++      if (!wha_type_covers(builtin, type))
++        continue;
++      /* The first one is the most specific of them. */
++      if ((parent == NULL) ||
++          (wha_type_specificity(builtin) > wha_type_specificity(parent)))
++        parent = builtin;
++      break;
++    }
++    if (parent == NULL)
++      continue;
++
++    if (!type->has_binary)
++      type->binary = parent->binary;
++    if (!type->has_accuracy_decimals) {
++      type->has_accuracy_decimals = parent->has_accuracy_decimals;
++      type->accuracy_decimals = parent->accuracy_decimals;
++    }
++    if ((wha_strdup_unset(&type->unit, parent->unit) != 0) ||
++        (wha_strdup_unset(&type->device_class, parent->device_class) != 0) ||
++        (wha_strdup_unset(&type->id_format, parent->id_format) != 0) ||
++        (wha_strdup_unset(&type->name_format, parent->name_format) != 0))
++      return ENOMEM;
++  }
++
++  return 0;
++}
++
+ /*
+  * <Type "gauge">
+  *   Plugin "connectivity"
+  *   TypeInstance "interface_status"
++ *   DataSource "value"
+  *   Unit ""
+  *   DeviceClass "connectivity"
+  *   Binary true
+@@ -1151,7 +1220,6 @@ static int wha_config_type(wha_conf_t *c
+ 
+   int status = cf_util_get_string(ci, &type.type);
+ 
+-  /* What the block applies to. */
+   for (int i = 0; (status == 0) && (i < ci->children_num); i++) {
+     oconfig_item_t *child = ci->children + i;
+ 
+@@ -1159,36 +1227,16 @@ static int wha_config_type(wha_conf_t *c
+       status = cf_util_get_string(child, &type.plugin);
+     else if (strcasecmp("TypeInstance", child->key) == 0)
+       status = cf_util_get_string(child, &type.type_instance);
+-  }
+-
+-  /* Options which are not given keep what is built in for these values, e.g.
+-   * a block for the percentages of one plugin still has the unit. */
+-  wha_type_t const *builtin =
+-      (status == 0) ? wha_builtin_for_block(&type) : NULL;
+-  if (builtin != NULL) {
+-    type.binary = builtin->binary;
+-    type.has_accuracy_decimals = builtin->has_accuracy_decimals;
+-    type.accuracy_decimals = builtin->accuracy_decimals;
+-    if ((wha_strdup_opt(&type.unit, builtin->unit) != 0) ||
+-        (wha_strdup_opt(&type.device_class, builtin->device_class) != 0) ||
+-        (wha_strdup_opt(&type.id_format, builtin->id_format) != 0) ||
+-        (wha_strdup_opt(&type.name_format, builtin->name_format) != 0))
+-      status = ENOMEM;
+-  }
+-
+-  for (int i = 0; (status == 0) && (i < ci->children_num); i++) {
+-    oconfig_item_t *child = ci->children + i;
+-
+-    if ((strcasecmp("Plugin", child->key) == 0) ||
+-        (strcasecmp("TypeInstance", child->key) == 0))
+-      continue;
++    else if (strcasecmp("DataSource", child->key) == 0)
++      status = cf_util_get_string(child, &type.data_source);
+     else if (strcasecmp("Unit", child->key) == 0)
+       status = cf_util_get_string(child, &type.unit);
+     else if (strcasecmp("DeviceClass", child->key) == 0)
+       status = cf_util_get_string(child, &type.device_class);
+-    else if (strcasecmp("Binary", child->key) == 0)
++    else if (strcasecmp("Binary", child->key) == 0) {
+       status = cf_util_get_boolean(child, &type.binary);
+-    else if (strcasecmp("AccuracyDecimals", child->key) == 0) {
++      type.has_binary = true;
++    } else if (strcasecmp("AccuracyDecimals", child->key) == 0) {
+       status = cf_util_get_int(child, &type.accuracy_decimals);
+       if ((status == 0) &&
+           ((type.accuracy_decimals < 0) || (type.accuracy_decimals > 15))) {
+@@ -1337,20 +1385,8 @@ static int wha_config_node(oconfig_item_
+     status = EINVAL;
+   }
+ 
+-  /* wha_find_type() relies on the order, and returns the first of two blocks
+-   * which apply to the same values. */
+-  if ((status == 0) && (conf->types_num > 1)) {
+-    qsort(conf->types, conf->types_num, sizeof(*conf->types), wha_type_cmp);
+-    for (size_t i = 1; i < conf->types_num; i++) {
+-      if (wha_type_cmp(conf->types + i - 1, conf->types + i) != 0)
+-        continue;
+-      ERROR("write_homeassistant plugin: There is more than one \"Type\" "
+-            "block for \"%s\" in node \"%s\".",
+-            conf->types[i].type, conf->name);
+-      status = EINVAL;
+-      break;
+-    }
+-  }
++  if (status == 0)
++    status = wha_resolve_types(conf);
+ 
+   if (status != 0) {
+     wha_free(conf);
+--- a/src/write_homeassistant_test.c
++++ b/src/write_homeassistant_test.c
+@@ -251,7 +251,7 @@ DEF_TEST(lookup_type) {
+              sizeof(vl.type_instance));
+ 
+     wha_type_t const *t =
+-        wha_lookup_type(&no_types, &vl, WHA_STATE_CLASS_MEASUREMENT);
++        wha_lookup_type(&no_types, &vl, "value", WHA_STATE_CLASS_MEASUREMENT);
+     printf("# %s/%s-%s\n", cases[i].plugin, cases[i].type,
+            cases[i].type_instance);
+     if (cases[i].unit == NULL) {
+@@ -269,7 +269,7 @@ DEF_TEST(lookup_type) {
+   /* A configured type applies whatever the plugin is. */
+   value_list_t vl = {.plugin = "battery", .type = "gauge"};
+   wha_type_t const *t =
+-      wha_lookup_type(&conf, &vl, WHA_STATE_CLASS_MEASUREMENT);
++      wha_lookup_type(&conf, &vl, "value", WHA_STATE_CLASS_MEASUREMENT);
+   OK(t != NULL);
+   EXPECT_EQ_STR("ppm", t->unit);
+ 
+@@ -494,45 +494,96 @@ DEF_TEST(builtin_types_sorted) {
+   return 0;
+ }
+ 
+-/* What a <Type> block starts from. */
+-DEF_TEST(builtin_for_block) {
++/* What is not given in a <Type> block. */
++DEF_TEST(resolve_types) {
++  wha_type_t types[] = {
++      {.type = strdup("percent"), .plugin = strdup("nut")},
++      {.type = strdup("load"),
++       .data_source = strdup("shortterm"),
++       .name_format = strdup("Load (1 min)")},
++      {.type = strdup("percent"),
++       .plugin = strdup("nut"),
++       .type_instance = strdup("charge"),
++       .name_format = strdup("Battery")},
++      {.type = strdup("load"),
++       .has_accuracy_decimals = true,
++       .accuracy_decimals = 1},
++      {.type = strdup("percent"),
++       .plugin = strdup("cpu"),
++       .unit = strdup("percent"),
++       .has_accuracy_decimals = true},
++      {.type = strdup("percent"),
++       .plugin = strdup("cpu"),
++       .type_instance = strdup("idle"),
++       .binary = true,
++       .has_binary = true},
++      {.type = strdup("pressure")},
++  };
++  wha_conf_t c = conf;
++  c.types = types;
++  c.types_num = STATIC_ARRAY_SIZE(types);
++  CHECK_ZERO(wha_resolve_types(&c));
++
+   struct {
+-    wha_type_t block;
++    wha_type_t key;
+     char const *unit;
+     char const *device_class;
++    char const *name_format;
++    int accuracy_decimals;
++    bool binary;
+   } cases[] = {
+-      {{"percent"}, "%", NULL},
+-      /* A block for one plugin keeps what is built in for all of them, */
+-      {{"percent", .plugin = "cpu"}, "%", NULL},
+-      {{"percent", .type_instance = "idle"}, "%", NULL},
+-      {{"temperature", .plugin = "sensors", .type_instance = "temp1"},
+-       "°C",
+-       "temperature"},
+-      /* or what is built in for just the values it applies to, */
+-      {{"percent", .plugin = "nut", .type_instance = "charge"}, "%", "battery"},
+-      /* but not what is built in for only some of them. */
+-      {{"percent", .plugin = "nut"}, "%", NULL},
+-      {{"percent", .type_instance = "charge"}, "%", NULL},
+-      {{"pressure"}, NULL, NULL},
+-      {{"pressure", .plugin = "barometer"}, "hPa", "atmospheric_pressure"},
+-      {{"gauge", .plugin = "connectivity"}, NULL, NULL},
++      /* What is configured for all values of the type, */
++      {{"load", .data_source = "shortterm"}, NULL, NULL, "Load (1 min)", 1},
++      {{"load"}, NULL, NULL, NULL, 1},
++      /* what is built in for all values of the type, */
++      {{"percent", .plugin = "nut"}, "%", NULL, NULL, -1},
++      /* or for just these values, */
++      {{"percent", .plugin = "nut", .type_instance = "charge"},
++       "%",
++       "battery",
++       "Battery",
++       -1},
++      /* or the closest block which is configured. */
++      {{"percent", .plugin = "cpu"}, "percent", NULL, NULL, 0},
++      {{"percent", .plugin = "cpu", .type_instance = "idle"},
++       "percent",
++       NULL,
++       NULL,
++       0,
++       true},
++      /* What is built in for only some of the values is not for all. */
++      {{"pressure"}, NULL, NULL, NULL, -1},
+   };
+-
+   for (size_t i = 0; i < STATIC_ARRAY_SIZE(cases); i++) {
+-    wha_type_t const *t = wha_builtin_for_block(&cases[i].block);
+-    printf("# %zu: %s\n", i, cases[i].block.type);
+-    if (cases[i].unit == NULL) {
+-      OK(t == NULL);
+-      continue;
+-    }
++    wha_type_t const *t =
++        bsearch(&cases[i].key, types, STATIC_ARRAY_SIZE(types), sizeof(*types),
++                wha_type_cmp);
++    printf("# %zu: %s\n", i, cases[i].key.type);
+     OK(t != NULL);
+-    EXPECT_EQ_STR(cases[i].unit, t->unit);
+-    if (cases[i].device_class == NULL)
+-      OK(t->device_class == NULL);
+-    else
+-      EXPECT_EQ_STR(cases[i].device_class, t->device_class);
++#define EXPECT_EQ_STR_NULL(want, got)                                          \
++  do {                                                                         \
++    if ((want) == NULL)                                                        \
++      OK((got) == NULL);                                                       \
++    else                                                                       \
++      EXPECT_EQ_STR((want), (got));                                            \
++  } while (0)
++    EXPECT_EQ_STR_NULL(cases[i].unit, t->unit);
++    EXPECT_EQ_STR_NULL(cases[i].device_class, t->device_class);
++    EXPECT_EQ_STR_NULL(cases[i].name_format, t->name_format);
++    EXPECT_EQ_INT(cases[i].accuracy_decimals,
++                  t->has_accuracy_decimals ? t->accuracy_decimals : -1);
++    EXPECT_EQ_INT(cases[i].binary, t->binary);
+   }
+ 
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(types); i++)
++    wha_type_free(types + i);
++
++  /* Two blocks for the same values. */
++  wha_type_t duplicates[] = {{"load"}, {"percent"}, {"load"}};
++  c.types = duplicates;
++  c.types_num = STATIC_ARRAY_SIZE(duplicates);
++  EXPECT_EQ_INT(EINVAL, wha_resolve_types(&c));
++
+   return 0;
+ }
+ 
+@@ -550,6 +601,9 @@ DEF_TEST(formats) {
+       {"if_octets", "B/s", "data_rate", .plugin = "interface",
+        .id_format = "%{plugin}_%{plugin_instance}_%{ds_name}",
+        .name_format = "%{host} %{type} %{ds_name}%{type_instance}"},
++      {"load", .data_source = "midterm", .name_format = "Load (5 min)"},
++      {"load", .data_source = "shortterm", .name_format = "Load (1 min)"},
++      {"load", .has_accuracy_decimals = true, .accuracy_decimals = 1},
+   };
+   wha_conf_t fmt = conf;
+   fmt.types = types;
+@@ -589,6 +643,34 @@ DEF_TEST(formats) {
+                                   &vl_if_octets, 1));
+   OK(strstr(buf, "{\"name\":\"host.example.com if_octets tx\",") == buf);
+ 
++  /* A block may be for one data source of a type. */
++  data_source_t dsrc_load[] = {{"shortterm", DS_TYPE_GAUGE, 0, 5000},
++                               {"midterm", DS_TYPE_GAUGE, 0, 5000},
++                               {"longterm", DS_TYPE_GAUGE, 0, 5000}};
++  data_set_t ds_load = {"load", 3, dsrc_load};
++  value_list_t vl_load = {
++      .values = (value_t[]){{.gauge = 1.25}, {.gauge = 2.25}, {.gauge = 3.25}},
++      .values_len = 3,
++      .interval = TIME_T_TO_CDTIME_T_STATIC(10),
++      .host = "host.example.com",
++      .plugin = "load",
++      .type = "load",
++  };
++  char const *load_names[] = {"Load (1 min)", "Load (5 min)", "load longterm"};
++  for (size_t i = 0; i < STATIC_ARRAY_SIZE(load_names); i++) {
++    char want[64];
++    snprintf(want, sizeof(want), "{\"name\":\"%s\",", load_names[i]);
++    CHECK_ZERO(
++        wha_format_discovery(buf, sizeof(buf), &fmt, &ds_load, &vl_load, i));
++    OK(strstr(buf, want) == buf);
++  }
++  /* The ID is the default. */
++  CHECK_ZERO(wha_format_discovery_topic(buf, sizeof(buf), &fmt, &ds_load,
++                                        &vl_load, 0));
++  EXPECT_EQ_STR("homeassistant/sensor/host_example_com/load_load_shortterm/"
++                "config",
++                buf);
++
+   /* Other plugins keep the default ID and name. */
+   value_list_t vl_other = vl_if_octets;
+   sstrncpy(vl_other.plugin, "netlink", sizeof(vl_other.plugin));
+@@ -621,7 +703,7 @@ int main(void) {
+   RUN_TEST(value);
+   RUN_TEST(state_class);
+   RUN_TEST(builtin_types_sorted);
+-  RUN_TEST(builtin_for_block);
++  RUN_TEST(resolve_types);
+   RUN_TEST(formats);
+   RUN_TEST(json_string);
+ 
