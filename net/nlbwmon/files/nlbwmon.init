@@ -62,6 +62,7 @@ parse_config() {
 	config_get dir "$cfg" database_directory /var/lib/nlbwmon
 
 	mkdir -p "$dir"
+	chown -hR nlbwmon:nlbwmon "$dir"
 	procd_append_param command -o "$dir"
 
 	add_option "$cfg" -b netlink_buffer_size 524288
@@ -79,6 +80,10 @@ parse_config() {
 }
 
 start_service() {
+	mkdir -p /var/run/nlbwmon
+	chown nlbwmon:nlbwmon /var/run/nlbwmon
+	[ -e /tmp/0.db ] && chown -h nlbwmon:nlbwmon /tmp/0.db
+
 	procd_open_instance
 	procd_set_param stderr 1
 	procd_set_param command "$PROG"
@@ -86,6 +91,13 @@ start_service() {
 
 	config_load nlbwmon
 	config_foreach parse_config nlbwmon
+
+	[ -x /sbin/ujail -a -e /etc/capabilities/nlbwmon.json ] && {
+		procd_add_jail nlbwmon
+		procd_set_param user nlbwmon
+		procd_set_param group nlbwmon
+		procd_set_param capabilities /etc/capabilities/nlbwmon.json
+	}
 
 	procd_close_instance
 }

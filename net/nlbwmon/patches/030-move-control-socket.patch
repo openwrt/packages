@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roberto Andrei Bolda <rbolda@taladin.ro>
+Date: Mon, 7 Dec 2026 12:00:00 +0200
+Subject: [PATCH] move the control socket into its own directory
+
+Creating the socket directly in /var/run requires root. Put it in
+/var/run/nlbwmon/, which the init script hands over to the service user,
+so that the daemon does not need CAP_DAC_OVERRIDE. The "nlbw" client
+shares the default path.
+
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/nlbwmon.c
++++ b/nlbwmon.c
+@@ -72,7 +72,7 @@ struct options opt = {
+ 	.netlink_buffer_size = 524288,
+ 
+ 	.tempdir = "/tmp",
+-	.socket = "/var/run/nlbwmon.sock",
++	.socket = "/var/run/nlbwmon/nlbwmon.sock",
+ 	.protocol_db = "/usr/share/nlbwmon/protocols",
+ 
+ 	.db = {
