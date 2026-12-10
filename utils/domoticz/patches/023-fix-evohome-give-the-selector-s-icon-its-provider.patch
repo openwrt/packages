@@ -1,0 +1,27 @@
+From 8bf3aca6c27b1ce4583529f55abb3c717299f3a0 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sat, 12 Dec 2026 11:34:39 +0000
+Subject: [PATCH] fix(evohome): give the selector's icon its provider
+
+An icon set from the web interface always has "t", for where the
+glyphs come from, and NormaliseDeviceIcon() won't take one without
+it. The icon the controller's selector is created with had none. It
+is shown all the same, as nothing which shows an icon looks at "t"
+yet, but it should be the same as any other.
+
+(cherry picked from commit 4bd69038d6aa73c9d99a2d552977dce30be8d9d4)
+---
+ hardware/EvohomeBase.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/hardware/EvohomeBase.cpp
++++ b/hardware/EvohomeBase.cpp
+@@ -93,7 +93,7 @@ void CEvohomeBase::SendControllerMode(co
+ 	const std::string szOptions = m_sql.FormatDeviceOptions(
+ 		m_sql.BuildDeviceOptions("SelectorStyle:1;LevelNames:" + szLevelNames + ";LevelOffHidden:false;LevelActions:", false));
+ 	// A glyph for Normal, which is the selector being off, and another for all the other modes
+-	const char *szIcon = R"({"on":"fa-solid fa-sliders","off":"fa-solid fa-house-user"})";
++	const char *szIcon = R"({"t":"fa","on":"fa-solid fa-sliders","off":"fa-solid fa-house-user"})";
+ 	m_sql.safe_query("UPDATE DeviceStatus SET Name='%q', SwitchType=%d, Icon='%q', Options='%q' WHERE (HardwareID==%d) AND (DeviceID=='%08X') AND (Unit==0) AND (Type==%d)",
+ 			 szDevName.c_str(), (int)STYPE_Selector, szIcon, szOptions.c_str(), m_HwdID, nID, (int)pTypeGeneralSwitch);
+ }
