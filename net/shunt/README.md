@@ -34,8 +34,8 @@ The one thing that defines the project: **shunt is not bound to any DNS backend.
 For a typical setup these few steps are enough - see the sections below for details:
 1. Install the LuCI companion package: `apk update && apk add luci-app-shunt` (this pulls in the `shunt` backend as a dependency).
 2. Make reverse path filtering loose and give the policy interface a masquerading firewall zone - both once, both shown under [Prerequisites](#prerequisites). Without the first, marked traffic is dropped; without the second it is marked and routed and then goes nowhere, which looks exactly like shunt not working.
-4. Open LuCI under `Services -> shunt`, add a policy on the `Policies` tab: pick the `Interface`, name the clients under `Source addresses` or `Source MAC addresses`, and list the `Domains` you want routed.
-5. Start and verify:
+3. Open LuCI under `Services -> shunt`, add a policy on the `Policies` tab: pick the `Interface`, name the clients under `Source addresses` or `Source MAC addresses`, and list the `Domains` you want routed.
+4. Start and verify:
 
 ```sh
 /etc/init.d/shunt enable
@@ -47,15 +47,17 @@ shunt check
 
 <a id="main-features"></a>
 ## Main Features
-* Routes by client address, client MAC, ingress device, destination CIDR, port and domain, in any combination
+* Routes by client address, client MAC, ingress device, destination CIDR, source and destination port and domain, in any combination
 * Resolver independent: works with any DNS backend, and with an encrypted upstream, because it reads the plaintext leg between client and resolver
 * Wildcard domains (`*.example.com`), learned passively as clients use them
+* CNAME targets match as well, so a CDN pattern covers every site that resolves through that CDN
 * Domain and address lists from a file - a community-maintained set of thousands of names or networks, without a single UCI entry per line
 * Per-policy killswitch: reject the traffic when the interface or proxy is gone, instead of leaking it out of the normal uplink - clients fail at once rather than on a timeout
 * Optional health tracking: an interface that is up but dead - a WireGuard tunnel whose peer is gone - is detected by ICMP probes through the interface itself, and its policies fall back until it answers again
 * Failover per policy: list several interfaces in order, and new connections move to the next one when an interface goes down or stops answering - running connections stay where they started
 * Per-policy action: `route` marks the traffic for the policy interface, `bypass` exempts it from every policy below, `tproxy` hands it to a transparent proxy on the router
 * Your own networks stay reachable from a policy client, without listing them anywhere
+* Port forwards and services on a second uplink keep working while a tunnel is the default route: replies leave by the interface the connection came in on
 * Puts its own table back when something deletes it, `fw4 flush` included
 * Own nftables table and routing tables, disjoint mark range - runs beside `pbr` and `mwan3`
 * IPv4 and IPv6 throughout, with a MAC selecting a host in both at once
@@ -80,7 +82,7 @@ Any of them, and there is no supported-protocols list to check against, because 
 
 * **Point to point tunnels** - wireguard, OpenVPN `tun*`, L2TP, PPTP, Tailscale, NetBird and the like - need no gateway at all. The route is `default dev <device> table <n>`.
 * **Ethernet style interfaces** - OpenVPN `tap*`, a second wired uplink, a mobile connection - use the gateway discovered from netifd, or `gw4`/`gw6` if you set them.
-* **Interfaces netifd does not manage** work by name too. On OpenWrt this is the exception rather than the rule - wireguard, OpenVPN, L2TP and the rest all have netifd protocols and are managed like any other interface. It applies to a tunnel brought up outside netifd, by `wg-quick` or a script of your own. If such an interface does need a gateway, discovery cannot find one and you have to set `gw4`/`gw6` yourself.
+* **Interfaces netifd does not manage** work by name too. On OpenWrt this is the exception rather than the rule - wireguard, OpenVPN, L2TP and the rest all have netifd protocols and are managed like any other interface. It applies to a tunnel brought up outside netifd, by `wg-quick` or a script of your own; its routes follow the kernel's link messages, so they are in place as soon as the device is. If such an interface does need a gateway, discovery cannot find one and you have to set `gw4`/`gw6` yourself.
 
 **WireGuard: `route_allowed_ips` belongs off, unless the tunnel is the default uplink.** shunt renders `default dev <device>` into the policy's own table, so it needs no route from the tunnel itself. With the option on and `allowed_ips 0.0.0.0/0` netifd installs that prefix as a route in `main` instead, and the whole box follows the tunnel - the situation policy routing exists to avoid. Turning it off is all that is required; nothing else about the peer changes. Where the tunnel is meant to carry everything and the policies carve out the exceptions, leave it on - see [Default uplink and exceptions](#default-uplink-and-exceptions).
 
@@ -201,12 +203,14 @@ Each `config policy` section is one routing policy. **The section must be named,
 | tproxy_port | port the transparent proxy listens on; `tproxy` only, required there |
 | fallback | `main` (default) or `block`, see below; `route` and `tproxy` |
 | keep_local | `1` (default) keeps traffic on `main` where `main` has a route for it, see below; `route` only |
+| inbound | `1` sends the replies of connections that come in on the policy's interfaces back out through them, see below; `route` only, default `0` |
 | gw4 / gw6 | gateway override for a single interface; normally unnecessary |
 | src | client addresses or CIDRs whose traffic this policy owns |
 | src_mac | client MAC addresses, ORed with `src` |
 | src_dev | ingress devices (`br-guest`, `lan2`), ORed with `src` and `src_mac`, see below |
 | proto | `tcp`, `udp`, or both; a port without one covers both |
 | dport | destination ports, single or a range like `8000-8080` |
+| sport | source ports, the same form as `dport` |
 | dst | destination addresses or CIDRs |
 | dst_file | files with destination addresses or CIDRs, one per line, see below |
 | domain | domain patterns, see below |
@@ -221,10 +225,12 @@ There is deliberately no list of supported tunnel protocols. shunt asks netifd f
 ### Selectors are ANDed, client selectors OR each other
 
 * `src`, `src_mac` or `src_dev` alone marks everything from those clients
-* `dst`, `dst_file`, `domain`, `dport` or `proto` alone marks that traffic from everyone - `dport '25'` by itself routes everybody's smtp
+* `dst`, `dst_file`, `domain`, `dport`, `sport` or `proto` alone marks that traffic from everyone - `dport '25'` by itself routes everybody's smtp
 * clients plus destinations marks only those clients' traffic to those destinations
 
-`dport` and `proto` AND with everything else, so a policy with a client, a domain and `dport 443` covers that client's HTTPS traffic to that domain and nothing more. A port without a protocol matches **both** tcp and udp - "port 443" almost always means QUIC too, and requiring the protocol would let it slip through unnoticed. If ports or protocols were configured and none of them is usable, the policy is skipped rather than rendered without the narrowing.
+`dport`, `sport` and `proto` AND with everything else, so a policy with a client, a domain and `dport 443` covers that client's HTTPS traffic to that domain and nothing more. A port without a protocol matches **both** tcp and udp - "port 443" almost always means QUIC too, and requiring the protocol would let it slip through unnoticed. If ports of one kind or protocols were configured and none of them is usable, the policy is skipped rather than rendered without that narrowing.
+
+`sport` selects connections by the port they are opened **from** - a client whose WireGuard or IPsec always leaves from the same port, or a service on the router that binds one. Like every selector it decides on a connection's first packet, so it does not pick out the replies of a server: those belong to a connection that came in, and the way back for that is [inbound](#inbound-connections-inbound).
 
 This is the single most common source of "it did not work" reports: with a client and a domain both set, a generic `curl ifconfig.me` from that client correctly takes the normal uplink, because `ifconfig.me` is not in the domain list. That is the policy working, not failing.
 
@@ -274,6 +280,8 @@ Precedence, in order:
 Rule 3 is what makes one domain usable by two client groups over two different uplinks: the address is written into each policy's set, and each policy's rule matches only its own clients, so they stay apart. Rules 1 and 2 still decide specificity - a shared `*.example.com` never overrides somebody's exact `www.example.com`.
 
 Matching is label aligned, never string suffix: `evilexample.com` does not match `*.example.com`. A bad pattern is collected as an issue, never fatal.
+
+**CNAME targets match too.** A site's own name often points by CNAME to a name of its CDN - `www.example.com` to `e1234.cdn.example.net` - and the answer the client gets carries both. When no policy wants the name that was asked for, snoop tries the CNAME targets in the order of the chain, and the first one a policy wants decides, with the addresses at the end of the chain. So `*.cdn.example.net` routes every site that resolves through that CDN, without listing the sites. The name that was asked for always comes first: a policy that wants it wins over one that wants a CNAME target behind it. poll resolves only the names it was given and is not affected.
 
 <a id="domain-lists-from-a-file"></a>
 ### Domain lists from a file
@@ -428,6 +436,23 @@ Anything `main` has a **specific** route for - every attached subnet, every stat
 
 `keep_local '0'` renders the policy rule alone. That is the hermetic form: with `fallback 'block'` nothing marked can leave through another interface, at the price of the local traffic above. Set it only where a leak matters more than reaching your own networks, and expect to name the destinations you still want reachable in a `bypass` section instead.
 
+<a id="inbound-connections-inbound"></a>
+### Inbound connections: inbound
+
+Policies select what goes out. A connection that comes in - a port forward to a server on the LAN, ssh or a WireGuard server on the router - is answered by whatever `main` says, and that is wrong as soon as the interface it came in on is not the default route. With a tunnel as the default, a request arrives on `wan` and the answer leaves through the tunnel, from an address the client never talked to; the tunnel's far end drops it or the client does. The connection never gets past its first packet.
+
+`option inbound '1'` closes that. A connection whose first packet arrives on one of the policy's interfaces is recorded on its conntrack entry, and its replies are routed by that interface's table - from a host behind the router as well as from the router itself:
+
+```
+config policy 'isp'
+	option interface 'wan'
+	option inbound   '1'
+```
+
+A policy with `inbound` needs no selector of its own; without one it only does this. With selectors it also routes what they select, as any policy. Each interface of an inbound policy takes a second mark with its own table and rules, so the replies are told apart from the policy's outgoing traffic whatever interface either uses, and a connection that came in is never re-marked by a policy below: its first packet ends evaluation. With several interfaces, each one answers for what came in on it. While an interface is down, or dead with [track_ip](#health-tracking-track_ip), its replies follow the policy's [fallback](#fallback-main-or-block), the same as its outgoing traffic.
+
+The device is matched by name, kept current on every interface event: an interface that is down at start, a PPPoE link before it has dialled, is picked up when it comes up. `rp_filter` must be loose on the interface, as for every policy interface - with the default route elsewhere, strict reverse path filtering drops the request before there is an answer to route. Measured with a tunnel as the default route and the uplink as an inbound policy: a port forward and a service on the router answer through the uplink, while the LAN's own traffic keeps the tunnel.
+
 ### Policy precedence
 
 Section order in `/etc/config/shunt`, top to bottom. There is no `priority` option - one less value to set wrong. A packet matching two policies takes the earlier one; rule evaluation ends at the first match.
@@ -519,6 +544,8 @@ In both forms the policy's own table decides for its clients in both address fam
 
 **On a DHCPv6 uplink the `metric` of `wan6` has no effect on IPv6.** odhcp6c gives the routes from the router advertisement a metric of their own - the default route 512 at the router's medium preference, 384 at high, 640 at low, on-link prefixes 256 - and netifd applies an interface's `metric` only to routes without one. IPv4 from DHCP does take the interface metric. So the tunnel's metric has to sit on the right side of both values: for the ISP as default above the uplink's IPv4 metric and above 640, `1024` covers both; for the tunnel as default below the uplink's IPv4 metric and below 384.
 
+In the tunnel-as-default form a port forward on the uplink, or a service on the router reached through it, needs the uplink's policy to have [inbound](#inbound-connections-inbound) set - without it the replies take the tunnel.
+
 `fallback 'block'` covers the policy's clients only. In the tunnel-as-default form, unselected clients move to the uplink when the tunnel goes down, because netifd withdraws the tunnel's route from `main` and the uplink's is left. Preventing that is a matter of the firewall, not of shunt.
 
 **A tunnel inside another tunnel needs no policy.** To carry WireGuard `wg1` through `wg2`, route `wg1`'s endpoint into `wg2` with a plain route in `main`. Only the destination decides, and WireGuard's own route lookup sees that route, so it picks `wg2` and its address together. A policy would mark the encapsulated packets only after that, with the WAN address already set, and need masquerade on top - see [Prerequisites](#prerequisites). netifd already pins each endpoint with a host route; `tunlink` keeps `wg2`'s on the uplink, so it cannot follow a default route through `wg1` into a loop:
@@ -556,7 +583,7 @@ This is also the honest answer to the question every IP-based policy router gets
 
 Two costs worth knowing:
 
-* The query is synchronous. A name that does not resolve blocks the cycle until it times out (2s, one retry), which delays the service start noticeably if several are wrong. This is why an unresolvable name is reported by name.
+* A name that does not resolve holds the cycle until it times out (2s, one retry). The query runs in a child process of its own, so the observer and the ubus object are not held up meanwhile - measured: answers seen during such a cycle reach their sets as fast as any other. An unresolvable name is still reported by name, because it costs a cycle its timeout every time.
 * For names with a TTL shorter than the interval the local cache has expired, so poll does refetch upstream rather than answering from cache.
 
 What that means in practice:
@@ -699,8 +726,10 @@ table inet shunt                     own table, see below
   set c4_<policy> / c6_<policy>      client src selectors, interval, auto-merge, counter
   set m_<policy>                     client MACs, no family digit, counter
   set i_<policy>                     client ingress devices, no family digit, counter
+  set n<j>_<policy>                  devices of an inbound policy's interface j, refilled on interface events
 
-fwmark                               <index> << 24, mask 0xff000000, one index per policy interface
+fwmark                               <index> << 24, mask 0xff000000, one index per policy interface,
+                                     a second one per interface with inbound
                                      with track_ip: 0xff000000 counting down, one per tracked interface
 ct mark                              same bits, set on a flow's first packet
 ip rule pref                         30000 + <n> a tracked interface's probes, with track_ip
@@ -715,7 +744,7 @@ chain mk_<policy>                    the mark statement of the interface in use,
 /var/run/shunt.learned               learned addresses across a restart or reload, deleted on start
 ```
 
-A `bypass` policy is only a rule in the prerouting and output chains: no mark, no table, no ip rule, and it does not count against the 255. A `tproxy` policy has rules in prerouting only, and no keep_local rule. The mark mask is fixed at `0xff000000`, which allows 255 policy interfaces - a policy with several interfaces takes one for each; with `track_ip` each tracked interface takes one more for its probes. The `output` chain is `type route` so the router's own marked traffic is re-routed after the mark is set.
+A `bypass` policy is only a rule in the prerouting and output chains: no mark, no table, no ip rule, and it does not count against the 255. A `tproxy` policy has rules in prerouting only, and no keep_local rule. The mark mask is fixed at `0xff000000`, which allows 255 policy interfaces - a policy with several interfaces takes one for each, `inbound` one more for each; with `track_ip` each tracked interface takes one more for its probes. The `output` chain is `type route` so the router's own marked traffic is re-routed after the mark is set.
 
 Every set carries per-element counters, so "is this element ever hit" is one look at `nft list set inet shunt <set>` rather than a tcpdump session. The two kinds count different things: nftables tests a rule left to right, so a **client** set counts every packet that matched the selector, whether or not the destination matched afterwards; a **learned** set is the last lookup in the rule, so a hit there means the packet really was marked. A busy client beside learned addresses at zero is a client that has not visited any of the routed domains, not a fault.
 
@@ -740,7 +769,7 @@ The timer only carries refreshes of addresses already in a set. While the interv
 
 <a id="coexistence-with-pbr-and-mwan3"></a>
 ## Coexistence with pbr and mwan3
-shunt is an independent implementation, not a fork of `pbr` and not a drop-in for it - there is no config migration and no attempt at feature parity. Within its scope it is a full alternative.
+shunt is an independent implementation, not a fork of `pbr`. It covers what pbr policies select by - client address, MAC, ingress device, destination, ports and domain - with a configuration of its own. [pbr2shunt](https://github.com/dibdot/pbr2shunt) translates an existing `/etc/config/pbr` and reports what it could not carry over: negation, protocols other than tcp and udp, hostnames as clients and pbr's chain selector.
 
 Running both at once during a migration is safe by construction:
 
@@ -794,12 +823,12 @@ Most DNS answers on a network are of no use to a routing policy, so snoop counts
 | frame:E_* | the packet did not decode, e.g. `E_FRAG` for a fragment |
 | dns:E_* | the message did not parse, e.g. `E_RCODE` for NXDOMAIN |
 | qtype | the question was not for an address at all |
-| nomatch | the name belongs to no policy |
+| nomatch | neither the name nor a CNAME target in the answer belongs to a policy |
 | noaddr | a policy's name was asked for an address, the answer carried none |
 
 `qtype` is usually the largest category and that is expected: current browsers and operating systems ask for **HTTPS records (type 65)** alongside every A and AAAA. `noaddr` is the other half of that distinction: the question *was* A or AAAA for a name a policy wants, the reply is well formed, and the answer section still holds no address - NODATA.
 
-The checks run in order and the **first** one wins, so these are "first reason to discard" rather than independent counters: a PTR query for a name you route counts as `qtype`, never as `nomatch`. The header and the question are checked first; the answer section is read only for a name a policy wants, so an answer for any other name counts as `nomatch` even when its answer section would not have parsed, and `noaddr` never counts names no policy wants.
+The checks run in order and the **first** one wins, so these are "first reason to discard" rather than independent counters: a PTR query for a name you route counts as `qtype`, never as `nomatch`. The header and the question are checked first; past the CNAME targets the answer section is read only for a name a policy wants, so an answer for any other name counts as `nomatch` even when its answer section would not have parsed, and `noaddr` never counts names no policy wants.
 
 A high discard count is therefore not a fault. The one number that says whether the observer is doing its job is the matched count next to them.
 
@@ -817,7 +846,7 @@ A number that keeps climbing means something on the box flushes nftables repeate
 
 ### When a policy stops applying after a reconnect
 
-The kernel removes routes from a policy table when the interface goes down, after which the fwmark rule falls through to `main` while every counter keeps counting. shunt handles this on two levels: a ubus listener on `network.interface` rebuilds the route half on ifup/ifdown, and every poll tick replays the route commands as a keeper. Learned sets survive both. The rebuild is applied on top of what is there - a rule that exists stays, a route is replaced in place, and only the default route of an interface that is down now is taken out - so an interface event, whichever interface it is about, opens no gap in which marked traffic would take the main table. If ubus is unavailable, only the keeper remains, so recovery takes up to one `poll_interval`.
+The kernel removes routes from a policy table when the interface goes down, after which the fwmark rule falls through to `main` while every counter keeps counting. shunt handles this on two levels: a ubus listener on `network.interface` rebuilds the route half on ifup/ifdown, and every poll tick replays the route commands as a keeper. Learned sets survive both. The rebuild is applied on top of what is there - a rule that exists stays, a route is replaced in place, and only the default route of an interface that is down now is taken out - so an interface event, whichever interface it is about, opens no gap in which marked traffic would take the main table. A device netifd does not manage - a tunnel from `wg-quick` or a script - raises no interface event; for those shunt listens to the kernel's link messages, so a policy device that appears, changes or goes away rebuilds the routes within a second as well. If neither is available, only the keeper remains, so recovery takes up to one `poll_interval`.
 
 ### Debug logging
 
@@ -841,7 +870,6 @@ These are consequences of the design, stated rather than worked around:
 * **What snoop learns is only as trustworthy as what the router sends onto the observed device.** A forged answer from the segment itself is dropped; one the router passes on - from a bridge port or forwarded from another segment - is learned like a real one, see [How addresses are learned](#how-addresses-are-learned); each learned set is capped at `learn_limit` addresses.
 * **DNS over TCP is not observed.** Port 53 over TCP needs reassembly, which is out of scope; answers large enough to force TCP are rare in the traffic shunt cares about.
 * **Route and rule application is best effort.** At boot a tunnel interface may not exist yet, so its default route cannot be added and the policy's `fallback` applies: with `main` the rule falls through to the main table, with `block` it hits the prohibit route, which needs no interface. The missing routes follow on the interface's ifup event, no restart needed, and the log says so in one info line naming the interfaces. A route that fails for any other reason - or through an interface netifd does not know at all - is a warning, one line per distinct reason.
-* **No interface hotplug.** A device that appears later is picked up on the next `ifup` event or within one poll interval, not immediately.
 * **Poll before the uplink.** At boot the first poll cycle usually runs before `wan` is up, so every name comes back without an address and the log warns for each. As long as the last cycle left a name unresolved or failed outright, every `ifup` polls again right after the route rebuild, so the names resolve as soon as an uplink is there instead of one `poll_interval` later. A name that never resolves - a typo, a dead domain - is polled again on each `ifup` as well; that is one query per event and nothing more.
 * **An outside flush of nftables is repaired, not prevented.** Any tool may delete shunt's table - `fw4 flush` does. shunt re-applies it within one poll interval, or sooner, and until then nothing is marked.
 

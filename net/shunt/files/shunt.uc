@@ -17,11 +17,12 @@ import { load as files_load, DIR as FILES_DIR } from 'shunt.list_file';
 import { PATH as LEARNED, fingerprints as learned_fps, save as learned_save,
 	load as learned_load } from 'shunt.learned';
 import { action_name, compile as nft_compile, flip as nft_flip, active as nft_active,
-	refresh, teardown,
+	inbound_fill, refresh, teardown,
 	addr_family, TABLE } from 'shunt.nft';
 import { compile as route_compile, state_ops as route_state_ops,
 	stale as route_stale, route_key, conf_dev } from 'shunt.route';
-import { open as rt_open, exec as rt_exec, describe as rt_describe } from 'shunt.rt';
+import { open as rt_open, exec as rt_exec, describe as rt_describe,
+	links as rt_links } from 'shunt.rt';
 import { open as snoop_open, observe, RECV_LEN } from 'shunt.snoop';
 import { names as poll_names, plan as poll_plan,
 	addresses as poll_addresses,
@@ -262,6 +263,14 @@ function ensure_table(st) {
 	log('notice', sprintf('ruleset re-applied - %d learned address(es) queued to be written back',
 		length(keep)));
 
+	// The setup carries the inbound devices of its rendering; they may have
+	// changed since.
+	let b = inbound_fill(st.state.nft.inbound, st.state.resolved);
+
+	st.state.inbound_batch = b;
+	if (length(b))
+		nft_pipe(b, 'inbound');
+
 	return 'recreated';
 }
 
@@ -471,7 +480,7 @@ function build_state(silent) {
 	}
 
 	return { cfg, matcher, files, opts, nft: n, route: r, resolved: cfg.policies,
-		link, alive: {} };
+		link, alive: {}, inbound_batch: inbound_fill(n.inbound, cfg.policies) };
 }
 
 // nft -f reads the entire ruleset before resolving a single name, so on a box
@@ -791,12 +800,21 @@ function run() {
 			issues: f.issues };
 	}
 
-	function poll_cycle() {
-		if (!resolv || !length(targets))
-			return;
+	// resolv.query() blocks until every name is answered or timed out, two
+	// seconds and a retry for a name that does not resolve - measured: the
+	// observer's answers of those seconds reached their sets up to two
+	// seconds late. So the query runs in a child of its own, and only its
+	// result comes back to the loop. A cycle asked for while one is still
+	// running follows it, instead of running beside it - an ifup during the
+	// boot-time cycle must not be lost.
+	let poll_task = null, poll_again = false, poll_cycle;
 
-		let res = resolv.query(targets, { type: [ 'A', 'AAAA' ],
-			timeout: 2000, retries: 1 });
+	function poll_done(res) {
+		poll_task = null;
+
+		if (poll_again)
+			uloop.timer(0, () => poll_cycle());
+
 		if (!res) {
 			poll_retry = true;
 			log('warn', 'poll: query failed');
@@ -829,6 +847,29 @@ function run() {
 			targets), mono()));
 	}
 
+	poll_cycle = function() {
+		if (!resolv || !length(targets))
+			return;
+
+		if (poll_task && !poll_task.finished()) {
+			poll_again = true;
+			return;
+		}
+
+		poll_again = false;
+
+		// What the task function returns is what the callback gets, once.
+		poll_task = uloop.task(
+			() => ({ res: resolv.query(targets,
+				{ type: [ 'A', 'AAAA' ], timeout: 2000, retries: 1 }) }),
+			(out) => poll_done(out?.res));
+
+		if (!poll_task) {
+			poll_retry = true;
+			log('warn', 'poll: cannot start the query');
+		}
+	};
+
 	// The cache is pruned here and not at the tail of poll_cycle():
 	// poll_cycle() returns early without resolv, without pollable names
 	// and on a failed query, while snoop keeps feeding queue_writes() in
@@ -857,12 +898,8 @@ function run() {
 			length(kept.writes), kept.dropped));
 	}
 
-	// The first cycle runs from the loop, not from here: resolv.query()
-	// blocks for up to its timeout, and called here it would hold back the
-	// ubus object and the observer behind it - LuCI would see a ruleset with
-	// no service, and the answers of those seconds would go unseen. At boot,
-	// with the resolver not up yet, that is the common case. The socket
-	// buffers what arrives meanwhile. A pending timer keeps itself alive.
+	// The first cycle runs from the loop: the query runs in a task, which
+	// needs the loop up. A pending timer keeps itself alive.
 	uloop.timer(0, () => poll_cycle());
 	uloop.interval(state.cfg.global.poll_interval * 1000, tick);
 
@@ -870,72 +907,106 @@ function run() {
 		log('info', sprintf('poll: %d name(s) every %ds', length(targets),
 			state.cfg.global.poll_interval));
 
+	let pending = null, ifup_seen = false;
+
+	function rebuild_routes() {
+		pending = null;
+
+		let resolved = netifd_resolve(state.cfg.policies, netifd_dump());
+		let r = route_compile(resolved, state.nft.marks, route_opts(state));
+
+		report('route', r.issues);
+
+		// A policy device may have just appeared - the boot-time case a
+		// static sysctl.d file misses, since /proc/<dev> did not exist
+		// yet. Re-apply so it is loose from the moment it comes up, then
+		// re-check: with manage on the check reads the value just set
+		// and stays silent, without it this is the moment to warn.
+		if (state.cfg.global.rp_filter_manage)
+			rp_filter_apply(resolved);
+
+		check_rp_filter(resolved);
+
+		state.resolved = resolved;
+		state.link = link_state(resolved);
+
+		// An interface may have come up with its device only now.
+		let ib = inbound_fill(state.nft.inbound, resolved);
+
+		if (length(ib) && ib != state.inbound_batch) {
+			state.inbound_batch = ib;
+			if (!nft_pipe(ib, 'inbound'))
+				ensure_table(wq);
+		}
+
+		// The mark chains follow the new link state now; the routes are
+		// rendered below as a whole, with the new state in them.
+		apply_dead(state, wq, false);
+		r = route_compile(resolved, state.nft.marks, route_opts(state));
+
+		// Applied on top of what is there, not after taking it out: a
+		// rule that exists answers EEXIST, a route is replaced in place.
+		// Only what the new rendering no longer has is removed, and
+		// that after the new one is in - see stale() in route.uc.
+		let rt = rtnl(), failed = {};
+
+		for (let op in r.add) {
+			let why = rt ? rt_exec(rt, op) : 'ucode-mod-rtnl missing';
+
+			if (why != null && op.cmd == 'newroute')
+				failed[route_key(op.msg)] = true;
+		}
+
+		rt_quiet(route_stale(state.route.add, r.add, failed));
+
+		state.route = r;
+
+		for (let h in (stats.track ?? []))
+			for (let p in resolved)
+				for (let mb in (p.members ?? []))
+					if (mb.name == h.name && mb.dev != h.dev) {
+						h.rebind = true;
+						h.dev = mb.dev;
+					}
+
+		// After the routes, so a policy name resolved over the new
+		// uplink is written into a table that already routes it.
+		if (ifup_seen && poll_retry) {
+			log('info', 'poll: names without address after ifup - polling again');
+			poll_cycle();
+		}
+
+		ifup_seen = false;
+	}
+
+	function schedule_rebuild() {
+		if (pending)
+			pending.set(500);
+		else
+			pending = uloop.timer(500, rebuild_routes);
+	}
+
+	// Devices netifd does not manage - a tunnel from wg-quick or a script
+	// of one's own - raise no interface event, but the kernel reports
+	// every link that appears, changes or goes away. One of the policy
+	// devices doing so rebuilds the routes as an ifup does, instead of
+	// leaving it to the keeper.
+	let links = rt_links((ifname) => {
+		for (let p in state.resolved)
+			for (let mb in (p.members ?? []))
+				if (mb.dev == ifname || mb.name == ifname) {
+					debug(sprintf('link %s changed - rebuilding routes', ifname));
+					schedule_rebuild();
+					return;
+				}
+	});
+
+	if (!links)
+		log('warn', 'rtnetlink link events unavailable - devices outside netifd are picked up by the keeper only');
+
 	let c = ubus();
 
 	if (c) {
-		let pending = null, ifup_seen = false;
-
-		function rebuild_routes() {
-			pending = null;
-
-			let resolved = netifd_resolve(state.cfg.policies, netifd_dump());
-			let r = route_compile(resolved, state.nft.marks, route_opts(state));
-
-			report('route', r.issues);
-
-			// A policy device may have just appeared - the boot-time case a
-			// static sysctl.d file misses, since /proc/<dev> did not exist
-			// yet. Re-apply so it is loose from the moment it comes up, then
-			// re-check: with manage on the check reads the value just set
-			// and stays silent, without it this is the moment to warn.
-			if (state.cfg.global.rp_filter_manage)
-				rp_filter_apply(resolved);
-
-			check_rp_filter(resolved);
-
-			state.resolved = resolved;
-			state.link = link_state(resolved);
-
-			// The mark chains follow the new link state now; the routes are
-			// rendered below as a whole, with the new state in them.
-			apply_dead(state, wq, false);
-			r = route_compile(resolved, state.nft.marks, route_opts(state));
-
-			// Applied on top of what is there, not after taking it out: a
-			// rule that exists answers EEXIST, a route is replaced in place.
-			// Only what the new rendering no longer has is removed, and
-			// that after the new one is in - see stale() in route.uc.
-			let rt = rtnl(), failed = {};
-
-			for (let op in r.add) {
-				let why = rt ? rt_exec(rt, op) : 'ucode-mod-rtnl missing';
-
-				if (why != null && op.cmd == 'newroute')
-					failed[route_key(op.msg)] = true;
-			}
-
-			rt_quiet(route_stale(state.route.add, r.add, failed));
-
-			state.route = r;
-
-			for (let h in (stats.track ?? []))
-				for (let p in resolved)
-					for (let mb in (p.members ?? []))
-						if (mb.name == h.name && mb.dev != h.dev) {
-							h.rebind = true;
-							h.dev = mb.dev;
-						}
-
-			// After the routes, so a policy name resolved over the new
-			// uplink is written into a table that already routes it.
-			if (ifup_seen && poll_retry) {
-				log('info', 'poll: names without address after ifup - polling again');
-				poll_cycle();
-			}
-
-			ifup_seen = false;
-		}
-
 		c.listener('network.interface', (type, msg) => {
 			if (msg?.action != 'ifup' && msg?.action != 'ifdown')
 				return;
@@ -946,10 +1017,7 @@ function run() {
 			if (msg.action == 'ifup')
 				ifup_seen = true;
 
-			if (pending)
-				pending.set(500);
-			else
-				pending = uloop.timer(500, rebuild_routes);
+			schedule_rebuild();
 		});
 
 		function track_status() {
@@ -971,7 +1039,7 @@ function run() {
 			let names = [];
 
 			for (let m in state.nft.marks)
-				if (!m.member)
+				if (!m.member && !m.inbound)
 					push(names, m.name);
 
 			return {
@@ -1071,8 +1139,9 @@ function run() {
 							push(writes, { set: `d6_${policy}`, addr: a, ttl: v.ttl });
 					}
 
-					debug(sprintf('snoop: %s -> %s (%d addr)',
-						v.qname, join(', ', v.policies), length(writes)));
+					debug(sprintf('snoop: %s%s -> %s (%d addr)',
+						v.qname, v.via ? ` via ${v.via}` : '',
+						join(', ', v.policies), length(writes)));
 					fresh += queue_writes(wq, writes, mono());
 				}
 
@@ -1278,12 +1347,15 @@ function check() {
 	let many = {};
 
 	for (let m in state.nft.marks)
-		if (m.member > 0)
+		if (m.member > 0 && !m.inbound)
 			many[m.name] = true;
 
 	for (let m in state.nft.marks)
 		if (m.action == 'bypass')
 			printf('  %-16s bypass\n', m.name);
+		else if (m.inbound)
+			printf('  %-16s mark 0x%08x  table %d  pref %d  inbound %s\n',
+				m.name, m.mark, m.rt_table, m.rt_prio, m.iface);
 		else if (m.action == 'tproxy')
 			printf('  %-16s mark 0x%08x  table %d  pref %d  tproxy :%d\n',
 				m.name, m.mark, m.rt_table, m.rt_prio, m.port);

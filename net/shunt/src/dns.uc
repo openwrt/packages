@@ -175,6 +175,86 @@ export function skip_name(buf, off) {
 	}
 };
 
+// A name anywhere in the message, compression pointers followed - what the
+// rdata of a CNAME usually is. A pointer must lead backwards, which bounds
+// the walk by the message itself and rules out a loop. null when the name
+// does not decode; the reason does not matter to the one caller.
+export function read_name(buf, off) {
+	let blen = length(buf), labels = [], total = 1, limit = off;
+
+	while (true) {
+		if (off >= blen)
+			return null;
+
+		let len = ord(buf, off);
+
+		if ((len & LBL_MASK) == LBL_PTR) {
+			if (off + 2 > blen)
+				return null;
+
+			let to = ((len & 0x3f) << 8) | ord(buf, off + 1);
+
+			if (to >= limit)
+				return null;
+
+			off = limit = to;
+			continue;
+		}
+
+		if (len & LBL_MASK)
+			return null;
+
+		off++;
+		if (!len)
+			break;
+
+		total += len + 1;
+		if (total > LIM.name || off + len > blen)
+			return null;
+
+		let lbl = lc(substr(buf, off, len));
+		let m = match(lbl, RE_LABEL);
+		if (!m || length(m[0]) != len)
+			return null;
+
+		push(labels, lbl);
+		off += len;
+	}
+
+	return join('.', labels);
+};
+
+// The CNAME targets of the answer section in the order they appear, which
+// is the order of the chain. Only the names - addresses are formatted by
+// answers(), once a name is known to be wanted.
+export function cnames(buf, q) {
+	let blen = length(buf), off = q.next, out = [];
+
+	for (let i = 0; i < q.ancount; i++) {
+		off = skip_name(buf, off);
+		if (off === null || off + RR_FIXED > blen)
+			return out;
+
+		let rtype = u16at(buf, off);
+		let rdlen = u16at(buf, off + 8);
+		off += RR_FIXED;
+
+		if (off + rdlen > blen)
+			return out;
+
+		if (rtype == TYPE.CNAME) {
+			let n = read_name(buf, off);
+
+			if (n != null)
+				push(out, n);
+		}
+
+		off += rdlen;
+	}
+
+	return out;
+};
+
 // Header and question only: enough to decide whether a message is wanted
 // at all. Most answers on a segment belong to no policy, and formatting their
 // addresses first would cost more than everything else a frame goes through.

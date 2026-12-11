@@ -384,6 +384,7 @@ return {
 							? (p?.members?.[m.member]?.dev ?? p?.interface) : null,
 						iface: (m.action == 'route') ? m.iface : null,
 						member: m.member,
+						inbound: !!m.inbound,
 						members: (m.action == 'route') ? length(p?.members ?? [ 1 ]) : null,
 						fallback: (m.action != 'bypass') ? p?.fallback : null,
 						tproxy_port: m.port,

@@ -28,6 +28,26 @@ export function open() {
 	return rtnl;
 };
 
+// Calls cb with the name of every link the kernel reports as new, changed
+// or gone. The listener runs on uloop, so the caller's loop must be up.
+// null when the module or the event socket is not available.
+export function links(cb) {
+	let rtnl = open();
+
+	if (!rtnl)
+		return null;
+
+	try {
+		return rtnl.listener((m) => {
+			if (type(m?.msg?.ifname) == 'string')
+				cb(m.msg.ifname);
+		}, [ rtnl.const.RTM_NEWLINK, rtnl.const.RTM_DELLINK ]);
+	}
+	catch (e) {
+		return null;
+	}
+};
+
 function call(rtnl, cmd, flags, msg) {
 	rtnl.request(cmd, flags, msg);
 

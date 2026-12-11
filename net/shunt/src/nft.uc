@@ -62,8 +62,8 @@ export function dev_name(s) {
 	return match(d, /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/) ? d : null;
 };
 
-// A destination port or an inclusive range, normalised to nft syntax. Ports
-// are 1-65535; 0 is reserved and never a destination.
+// A port or an inclusive range, normalised to nft syntax. Ports are
+// 1-65535; 0 is reserved.
 export function port_spec(s) {
 	let v = trim(`${s ?? ''}`);
 	let m = match(v, /^([0-9]{1,5})(-([0-9]{1,5}))?$/);
@@ -138,6 +138,29 @@ export function action_name(s) {
 
 	return ACTIONS[v] ? v : null;
 };
+
+function to_bool(v, dflt) {
+	if (v == null || v == '')
+		return dflt;
+	if (v === true || v === false)
+		return v;
+	if (v == '1' || v == 1)
+		return true;
+	if (v == '0' || v == 0)
+		return false;
+	return null;
+}
+
+// The device connections of an inbound policy arrive on: the one netifd
+// resolved, or a name it does not manage at all. A logical interface without
+// a device yet has only its own name, and that may well be the name of a
+// different device - a DSA port called `wan` under `pppoe-wan`.
+function inbound_dev(mb) {
+	if (!mb || (mb.up === false && mb.dev == mb.name))
+		return null;
+
+	return dev_name(mb.dev);
+}
 
 // A policy's interfaces in order, resolved or as configured.
 function members_of(p) {
@@ -233,6 +256,7 @@ export function compile(policies, opts) {
 	// both chains must render from one ordered list or precedence breaks.
 	let issues = [], marks = [], sets = [], rules4 = [], rules6 = [];
 	let restore = [], restore_out = [], fill = [];
+	let in_new = [], replies = [], inbound_sets = [];
 	let idx = 0;
 	let learn = {};
 
@@ -294,6 +318,20 @@ export function compile(policies, opts) {
 			tp_block = (fb == 'block');
 		}
 
+		// Connections that come in on the policy's interfaces answer back
+		// through them. route only: bypass has no interface, and a tproxy
+		// policy hands traffic to a socket, not to an interface.
+		let inbound = to_bool(p.inbound, false);
+
+		if (inbound === null) {
+			reject(pname, p.inbound, 'inbound must be 0 or 1, off');
+			inbound = false;
+		}
+		else if (inbound && action != 'route') {
+			reject(pname, null, 'inbound applies to route policies only, ignored');
+			inbound = false;
+		}
+
 		let src = { '4': [], '6': [] }, dst = { '4': [], '6': [] };
 
 		for (let a in (p.src ?? [])) {
@@ -337,7 +375,7 @@ export function compile(policies, opts) {
 			}
 		}
 
-		let ports = [], protos = [];
+		let ports = [], sports = [], protos = [];
 
 		for (let v in (p.dport ?? [])) {
 			let q = port_spec(v);
@@ -345,6 +383,14 @@ export function compile(policies, opts) {
 				push(ports, q);
 			else
 				reject(pname, v, 'invalid dport - expected 1-65535 or a range');
+		}
+
+		for (let v in (p.sport ?? [])) {
+			let q = port_spec(v);
+			if (q)
+				push(sports, q);
+			else
+				reject(pname, v, 'invalid sport - expected 1-65535 or a range');
 		}
 
 		for (let v in (p.proto ?? [])) {
@@ -355,15 +401,18 @@ export function compile(policies, opts) {
 				reject(pname, v, 'invalid proto - only tcp and udp carry ports');
 		}
 
+		// What the policy itself named, before the defaults below fill in.
+		let named_protos = length(protos);
+
 		// Whether the policy itself names protocols or ports. A blocking
 		// tproxy policy that does not rejects everything it cannot proxy;
 		// one that does keeps to what it names.
-		let narrowed = length(protos) > 0 || length(ports) > 0;
+		let narrowed = length(protos) > 0 || length(ports) > 0 || length(sports) > 0;
 
 		// A port with no protocol means both, as banIP does it: "port 443 of
 		// this client" almost always includes QUIC, and requiring the
 		// protocol would let it slip through unnoticed.
-		if (length(ports) && !length(protos))
+		if ((length(ports) || length(sports)) && !length(protos))
 			protos = [ 'tcp', 'udp' ];
 
 		// tproxy has nothing to hand over but tcp and udp, and the kernel
@@ -382,12 +431,13 @@ export function compile(policies, opts) {
 		let has_dfile = length(p.dst_files ?? []) > 0;
 		let has_dst_any = length(dst['4']) || length(dst['6']) || has_dfile;
 
-		// Ports and protocols were asked for and none survived validation.
-		// Rendering the policy anyway would drop the narrowing and mark
-		// everything the client sends - the same widening a mistyped client
-		// selector gets refused for.
-		if (length(p.dport ?? []) + length(p.proto ?? []) > 0 &&
-			!length(ports) && !length(protos)) {
+		// Ports or protocols of one kind were asked for and none survived
+		// validation. Rendering the policy anyway would drop that narrowing
+		// and mark more than was asked for - the same widening a mistyped
+		// client selector gets refused for.
+		if ((length(p.dport ?? []) && !length(ports)) ||
+		    (length(p.sport ?? []) && !length(sports)) ||
+		    (length(p.proto ?? []) && !named_protos)) {
 			reject(pname, null,
 				'no usable port or protocol - policy skipped rather than widened to all traffic');
 			continue;
@@ -402,10 +452,14 @@ export function compile(policies, opts) {
 		// the protocols tproxy pins on its own select nothing.
 		let has_any = has_src || has_dst_any || has_dom || narrowed;
 
-		if (!has_any) {
+		// An inbound policy may select nothing of its own: it then only
+		// takes the replies of what comes in on its interfaces.
+		if (!has_any && !inbound) {
 			reject(pname, null, 'policy selects nothing');
 			continue;
 		}
+
+		let inbound_only = !has_any;
 
 		if (length(p.src ?? []) + length(p.src_mac ?? []) + length(p.src_dev ?? []) > 0 && !has_src) {
 			reject(pname, null,
@@ -426,8 +480,13 @@ export function compile(policies, opts) {
 		// can stay on the interface it started on. A bypass policy owns no
 		// mark, no table and no rule - it only ends evaluation - so it costs
 		// nothing from the mark capacity.
+		// An inbound policy takes a second mark per interface: the replies
+		// of a connection that came in are told apart from the flows the
+		// policy sends out by the mark alone.
 		let members = (action == 'route') ? members_of(p) : [];
-		let k = (length(members) > 1) ? length(members) : 1;
+		let n_out = inbound_only ? 0 : (length(members) > 1) ? length(members) : 1;
+		let n_in = inbound ? max(length(members), 1) : 0;
+		let k = n_out + n_in;
 
 		if (action != 'bypass' && idx + k > capacity) {
 			reject(pname, null, length(probes)
@@ -442,14 +501,19 @@ export function compile(policies, opts) {
 			idx += k;
 
 		let first = idx - k + 1;
-		let mark = (action != 'bypass') ? first << shift : null;
+		let mark = (action != 'bypass' && n_out) ? first << shift : null;
 		// One transport term for all three rule shapes. `th dport` reads the
 		// port at the transport header offset, which works for tcp and udp
 		// alike, so a port without a protocol needs no rule per protocol.
 		let l4 = '', pt = '';
 
+		if (length(sports))
+			pt = length(sports) == 1
+				? sprintf('th sport %s ', sports[0])
+				: sprintf('th sport { %s } ', join(', ', sports));
+
 		if (length(ports))
-			pt = length(ports) == 1
+			pt += length(ports) == 1
 				? sprintf('th dport %s ', ports[0])
 				: sprintf('th dport { %s } ', join(', ', ports));
 
@@ -487,7 +551,7 @@ export function compile(policies, opts) {
 		// A chain where the state of an interface changes what is marked:
 		// several interfaces, a tracked one with fallback 'main', and any
 		// with fallback 'block', whose chain resets tcp while it is dead.
-		if (action == 'route' && (k > 1 || fb == 'block' ||
+		if (action == 'route' && n_out && (n_out > 1 || fb == 'block' ||
 		    (probe_of[members[0]?.name] && fb == 'main'))) {
 			chain = `mk_${pname}`;
 			chains[pname] = { chain, fallback: fb, members: map(members,
@@ -555,7 +619,7 @@ export function compile(policies, opts) {
 			~mask & 0xffffffff, mark);
 
 		if (action == 'route')
-			for (let j = 0; j < k; j++) {
+			for (let j = 0; j < n_out; j++) {
 				let mj = (first + j) << shift;
 				let r = sprintf('\t\tct state != new ct direction original ct mark & 0x%08x == 0x%08x meta mark set (meta mark & 0x%08x) | 0x%08x counter return',
 					mask, mj, ~mask & 0xffffffff, mj);
@@ -601,13 +665,45 @@ export function compile(policies, opts) {
 
 				if (action == 'tproxy')
 					entry.port = +tp_port;
-				else {
+				else if (j < n_out) {
 					entry.member = j;
 					entry.iface = members[j]?.name;
+				}
+				else {
+					entry.member = j - n_out;
+					entry.iface = members[j - n_out]?.name;
+					entry.inbound = true;
 				}
 
 				push(marks, entry);
 			}
+
+		// A connection's first packet on one of the interfaces records the
+		// inbound mark on its conntrack entry and ends evaluation: the
+		// connection belongs to no policy that selects outgoing traffic.
+		// Its replies take the mark from there - in prerouting when they
+		// come from a host behind the router, in output when the router
+		// answers itself - and leave through the interface's table. The
+		// device is matched from a set the daemon refills on interface
+		// events, because a logical interface may not have its device yet
+		// when the ruleset is applied.
+		for (let j = 0; j < n_in; j++) {
+			let im = (first + n_out + j) << shift;
+			let sn = set_name('n', j, pname);
+			let dv = inbound_dev(members[j]);
+
+			push(sets, dv
+				? sprintf('\tset %s { type ifname; counter; elements = { "%s" }; }', sn, dv)
+				: sprintf('\tset %s { type ifname; counter; }', sn));
+			push(in_new, sprintf('\t\tiifname @%s ct state new ct mark set (ct mark & 0x%08x) | 0x%08x counter return',
+				sn, ~mask & 0xffffffff, im));
+			push(replies, sprintf('\t\tct direction reply ct mark & 0x%08x == 0x%08x meta mark set (meta mark & 0x%08x) | 0x%08x counter return',
+				mask, im, ~mask & 0xffffffff, im));
+			push(inbound_sets, { set: sn, policy: pname, member: j });
+		}
+
+		if (inbound_only)
+			continue;
 
 		if (has_mac)
 			push(sets, sprintf(
@@ -731,7 +827,7 @@ export function compile(policies, opts) {
 	// Every other flow past its first packet is settled too: a bypass
 	// decision, no policy, or older than the ruleset. It keeps whatever it
 	// has and is not re-evaluated against sets that changed since.
-	let settled = length(restore)
+	let settled = (length(restore) || length(in_new))
 		? [ '\t\tct state != new counter return' ] : [];
 	let settled_out = length(restore_out) ? settled : [];
 
@@ -759,12 +855,14 @@ export function compile(policies, opts) {
 		...mkchains,
 		'\tchain prerouting {',
 		'\t\ttype filter hook prerouting priority mangle; policy accept;',
+		...in_new, ...replies,
 		...restore, ...settled,
 		...map(rules4, (r) => r.text), ...map(rules6, (r) => r.text),
 		'\t}',
 		'\tchain output {',
 		'\t\ttype route hook output priority mangle; policy accept;',
 		...guards,
+		...replies,
 		...restore_out, ...settled_out,
 		...map(filter(rules4, (r) => r.out), (r) => r.text),
 		...map(filter(rules6, (r) => r.out), (r) => r.text),
@@ -773,8 +871,27 @@ export function compile(policies, opts) {
 		''
 	]);
 
-	return { setup, marks, issues, learn, probes, chains,
+	return { setup, marks, issues, learn, probes, chains, inbound: inbound_sets,
 		fill: length(fill) ? join('\n', fill) + '\n' : '' };
+};
+
+// The inbound sets refilled with the devices the policies resolve to now,
+// as one batch - see compile().
+export function inbound_fill(sets, policies) {
+	let by = {}, out = [];
+
+	for (let p in (policies ?? []))
+		by[p?.name] = p;
+
+	for (let e in (sets ?? [])) {
+		let dv = inbound_dev(members_of(by[e.policy])[e.member]);
+
+		push(out, sprintf('flush set %s %s', TABLE, e.set));
+		if (dv)
+			push(out, sprintf('add element %s %s { "%s" }', TABLE, e.set, dv));
+	}
+
+	return length(out) ? join('\n', out) + '\n' : '';
 };
 
 // The mark chains in the state the dead devices call for, as one batch:

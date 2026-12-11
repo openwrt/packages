@@ -209,8 +209,14 @@ export function compile(policies, marks, opts) {
 			keep = true;
 		}
 
-		for (let j = 0; j < length(members) && j < length(ms); j++) {
-			let m = ms[j], mb = members[j];
+		// An inbound policy has a second entry per interface, the table its
+		// replies leave by; it is rendered like the first.
+		for (let m in ms) {
+			let mb = members[m.member ?? 0];
+
+			if (!mb)
+				continue;
+
 			let iface = mb.dev, name = mb.name ?? mb.dev;
 			let mgw = many ? { '4': mb.gw4, '6': mb.gw6 } : gw;
 			let table = m.rt_table;

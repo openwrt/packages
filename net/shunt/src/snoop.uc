@@ -7,7 +7,7 @@
 // Copyright (c) 2026 Dirk Brenken <dev@brenken.org>
 
 import { decap } from 'shunt.frame';
-import { question, answers, TYPE } from 'shunt.dns';
+import { question, answers, cnames, TYPE } from 'shunt.dns';
 
 export const RECV_LEN = 4160;
 
@@ -50,14 +50,14 @@ export function open(dev) {
 	return { ok: true, sock: s };
 };
 
-// Returns { policies, qname, a, aaaa, ttl } or { drop: <verdict> }. The
+// Returns { policies, qname, via, a, aaaa, ttl } or { drop: <verdict> }. The
 // verdict strings are contract; the fixtures compare them verbatim.
 //
 // The name is matched before the answers are read: most answers belong to no
 // policy, and turning their addresses into strings first was most of what a
-// frame cost. So a name no policy wants is `nomatch` even where its answer
-// section would not have parsed, and `noaddr` counts only names a policy
-// wants.
+// frame cost. So a name no policy wants, directly or through a CNAME, is
+// `nomatch` even where its answer section would not have parsed, and
+// `noaddr` counts only names a policy wants.
 export function observe(frame, matcher) {
 	let f = decap(frame);
 	if (!f.ok)
@@ -70,7 +70,20 @@ export function observe(frame, matcher) {
 	if (q.qtype != TYPE.A && q.qtype != TYPE.AAAA)
 		return { drop: 'qtype' };
 
-	let policies = matcher.test(q.qname);
+	// A name no policy wants may still lead to one: a CDN pattern is met as
+	// the target of the CNAME a site's own name points to. The first target
+	// in the chain that a policy wants decides, as the name itself would.
+	let policies = matcher.test(q.qname), via = null;
+
+	if (policies == null && q.ancount > 1)
+		for (let n in cnames(f.payload, q)) {
+			policies = matcher.test(n);
+			if (policies != null) {
+				via = n;
+				break;
+			}
+		}
+
 	if (policies == null)
 		return { drop: 'nomatch' };
 
@@ -81,5 +94,5 @@ export function observe(frame, matcher) {
 	if (!length(r.a) && !length(r.aaaa))
 		return { drop: 'noaddr' };
 
-	return { policies, qname: q.qname, a: r.a, aaaa: r.aaaa, ttl: r.ttl };
+	return { policies, qname: q.qname, via, a: r.a, aaaa: r.aaaa, ttl: r.ttl };
 };
