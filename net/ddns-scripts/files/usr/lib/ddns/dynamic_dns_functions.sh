@@ -919,7 +919,7 @@ get_current_ip () {
 
 		# Check if valid IP was found
 		if [ -n "$data" ]; then
-			eval "$1=\"$data\""
+			eval "$1=\"\$data\""
 			write_log 7 "Detected IP: $data"
 			return 0
 		fi
@@ -982,7 +982,7 @@ get_registered_ip() {
 			if [ $__ERR -eq 0 ] && [ -n "$REGISTERED_IP" ]; then
 				write_log 7 "Registered IP '$REGISTERED_IP' detected via provider API"
 				[ -z "$IPFILE" ] || echo "$REGISTERED_IP" > "$IPFILE"
-				eval "$1=\"$REGISTERED_IP\""
+				eval "$1=\"\$REGISTERED_IP\""
 				return 0
 			else
 				write_log 4 "API check failed (error: '$__ERR') - falling back to DNS lookup"
@@ -1073,10 +1073,10 @@ get_registered_ip() {
 				if [ $is_glue -eq 1 ]; then
 					__DATA=$(cat $DATFILE | grep "^$lookup_host" | grep -om1 "$__REGEX" )
 				else
-					__DATA=$(cat $DATFILE | awk -F "address " '/has/ {print $2; exit}' )
+					__DATA=$(awk -F "address " '/has/ {print $2}' $DATFILE | grep -om1 "$__REGEX")
 				fi
 			elif [ -n "$DRILL" ]; then
-				__DATA=$(cat $DATFILE | awk '/^'"$lookup_host"'/ {print $5; exit}' )
+				__DATA=$(awk '/^'"$lookup_host"'/ {print $5}' $DATFILE | grep -om1 "$__REGEX")
 			elif [ -n "$HOSTIP" ]; then
 				__DATA=$(cat $DATFILE | grep -om1 "$__REGEX")
 			elif [ -n "$NSLOOKUP" ]; then
@@ -1085,7 +1085,7 @@ get_registered_ip() {
 			[ -n "$__DATA" ] && {
 				write_log 7 "Registered IP '$__DATA' detected"
 				[ -z "$IPFILE" ] || echo "$__DATA" > $IPFILE
-				eval "$1=\"$__DATA\""	# valid data found
+				eval "$1=\"\$__DATA\""	# valid data found
 				return 0		# leave here
 			}
 			write_log 4 "NO valid IP found"
