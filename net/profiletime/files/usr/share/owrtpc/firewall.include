@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[ -x /usr/sbin/owrtpcctl ] && /usr/sbin/owrtpcctl apply
+exit 0
