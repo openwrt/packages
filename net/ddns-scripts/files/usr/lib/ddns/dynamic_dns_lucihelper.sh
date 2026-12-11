@@ -94,6 +94,10 @@ while getopts ":6d:fghi:l:n:p:s:S:tu:Lv:V" OPT; do
 done
 shift $((OPTIND - 1 ))	# OPTIND is 1 based
 
+# verify validity of variables
+[ -n "$lookup_host" ] && sanitize_variable lookup_host "$DNS_CHARSET" ""
+[ -n "$dns_server" ] && sanitize_variable dns_server "$DNS_CHARSET" ""
+
 [ $# -eq 0 ] && usage_err "missing command"
 
 __RET=0
