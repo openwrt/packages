@@ -59,6 +59,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 	let _config_loaded = false;
 	let _loaded = false;
 	let _deferred_to_boot = false;
+	let _env_check_failed = false;
 
 	// ── Interface Registry Helpers ──────────────────────────────────────
 	
@@ -66,6 +67,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		state.errors = [];
 		state.warnings = [];
 		_deferred_to_boot = false;
+		_env_check_failed = false;
 		for (let k in keys(iface_registry))
 			delete iface_registry[k];
 	}
@@ -163,20 +165,22 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			health_fail = true;
 		}
 		if (!nft.nft_check_element('table', 'fw4')) {
+			// Without the table its chains are missing too; one error says it.
 			push(state.errors, { code: 'errorDefaultFw4TableMissing', info: 'fw4' });
 			health_fail = true;
-		}
-		if (net.is_config_enabled('dns_policy') || net.is_tor_configured()) {
-			if (!nft.nft_check_element('chain', 'dstnat')) {
-				push(state.errors, { code: 'errorDefaultFw4ChainMissing', info: 'dstnat' });
-				health_fail = true;
+		} else {
+			if (net.is_config_enabled('dns_policy') || net.is_tor_configured()) {
+				if (!nft.nft_check_element('chain', 'dstnat')) {
+					push(state.errors, { code: 'errorDefaultFw4ChainMissing', info: 'dstnat' });
+					health_fail = true;
+				}
 			}
-		}
-		let chains = split(pkg.chains_list, ' ');
-		for (let c in chains) {
-			if (!nft.nft_check_element('chain', 'mangle_' + c)) {
-				push(state.errors, { code: 'errorDefaultFw4ChainMissing', info: 'mangle_' + c });
-				health_fail = true;
+			let chains = split(pkg.chains_list, ' ');
+			for (let c in chains) {
+				if (!nft.nft_check_element('chain', 'mangle_' + c)) {
+					push(state.errors, { code: 'errorDefaultFw4ChainMissing', info: 'mangle_' + c });
+					health_fail = true;
+				}
 			}
 		}
 		if (cfg.resolver_set == 'dnsmasq.nftset' && !env.resolver_set_supported) {
@@ -238,6 +242,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.logger_debug(cfg.debug_performance, '[PERF-DEBUG] Detecting environment took ' + (end_time - start_time) + 's');
 			if (!_check_system_health()) {
 				output.failn();
+				_env_check_failed = true;
 				return false;
 			}
 			start_time = time();
@@ -964,17 +969,11 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		if (net.is_split_uplink() && iface == cfg.uplink_interface6)
 			table_iface = cfg.uplink_interface4;
 
-		let rt_content = readfile(pkg.rt_tables_file) || '';
-		if (index(rt_content, tid + ' ' + pkg.ip_table_prefix + '_' + table_iface) < 0) {
-			let lines = split(rt_content, '\n');
-			let new_lines = [];
-			for (let l in lines) {
-				if (l != '' && index(l, pkg.ip_table_prefix + '_' + table_iface) < 0)
-					push(new_lines, l);
-			}
-			push(new_lines, tid + ' ' + pkg.ip_table_prefix + '_' + table_iface);
-			writefile(pkg.rt_tables_file, join('\n', new_lines) + '\n');
-			sh.run('sync');
+		let name = pkg.ip_table_prefix + '_' + table_iface;
+		if (nft.get_rt_tables_id(table_iface) != tid) {
+			let content = nft.remove_tables(nft.read_tables(), (entry) => entry == name);
+			if (length(content) && substr(content, -1) != '\n') content += '\n';
+			nft.save_tables(content + tid + ' ' + name + '\n');
 		}
 
 		// Always create the nft mark chain so policies can reference it
@@ -1086,15 +1085,8 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		let table_iface = iface;
 		if (net.is_split_uplink() && iface == cfg.uplink_interface6)
 			table_iface = cfg.uplink_interface4;
-		let rt = readfile(pkg.rt_tables_file) || '';
-		let lines = split(rt, '\n');
-		let new_lines = [];
-		for (let l in lines) {
-			if (l != '' && index(l, pkg.ip_table_prefix + '_' + table_iface) < 0)
-				push(new_lines, l);
-		}
-		writefile(pkg.rt_tables_file, join('\n', new_lines) + '\n');
-		sh.run('sync');
+		let name = pkg.ip_table_prefix + '_' + table_iface;
+		nft.save_tables(nft.remove_tables(nft.read_tables(), (entry) => entry == name));
 		return 0;
 	};
 
@@ -2023,6 +2015,18 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 
 		reset();
 		if (!load(param)) {
+			// A failed environment check: hand its errors to procd, so that
+			// service_started(), status and the WebUI can say what is wrong
+			// (null left them in state.errors only), and keep the boot-mode
+			// retry the wrapper sets up for a null result.
+			if (_env_check_failed)
+				return {
+					packageCompat: +pkg.compat,
+					version: pkg.version,
+					retryOnBoot: true,
+					errors: state.errors,
+					warnings: state.warnings,
+				};
 			return null;
 		}
 		// Enumerate interfaces BEFORE is_wan_up — interface_enumerate /
@@ -2119,6 +2123,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			// fw4 reload rebuilds the whole inet table atomically from
 			// 30-pbr.nft, so the old chains and sets are replaced regardless --
 			// which is why stop() below likewise cleans only these two.
+			nft.begin_tables();
 			nft.cleanup('main_table', 'rt_tables');
 			nft.nft_file.init('main', iface_registry);
 			output.okn();
@@ -2128,6 +2133,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			config.uci_ctx('network').foreach('network', 'interface', function(s) {
 				interface_process.create(s['.name']);
 			});
+			nft.finish_tables();
 			interface_process.tor('destroy');
 			if (net.is_tor_configured()) interface_process.tor('create');
 			interface_process.create_global_rules();
@@ -2320,13 +2326,23 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			if (length(keys(env.netifd_mark)) > 0) mode = 'netifd-compatibility mode';
 			else if (length(keys(env.mwan4_mark)) > 0) mode = 'mwan4-compatibility mode';
 			else mode = 'dynamic routing tables mode';
-			output.print(pkg.service_name + ' started in ' + mode + '.\\n');
+			let completion = param == 'on_interface_reload'
+				? ' interface event handled in '
+				: ' started in ';
+			output.print(pkg.service_name + completion + mode + '.\\n');
 			let gw_summary = svc_data?.status?.gateways;
 			if (gw_summary)
 				output.verbose.write(pkg.service_name + ' is monitoring interfaces:\\n' + gw_summary + '\\n');
 		} else {
 			output.print(pkg.service_name + ' FAILED TO START!!!\\n');
-			output.print('Check the output of nft -c -f ' + pkg.nft_temp_file + '\\n');
+			// The errors below say why. The nft hint is for when none do, or
+			// when nft rejected the generated file: its own message is not
+			// shown, and that command prints it.
+			let codes = map(svc_data?.errors || [], (e) => e?.code);
+			if (!length(codes) ||
+			    index(codes, 'errorNftMainFileInstall') >= 0 ||
+			    index(codes, 'errorNftNetifdFileInstall') >= 0)
+				output.print('Check the output of nft -c -f ' + pkg.nft_temp_file + '\\n');
 		}
 	
 		let warnings = svc_data?.warnings || [];
@@ -2361,7 +2377,8 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		// procd triggers can be registered on every start, including the
 		// degraded path where ucode bailed because the uplink wasn't ready.
 		let preamble = '_pbr_ifaces_triggers=' + sh.quote(data.ifacesTriggers || '') + '\n' +
-		               '_pbr_deferred_to_boot=' + sh.quote(data.deferredToBoot ? '1' : '') + '\n';
+		               '_pbr_deferred_to_boot=' + sh.quote(data.deferredToBoot ? '1' : '') + '\n' +
+		               '_pbr_retry_on_boot=' + sh.quote(data.retryOnBoot ? '1' : '') + '\n';
 
 		// Degraded start: skip the per-instance data block entirely
 		// (empty _pbr_svc_data — wrapper will unset its service_data hook,
