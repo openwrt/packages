@@ -405,6 +405,11 @@ snmpd_snmpv3_add() {
 	auth_pass_quoted="$(snmpd_quote "$auth_pass")"
 	privacy_pass_quoted="$(snmpd_quote "$privacy_pass")"
 
+	[ -n "$auth_type" ] && [ -z "$auth_pass" ] && {
+		echo "skipping section '$cfg' 'auth_pass' missing"
+		return 0
+	}
+
 	if [ -z "$auth_pass" ]; then
 		echo "createUser $username" >> "$CONFIGFILE"
 		echo "$useraccess $username noauth $oid_val" >> "$CONFIGFILE"
