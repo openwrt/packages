@@ -19,6 +19,7 @@ start_service() {
 
 	local enabled
 	local token
+	local token_file
 
 	config_get_bool enabled "config" "enabled"
 	[ "$enabled" -eq "1" ] || return 1
@@ -39,7 +40,8 @@ start_service() {
 	append_param_arg "logfile"
 
 	config_get token "config" "token"
-	if [ -z "$token" ]; then
+	config_get token_file "config" "token_file"
+	if [ -z "$token" ] && [ -z "$token_file" ]; then
 		# Locally-managed tunnels
 		append_param_arg "config" "/etc/cloudflared/config.yml"
 		append_param_arg "origincert" "/etc/cloudflared/cert.pem"
@@ -47,7 +49,10 @@ start_service() {
 
 	procd_append_param command "run"
 
-	if [ -n "$token" ]; then
+	if [ -n "$token_file" ]; then
+		# Remotely-managed tunnel, token read from a file
+		procd_append_param command "--token-file" "$token_file"
+	elif [ -n "$token" ]; then
 		# Remotely-managed tunnel (recommended by Cloudflare)
 		procd_append_param command "--token" "$token"
 	fi
