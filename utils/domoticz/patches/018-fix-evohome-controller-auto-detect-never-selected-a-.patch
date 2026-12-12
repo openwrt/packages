@@ -1,0 +1,76 @@
+From 054891430bbc83a64dc80f5f7c7690f47c911b08 Mon Sep 17 00:00:00 2001
+From: Rob Peters <Info@Domoticz.com>
+Date: Fri, 6 Nov 2026 17:13:36 +0100
+Subject: [PATCH] fix(evohome): controller auto-detect never selected a
+ controller (#6925)
+
+On a new install without a Controller ID set, the detected controller
+count was sizeof(MultiControllerID) - 1 (always 19), so the
+"multiple controllers" branch was always taken and the controller ID
+stayed the dummy 0xFFFFFF. All controller messages were then dropped
+and no heating zones were created.
+
+- Count only the filled MultiControllerID slots
+- Zero-initialize MultiControllerID and m_UControllerID; the latter
+  was left uninitialized when the Controller ID field is empty
+- Do not call StopHardware() from Idle_Work(): it runs on the worker
+  thread and StopHardware() joins that same thread
+
+(cherry picked from commit 5fd7a0e292f9a4ca5a1caf126d5cc94e43b322cf)
+---
+ hardware/EvohomeRadio.cpp | 12 +++++++-----
+ hardware/EvohomeRadio.h   |  4 ++--
+ 2 files changed, 9 insertions(+), 7 deletions(-)
+
+--- a/hardware/EvohomeRadio.cpp
++++ b/hardware/EvohomeRadio.cpp
+@@ -22,6 +22,7 @@
+ #include "../main/WebServer.h"
+ #include <libwebem/cWebem.h>
+ #include <json/json.h>
++#include <algorithm>
+ 
+ extern std::string szUserDataFolder;
+ 
+@@ -2509,15 +2510,16 @@ void CEvohomeRadio::Idle_Work()
+ 
+ 				if (GetControllerID() == 0xFFFFFF)  //Check whether multiple controllers have been detected
+ 				{
+-					uint8_t MultiControllerCount = sizeof(MultiControllerID) - 1;
+-					if (MultiControllerCount > 1) // If multiple controllers detected then stop and user required to set controller ID on hardware settings page
++					const auto MultiControllerCount = std::count_if(std::begin(MultiControllerID), std::end(MultiControllerID), [](const unsigned int id) { return id != 0; });
++					if (MultiControllerCount > 1) // If multiple controllers detected the user has to set the controller ID on the hardware settings page
+ 					{
+-						Log(LOG_ERROR, "Evohome serial: multiple controllers detected!  Please set controller ID in hardware settings.");
+-						StopHardware();
++						// Do not call StopHardware() here: this runs on the worker thread, which would then try to join itself.
++						// The check repeats every 300s, so the error stays visible until the ID is set.
++						Log(LOG_ERROR, "multiple controllers detected! Please set controller ID in hardware settings.");
+ 					}
+ 					else if (MultiControllerCount == 1) // If only 1 controller detected then proceed, otherwise continue searching for controller
+ 					{
+-						Log(LOG_STATUS, "Evohome serial: Multi-controller check passed. Controller ID: 0x%x", MultiControllerID[0]);
++						Log(LOG_STATUS, "Multi-controller check passed. Controller ID: 0x%x", MultiControllerID[0]);
+ 						SetControllerID(MultiControllerID[0]);
+ 						startup = false;
+ 					}
+--- a/hardware/EvohomeRadio.h
++++ b/hardware/EvohomeRadio.h
+@@ -144,7 +144,7 @@ class CEvohomeRadio : public CEvohomeBas
+ 	int m_retrycntr;
+ 	int m_nBufPtr;
+ 
+-	unsigned int MultiControllerID[5];
++	unsigned int MultiControllerID[5] = {};
+ 	bool AllSensors;
+ 	std::mutex m_mtxRelayCheck;
+ 	tmap_relay_check m_RelayCheck;
+@@ -181,7 +181,7 @@ class CEvohomeRadio : public CEvohomeBas
+ 	std::mutex m_mtxBindNotify;
+ 	std::condition_variable m_cndBindNotify;
+ 
+-	unsigned int m_UControllerID;
++	unsigned int m_UControllerID = 0;
+ 
+ 	typedef tmap_relay_check::value_type tmap_relay_check_pair;
+ 

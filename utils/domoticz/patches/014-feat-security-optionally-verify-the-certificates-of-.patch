@@ -1,0 +1,853 @@
+From d34895daea3c3893162be6ac381128cd58406f24 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Wed, 18 Nov 2026 08:23:21 +0000
+Subject: [PATCH] feat(security): optionally verify the certificates of cloud
+ services
+
+HTTPClient doesn't verify certificates, because of all the devices on
+a local network which can only have a self-signed one. That leaves the
+API keys, tokens and passwords sent to services on the internet open
+to anyone able to intercept the connection, and those services do
+have a certificate which can be verified.
+
+Let the code which uses such a service say which hosts it talks to,
+with one declaration next to its URLs, and add a setting "Verify the
+certificates of internet services" under Settings, Security. With it
+on, the certificate and host name of the declared hosts are verified,
+and a refused certificate is logged as such. It is off by default, so
+nothing changes for anyone who doesn't ask for it, and whatever isn't
+declared is never verified: local devices, and the URLs users enter
+themselves.
+
+Declare the hosts of the weather, energy, thermostat and car services,
+the notification services, Alexa, IFTTT and the Domoticz update check.
+
+(cherry picked from commit 76e61d0945)
+---
+ hardware/AccuWeather.cpp                 |   3 +
+ hardware/AtagOne.cpp                     |   3 +
+ hardware/Buienradar.cpp                  |   3 +
+ hardware/DarkSky.cpp                     |   3 +
+ hardware/Enever.cpp                      |   3 +
+ hardware/EnphaseAPI.cpp                  |   3 +
+ hardware/EvohomeWeb.cpp                  |   3 +
+ hardware/Honeywell.cpp                   |   3 +
+ hardware/ICYThermostat.cpp               |   3 +
+ hardware/Meteorologisk.cpp               |   3 +
+ hardware/Nest.cpp                        |   3 +
+ hardware/NestOAuthAPI.cpp                |   3 +
+ hardware/Netatmo.cpp                     |   3 +
+ hardware/OpenMeteo.cpp                   |   3 +
+ hardware/OpenWeatherMap.cpp              |   3 +
+ hardware/PVOutput_Input.cpp              |   3 +
+ hardware/SolarEdgeAPI.cpp                |   3 +
+ hardware/Tado.cpp                        |   3 +
+ hardware/ToonThermostat.cpp              |   3 +
+ hardware/VisualCrossing.cpp              |   3 +
+ hardware/Winddelen.cpp                   |   3 +
+ hardware/Wunderground.cpp                |   3 +
+ hardware/eVehicles/MercApi.cpp           |   3 +
+ hardware/eVehicles/TeslaApi.cpp          |   3 +
+ httpclient/HTTPClient.cpp                | 117 +++++++++++++++++++++--
+ httpclient/HTTPClient.h                  |  31 +++++-
+ main/Alexa.cpp                           |   3 +
+ main/IFTTT.cpp                           |   3 +
+ main/WebServerCmds.cpp                   |   9 ++
+ main/mainworker.cpp                      |   7 ++
+ notifications/NotificationFCM.cpp        |   3 +
+ notifications/NotificationProwl.cpp      |   3 +
+ notifications/NotificationPushalot.cpp   |   3 +
+ notifications/NotificationPushbullet.cpp |   3 +
+ notifications/NotificationPushover.cpp   |   3 +
+ notifications/NotificationPushsafer.cpp  |   3 +
+ notifications/NotificationSMS.cpp        |   3 +
+ notifications/NotificationTelegram.cpp   |   3 +
+ www/app/SetupController.js               |   3 +
+ www/views/setup.html                     |   3 +
+ 40 files changed, 261 insertions(+), 11 deletions(-)
+
+--- a/hardware/AccuWeather.cpp
++++ b/hardware/AccuWeather.cpp
+@@ -9,6 +9,9 @@
+ #include "../main/RFXtrx.h"
+ #include "../main/mainworker.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "accuweather.com" };
++
+ #ifdef _DEBUG
+ 	//#define DEBUG_AccuWeatherR
+ 	//#define DEBUG_AccuWeatherW
+--- a/hardware/AtagOne.cpp
++++ b/hardware/AtagOne.cpp
+@@ -10,6 +10,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "atag-one.com" };
++
+ extern http::server::CWebServerHelper m_webservers;
+ 
+ //Inspidred by https://github.com/kozmoz/atag-one-api
+--- a/hardware/Buienradar.cpp
++++ b/hardware/Buienradar.cpp
+@@ -13,6 +13,9 @@
+ #include <iomanip>
+ #include <locale>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "buienradar.nl" };
++
+ #define BUIENRADAR_URL "https://data.buienradar.nl/2.0/feed/json"
+ #define BUIENRADAR_ACTUAL_URL "https://observations.buienradar.nl/1.0/actual/weatherstation/" //station_id
+ #define BUIENRADAR_GRAFIEK_URL "https://www.buienradar.nl/nederland/weerbericht/weergrafieken/" //station_id
+--- a/hardware/DarkSky.cpp
++++ b/hardware/DarkSky.cpp
+@@ -9,6 +9,9 @@
+ #include "../main/RFXtrx.h"
+ #include "../main/mainworker.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "darksky.net" };
++
+ #ifdef _DEBUG
+ //#define DEBUG_DarkSkyR
+ //#define DEBUG_DarkSkyW
+--- a/hardware/Enever.cpp
++++ b/hardware/Enever.cpp
+@@ -16,6 +16,9 @@
+ #define __STDC_FORMAT_MACROS
+ #include <inttypes.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "enever.nl" };
++
+ //See https://enever.nl/prijzenfeeds
+ //We are able to do 5 requests per day, so we need to cache the results!
+ //New Electricity prices are available at 15:00 (but to be safe it is better to get them later... at 16:00)
+--- a/hardware/EnphaseAPI.cpp
++++ b/hardware/EnphaseAPI.cpp
+@@ -14,6 +14,9 @@
+ #include "hardwaretypes.h"
+ #include <iostream>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "enphaseenergy.com" };
++
+ //https://enphase.com/en-us/products-and-services/envoy
+ 
+ #ifdef _DEBUG
+--- a/hardware/EvohomeWeb.cpp
++++ b/hardware/EvohomeWeb.cpp
+@@ -21,6 +21,9 @@
+ #include <inttypes.h>
+ #include "../httpclient/HTTPClient.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "resideo.com" };
++
+ #define LOGONFAILTRESHOLD 3
+ #define MINPOLINTERVAL 10
+ #define MAXPOLINTERVAL 3600
+--- a/hardware/Honeywell.cpp
++++ b/hardware/Honeywell.cpp
+@@ -11,6 +11,9 @@
+ #include "../main/json_helper.h"
+ #include <libwebem/Base64.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "honeywellhome.com" };
++
+ constexpr auto HONEYWELL_DEFAULT_APIKEY = "atD3jtzXC5z4X8WPbzvo0CBqWi7S81Nh";
+ constexpr auto HONEYWELL_DEFAULT_APISECRET = "TXDzy2aHpAJw6YiO";
+ constexpr auto HONEYWELL_LOCATIONS_PATH = "https://api.honeywell.com/v2/locations?apikey=[apikey]";
+--- a/hardware/ICYThermostat.cpp
++++ b/hardware/ICYThermostat.cpp
+@@ -9,6 +9,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "icy.nl" };
++
+ //#define DEBUG_ICYThermostat
+ 
+ #define ICY_LOGIN_URL "https://portal.icy.nl/login"
+--- a/hardware/Meteorologisk.cpp
++++ b/hardware/Meteorologisk.cpp
+@@ -10,6 +10,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/SQLHelper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "met.no" };
++
+ #ifdef _DEBUG
+ //#define DEBUG_MeteorologiskR
+ //#define DEBUG_MeteorologiskW
+--- a/hardware/Nest.cpp
++++ b/hardware/Nest.cpp
+@@ -9,6 +9,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "nest.com" };
++
+ const std::string NEST_LOGIN_PATH = "https://home.nest.com/user/login";
+ const std::string NEST_GET_STATUS = "/v2/mobile/user.";
+ const std::string NEST_SET_SHARED = "/v2/put/shared.";
+--- a/hardware/NestOAuthAPI.cpp
++++ b/hardware/NestOAuthAPI.cpp
+@@ -15,6 +15,9 @@
+ #include "../main/json_helper.h"
+ #include <libwebem/Base64.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "nest.com" };
++
+ // Base URL of API including trailing slash
+ const std::string NEST_OAUTHAPI_BASE = "https://developer-api.nest.com/";
+ const std::string NEST_OAUTHAPI_OAUTH_ACCESSTOKENURL = "https://api.home.nest.com/oauth2/access_token";
+--- a/hardware/Netatmo.cpp
++++ b/hardware/Netatmo.cpp
+@@ -10,6 +10,9 @@
+ #include <filesystem>
+ #include <cinttypes>                    //PRIu64
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "netatmo.com" };
++
+ #define NETATMO_API_URI "https://api.netatmo.com/"
+ #define NETATMO_PRESET_UNIT 10
+ #define NETATMO_USER_AGENT_STRING "User-Agent: Domoticz/Version 1.10"
+--- a/hardware/OpenMeteo.cpp
++++ b/hardware/OpenMeteo.cpp
+@@ -11,6 +11,9 @@
+ #include <cerrno>
+ #include <iomanip>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "open-meteo.com" };
++
+ #ifdef _DEBUG
+ //#define DEBUG_OpenMeteoR
+ //#define DEBUG_OpenMeteoW
+--- a/hardware/OpenWeatherMap.cpp
++++ b/hardware/OpenWeatherMap.cpp
+@@ -10,6 +10,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/SQLHelper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "openweathermap.org" };
++
+ #ifdef _DEBUG
+ 	//#define DEBUG_OPENWEATHERMAP
+ 	//#define DEBUG_OPENWEATHERMAP_WRITE
+--- a/hardware/PVOutput_Input.cpp
++++ b/hardware/PVOutput_Input.cpp
+@@ -9,6 +9,9 @@
+ #include "../httpclient/HTTPClient.h"
+ #include "../main/mainworker.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "pvoutput.org" };
++
+ //#define DEBUG_PVOutputInput
+ 
+ CPVOutputInput::CPVOutputInput(const int ID, const std::string& SID, const std::string& Key) :
+--- a/hardware/SolarEdgeAPI.cpp
++++ b/hardware/SolarEdgeAPI.cpp
+@@ -24,6 +24,9 @@
+ #include <fstream>
+ #include <regex>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "solaredge.com" };
++
+ #define SE_VOLT_DC 20
+ #define SE_POWERLIMIT 21
+ #define SE_GROUND_RES 22
+--- a/hardware/Tado.cpp
++++ b/hardware/Tado.cpp
+@@ -22,6 +22,9 @@
+ #include <libwebem/Base64.h>
+ #include "Tado.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "tado.com" };
++
+ #define TADO_CLIENT_ID "1bb50063-6b0c-4d11-bd99-387f4a91cc46"
+ #define TADO_API_DEVICE_AUTHORIZE "https://login.tado.com/oauth2/device_authorize"
+ #define TADO_API_ENVIRONMENT_URL "https://app.tado.com/env.js"
+--- a/hardware/ToonThermostat.cpp
++++ b/hardware/ToonThermostat.cpp
+@@ -9,6 +9,9 @@
+ #include "../main/SQLHelper.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "quby.nl", "eneco.nl" };
++
+ #ifdef _DEBUG
+ //	#define DEBUG_ToonThermostat
+ //	#define DEBUG_ToonThermostatW
+--- a/hardware/VisualCrossing.cpp
++++ b/hardware/VisualCrossing.cpp
+@@ -13,6 +13,9 @@
+ #include "../main/Logger.h"
+ #include "../main/SQLHelper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "visualcrossing.com" };
++
+ #ifdef _DEBUG
+ //#define DEBUG_VisualCrossingR
+ //#define DEBUG_VisualCrossingW
+--- a/hardware/Winddelen.cpp
++++ b/hardware/Winddelen.cpp
+@@ -8,6 +8,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "windcentrale.nl" };
++
+ #define WINDDELEN_POLL_INTERVAL 30
+ 
+ #ifdef _DEBUG
+--- a/hardware/Wunderground.cpp
++++ b/hardware/Wunderground.cpp
+@@ -10,6 +10,9 @@
+ #include "../main/mainworker.h"
+ #include "../main/SQLHelper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "weather.com", "wunderground.com" };
++
+ #ifdef _DEBUG
+ 	//#define DEBUG_WUNDERGROUNDR
+ 	//#define DEBUG_WUNDERGROUNDW
+--- a/hardware/eVehicles/MercApi.cpp
++++ b/hardware/eVehicles/MercApi.cpp
+@@ -22,6 +22,9 @@ License: Public domain
+ #include <sstream>
+ #include <iomanip>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "mercedes-benz.com", "corpinter.net" };
++
+ // based on API's as described on https://developer.mercedes-benz.com/products
+ // Assumes that one has a registered Mercedes ME account and using the MB developer portal
+ // registers for the following BYOCAR (Bring Your Own CAR) API's:
+--- a/hardware/eVehicles/TeslaApi.cpp
++++ b/hardware/eVehicles/TeslaApi.cpp
+@@ -24,6 +24,9 @@ License: Public domain
+ #include <sstream>
+ #include <iomanip>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "teslamotors.com", "tesla.com" };
++
+ // based on TESLA API as described on https://tesla-api.timdorr.com/
+ #define TESLA_URL "https://owner-api.teslamotors.com"
+ #define TESLA_API "/api/1/vehicles"
+--- a/httpclient/HTTPClient.cpp
++++ b/httpclient/HTTPClient.cpp
+@@ -4,8 +4,11 @@
+ #include "../main/Logger.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <iostream>
+ #include <fstream>
++#include <mutex>
++#include <set>
+ 
+ #ifndef O_LARGEFILE
+ 	#define O_LARGEFILE 0
+@@ -20,6 +23,64 @@ long		HTTPClient::m_iConnectionTimeout =
+ long		HTTPClient::m_iTimeout = 90; //max, time that a download has to be finished?
+ std::string	HTTPClient::m_sUserAgent = "domoticz/1.0";
+ 
++namespace
++{
++	std::atomic<bool> g_bVerifyCloudHosts{ false };
++
++	// Hosts are added while the program starts, from other files: these
++	// have to exist by then, whatever the order of initialisation
++	std::mutex &CloudHostsMutex()
++	{
++		static std::mutex m;
++		return m;
++	}
++	std::set<std::string> &CloudHostSet()
++	{
++		static std::set<std::string> s;
++		return s;
++	}
++
++	std::string ToLower(std::string s)
++	{
++		std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return static_cast<char>(::tolower(ch)); });
++		return s;
++	}
++
++	// The host of "scheme://user:pass@host:port/path", in lower case
++	std::string HostOf(const std::string &url)
++	{
++		std::string host = url;
++		size_t pos = host.find("://");
++		if (pos != std::string::npos)
++			host = host.substr(pos + 3);
++		pos = host.find_first_of("/?#");
++		if (pos != std::string::npos)
++			host = host.substr(0, pos);
++		pos = host.rfind('@');
++		if (pos != std::string::npos)
++			host = host.substr(pos + 1);
++		if (!host.empty() && (host[0] == '['))
++			return ToLower(host.substr(0, host.find(']') + 1)); // an IPv6 address is not a cloud host
++		pos = host.find(':');
++		if (pos != std::string::npos)
++			host = host.substr(0, pos);
++		return ToLower(host);
++	}
++
++	bool IsCloudHost(const std::string &host)
++	{
++		std::lock_guard<std::mutex> l(CloudHostsMutex());
++		for (const auto &cloud : CloudHostSet())
++		{
++			if (host == cloud)
++				return true;
++			if ((host.size() > cloud.size()) && (host.compare(host.size() - cloud.size(), cloud.size(), cloud) == 0) && (host[host.size() - cloud.size() - 1] == '.'))
++				return true;
++		}
++		return false;
++	}
++} // namespace
++
+ 
+ /************************************************************************
+  *									*
+@@ -94,7 +155,7 @@ void HTTPClient::Cleanup()
+ 	}
+ }
+ 
+-void HTTPClient::SetGlobalOptions(void *curlobj)
++void HTTPClient::SetGlobalOptions(void *curlobj, const std::string &url)
+ {
+ 	CURL *curl=(CURL *)curlobj;
+ 	curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC | CURLAUTH_DIGEST);
+@@ -105,8 +166,14 @@ void HTTPClient::SetGlobalOptions(void *
+ 	curl_easy_setopt(curl, CURLOPT_USERAGENT, m_sUserAgent.c_str());
+ 	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, m_iConnectionTimeout);
+ 	curl_easy_setopt(curl, CURLOPT_TIMEOUT, m_iTimeout);
+-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, m_bVerifyPeer ? 1L : 0);
+-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, m_bVerifyHost ? 2L : 0); //allow self signed certificates
++	const bool bCloud = g_bVerifyCloudHosts && IsCloudHost(HostOf(url));
++	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (m_bVerifyPeer || bCloud) ? 1L : 0);
++	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (m_bVerifyHost || bCloud) ? 2L : 0); //allow self signed certificates
++#if defined(WIN32) && defined(CURLSSLOPT_NATIVE_CA)
++	// An OpenSSL build of curl has no certificates of its own on Windows
++	if (bCloud)
++		curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
++#endif
+ 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1);
+ 	std::string domocookie = szUserDataFolder + "domocookie.txt";
+ 	curl_easy_setopt(curl, CURLOPT_COOKIEFILE, domocookie.c_str());
+@@ -217,6 +284,29 @@ void HTTPClient::SetSecurityOptions(cons
+ 	m_bVerifyHost = verifyhost;
+ }
+ 
++void HTTPClient::AddCloudHost(const std::string &host)
++{
++	if (host.empty())
++		return;
++	std::lock_guard<std::mutex> l(CloudHostsMutex());
++	CloudHostSet().insert(ToLower(host));
++}
++
++void HTTPClient::SetVerifyCloudHosts(const bool verify)
++{
++	g_bVerifyCloudHosts = verify;
++}
++
++// Without this a server whose certificate is refused looks like one that is down
++void HTTPClient::LogCertificateError(const int curlcode, const std::string &url)
++{
++	// 60 is CURLE_SSL_CACERT, which newer versions of curl made the same as 51
++	if ((curlcode == CURLE_PEER_FAILED_VERIFICATION) || (curlcode == 60))
++		_log.Log(LOG_ERROR, "HTTPClient: could not verify the certificate of %s (%s)", HostOf(url).c_str(), curl_easy_strerror((CURLcode)curlcode));
++	else if (curlcode == CURLE_SSL_CACERT_BADFILE)
++		_log.Log(LOG_ERROR, "HTTPClient: no usable CA certificates to verify %s with, are they installed?", HostOf(url).c_str());
++}
++
+ void HTTPClient::SetUserAgent(const std::string &useragent)
+ {
+ 	m_sUserAgent = useragent;
+@@ -240,7 +330,7 @@ bool HTTPClient::GETBinary(const std::st
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+ 		if (!bFollowRedirect)
+@@ -276,6 +366,7 @@ bool HTTPClient::GETBinary(const std::st
+ 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&response);
+ 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		bool bOK = false;
+ 		if (res == CURLE_OK)
+@@ -333,7 +424,7 @@ bool HTTPClient::POSTBinary(const std::s
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+ 		if (!bFollowRedirect)
+@@ -357,6 +448,7 @@ bool HTTPClient::POSTBinary(const std::s
+ 
+ 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postdata.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		if (res != CURLE_OK)
+ 		{
+@@ -403,7 +495,7 @@ std::vector<std::string> &vHeaderData, c
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+ 
+@@ -426,6 +518,7 @@ std::vector<std::string> &vHeaderData, c
+ 
+ 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, putdata.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		if (res != CURLE_OK)
+ 		{
+@@ -472,7 +565,7 @@ std::vector<std::string> &vHeaderData, c
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+ 
+@@ -495,6 +588,7 @@ std::vector<std::string> &vHeaderData, c
+ 
+ 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, putdata.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		if (res != CURLE_OK)
+ 		{
+@@ -541,7 +635,7 @@ bool HTTPClient::PatchBinary(const std::
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+ 
+@@ -564,6 +658,7 @@ bool HTTPClient::PatchBinary(const std::
+ 
+ 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, putdata.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		if (res != CURLE_OK)
+ 		{
+@@ -622,7 +717,7 @@ bool HTTPClient::GETBinarySingleLine(con
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		if (TimeOut != -1)
+ 		{
+ 			curl_easy_setopt(curl, CURLOPT_TIMEOUT, TimeOut);
+@@ -642,6 +737,7 @@ bool HTTPClient::GETBinarySingleLine(con
+ 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&response);
+ 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 
+ 		if (
+ 			(res == CURLE_WRITE_ERROR) &&
+@@ -844,11 +940,12 @@ bool HTTPClient::GETBinaryToFile(const s
+ 			return false;
+ 
+ 		CURLcode res;
+-		SetGlobalOptions(curl);
++		SetGlobalOptions(curl, url);
+ 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_curl_data_file);
+ 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&outfile);
+ 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+ 		res = curl_easy_perform(curl);
++		LogCertificateError(res, url);
+ 		curl_easy_cleanup(curl);
+ 
+ 		outfile.close();
+--- a/httpclient/HTTPClient.h
++++ b/httpclient/HTTPClient.h
+@@ -38,6 +38,34 @@ class HTTPClient
+ 
+ 	/************************************************************************
+ 	 *									*
++	 * Certificates are not verified by default, because of all the	*
++	 * devices on a local network that can only have a self-signed one.	*
++	 * A service on the internet does have a certificate which can be	*
++	 * verified: the code using one says which hosts those are, and their	*
++	 * certificate and host name are verified when the user has asked for	*
++	 * that in the settings.						*
++	 *									*
++	 * A host stands for its subdomains too: "example.com" is also		*
++	 * "api.example.com".							*
++	 *									*
++	 ************************************************************************/
++
++	static void AddCloudHost(const std::string &host);
++	static void SetVerifyCloudHosts(bool verify);
++
++	// For a declaration at file scope, next to the URLs of the service:
++	//   static const HTTPClient::CloudHosts s_CloudHosts{ "example.com" };
++	struct CloudHosts
++	{
++		CloudHosts(std::initializer_list<const char *> hosts)
++		{
++			for (const char *host : hosts)
++				AddCloudHost(host);
++		}
++	};
++
++	/************************************************************************
++	 *									*
+ 	 * simple access methods						*
+ 	 *   - use for unprotected sites					*
+ 	 *									*
+@@ -114,7 +142,8 @@ class HTTPClient
+ 		std::vector<std::string>& vHeaderData, long TimeOut = -1);
+ 
+       private:
+-	static void SetGlobalOptions(void *curlobj);
++	static void SetGlobalOptions(void *curlobj, const std::string &url);
++	static void LogCertificateError(int curlcode, const std::string &url);
+ 	static bool CheckIfGlobalInitDone();
+ 	static void LogError(long response_code);
+ 
+--- a/main/Alexa.cpp
++++ b/main/Alexa.cpp
+@@ -17,6 +17,9 @@
+ #include <string>
+ #include <set>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "amazon.com" };
++
+ extern CLogger _log;
+ 
+ namespace http {
+--- a/main/IFTTT.cpp
++++ b/main/IFTTT.cpp
+@@ -6,6 +6,9 @@
+ #include <json/json.h>
+ #include <libwebem/Base64.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "ifttt.com" };
++
+ bool IFTTT::Send_IFTTT_Trigger(const std::string &eventid, const std::string &svalue1, const std::string &svalue2, const std::string &svalue3)
+ {
+ 	int n2Value;
+--- a/main/WebServerCmds.cpp
++++ b/main/WebServerCmds.cpp
+@@ -3880,6 +3880,11 @@ namespace http
+ 				m_webservers.SetAllowPlainBasicAuth(AllowPlainBasicAuth);
+ 				cntSettings++;
+ 
++				bool VerifyCloudCertificates = (request::findValue(&req, "VerifyCloudCertificates") == "on" ? 1 : 0);
++				m_sql.UpdatePreferencesVar("VerifyCloudCertificates", VerifyCloudCertificates);
++				HTTPClient::SetVerifyCloudHosts(VerifyCloudCertificates);
++				cntSettings++;
++
+ 				std::string WebLocalNetworks = CURLEncode::URLDecode(request::findValue(&req, "WebLocalNetworks"));
+ 				m_sql.UpdatePreferencesVar("WebLocalNetworks", WebLocalNetworks);
+ 				m_webservers.ReloadTrustedNetworks();
+@@ -6846,6 +6851,10 @@ namespace http
+ 				{
+ 					root["AllowPlainBasicAuth"] = nValue;
+ 				}
++				else if (Key == "VerifyCloudCertificates")
++				{
++					root["VerifyCloudCertificates"] = nValue;
++				}
+ 				else if (Key == "ReleaseChannel")
+ 				{
+ 					root["ReleaseChannel"] = nValue;
+--- a/main/mainworker.cpp
++++ b/main/mainworker.cpp
+@@ -148,6 +148,7 @@
+ #include "../hardware/EnphaseAPI.h"
+ #include "../hardware/eHouseTCP.h"
+ #include "../hardware/EcoCompteur.h"
++
+ #include "../hardware/Honeywell.h"
+ #include "../hardware/TTNMQTT.h"
+ #include "../hardware/Buienradar.h"
+@@ -182,6 +183,9 @@
+ #define __STDC_FORMAT_MACROS
+ #include <inttypes.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "domoticz.com" };
++
+ #ifdef _DEBUG
+ //#define PARSE_RFXCOM_DEVICE_LOG
+ //#define DEBUG_DOWNLOAD
+@@ -1196,6 +1200,9 @@ bool MainWorker::Start()
+ 	{
+ 		m_webservers.SetAllowPlainBasicAuth(static_cast<bool>(nValue));
+ 	}
++	nValue = 0;
++	m_sql.GetPreferencesVar("VerifyCloudCertificates", nValue);
++	HTTPClient::SetVerifyCloudHosts(nValue != 0);
+ 	std::string sValue;
+ 	if (m_sql.GetPreferencesVar("WebTheme", sValue))
+ 	{
+--- a/notifications/NotificationFCM.cpp
++++ b/notifications/NotificationFCM.cpp
+@@ -9,6 +9,9 @@
+ #include <jwt-cpp/traits/open-source-parsers-jsoncpp/defaults.h>
+ #include <libwebem/Base64.h>
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "googleapis.com" };
++
+ #define GAPI_FCM_POST_URL_BASE "https://fcm.googleapis.com/v1/projects/##PROJECTID##/messages:send"
+ #define GAPI_FCM_SCOPE "https://www.googleapis.com/auth/firebase.messaging"
+ #define GAPI_OAUTH2_TOKEN_URL "https://oauth2.googleapis.com/token"
+--- a/notifications/NotificationProwl.cpp
++++ b/notifications/NotificationProwl.cpp
+@@ -3,6 +3,9 @@
+ #include "../httpclient/HTTPClient.h"
+ #include "../main/Logger.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "prowlapp.com" };
++
+ CNotificationProwl::CNotificationProwl() : CNotificationBase(std::string("prowl"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("ProwlEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationPushalot.cpp
++++ b/notifications/NotificationPushalot.cpp
+@@ -3,6 +3,9 @@
+ #include "../httpclient/HTTPClient.h"
+ #include "../main/Logger.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "pushalot.com" };
++
+ CNotificationPushalot::CNotificationPushalot() : CNotificationBase(std::string("pushalot"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("PushALotEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationPushbullet.cpp
++++ b/notifications/NotificationPushbullet.cpp
+@@ -5,6 +5,9 @@
+ #include "../main/json_helper.h"
+ #include "../httpclient/UrlEncode.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "pushbullet.com" };
++
+ CNotificationPushbullet::CNotificationPushbullet() : CNotificationBase(std::string("pushbullet"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("PushbulletEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationPushover.cpp
++++ b/notifications/NotificationPushover.cpp
+@@ -4,6 +4,9 @@
+ #include "../main/Logger.h"
+ #include "../main/json_helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "pushover.net" };
++
+ CNotificationPushover::CNotificationPushover() : CNotificationBase(std::string("pushover"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("PushoverEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationPushsafer.cpp
++++ b/notifications/NotificationPushsafer.cpp
+@@ -7,6 +7,9 @@
+ #include <libwebem/Base64.h>
+ #include "../main/Helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "pushsafer.com" };
++
+ CNotificationPushsafer::CNotificationPushsafer() : CNotificationBase(std::string("pushsafer"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("PushsaferEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationSMS.cpp
++++ b/notifications/NotificationSMS.cpp
+@@ -5,6 +5,9 @@
+ #include "../main/Logger.h"
+ #include "../main/Helper.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "clickatell.com" };
++
+ CNotificationSMS::CNotificationSMS() : CNotificationBase(std::string("clickatell"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("ClickatellEnabled"), &m_IsEnabled);
+--- a/notifications/NotificationTelegram.cpp
++++ b/notifications/NotificationTelegram.cpp
+@@ -6,6 +6,9 @@
+ #include "../main/json_helper.h"
+ #include "../httpclient/UrlEncode.h"
+ 
++// Verified when the user has asked for that in the settings
++static const HTTPClient::CloudHosts s_CloudHosts{ "telegram.org" };
++
+ CNotificationTelegram::CNotificationTelegram() : CNotificationBase(std::string("telegram"), OPTIONS_URL_SUBJECT | OPTIONS_URL_BODY | OPTIONS_URL_PARAMS)
+ {
+ 	SetupConfig(std::string("TelegramEnabled"), &m_IsEnabled);
+--- a/www/app/SetupController.js
++++ b/www/app/SetupController.js
+@@ -777,6 +777,9 @@ define(['app'], function (app) {
+ 					if (typeof data.AllowPlainBasicAuth != 'undefined') {
+ 						$("#webtable #AllowPlainBasicAuth").prop('checked', data.AllowPlainBasicAuth == 1);
+ 					}
++					if (typeof data.VerifyCloudCertificates != 'undefined') {
++						$("#webtable #VerifyCloudCertificates").prop('checked', data.VerifyCloudCertificates == 1);
++					}
+ 					if (typeof data.ReleaseChannel != 'undefined') {
+ 						$("#autoupdatetable #comboReleaseChannel").val(data.ReleaseChannel);
+ 					}
+--- a/www/views/setup.html
++++ b/www/views/setup.html
+@@ -1405,6 +1405,9 @@
+ 									<tr>
+ 										<td colspan="2"><input type="checkbox" id="AllowPlainBasicAuth" name="AllowPlainBasicAuth"> <label for="AllowPlainBasicAuth" data-i18n="AllowPlainBasicAuth"></label></td>
+ 									</tr>
++									<tr>
++										<td colspan="2"><input type="checkbox" id="VerifyCloudCertificates" name="VerifyCloudCertificates"> <label for="VerifyCloudCertificates" data-i18n="Verify the certificates of internet services">Verify the certificates of internet services</label></td>
++									</tr>
+ 									</table>
+ 								</div>
+ 								<div class="span6">

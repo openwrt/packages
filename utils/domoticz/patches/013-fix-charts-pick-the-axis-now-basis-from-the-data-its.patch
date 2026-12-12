@@ -1,0 +1,87 @@
+From 0b8610701137f93fcc70d694c00c8f97a70a1b97 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Thu, 5 Nov 2026 23:40:53 -0800
+Subject: [PATCH] fix(charts): pick the axis "now" basis from the data itself
+
+Since f24303f0e ("fix(charts): day graph across the end of daylight
+saving time") day graphs carry a per-point epoch (ts) which DataLoader
+prefers, so day points are plotted at true epoch while hour, month and
+year points remain at the server wall-clock parsed as browser-local.
+Anchoring every window at serverNow() is therefore wrong for day
+charts served by a current backend: with the browser in a different
+timezone it shifts the window off the epoch points and paints a false
+missing-data band, the inverse of the bug being fixed.
+
+Detect per refresh whether the loaded points carried epochs and anchor
+the window at the browser clock (true epoch) for those, at serverNow()
+for wall-clock points. Epoch-based renders never consume the offset,
+so offset changes no longer trigger a pointless re-render for them.
+
+(cherry picked from commit b34b0dec21)
+---
+ www/app/log/RefreshingChart.js | 25 ++++++++++++++++++++-----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+--- a/www/app/log/RefreshingChart.js
++++ b/www/app/log/RefreshingChart.js
+@@ -53,6 +53,12 @@ define(['lodash', 'Base', 'DomoticzBase'
+                 : Date.now();
+         }
+ 
++        // "Now" in the coordinates of this chart's points: true epoch when the
++        // data carried per-point epochs, the server's wall-clock otherwise.
++        function chartNow() {
++            return self._pointsAreEpoch ? Date.now() : serverNow();
++        }
++
+         self.isZoomLeftSticky = false;
+         self.isZoomRightSticky = false;
+         self.isZoomed = false;
+@@ -399,6 +405,14 @@ define(['lodash', 'Base', 'DomoticzBase'
+                     self.consoledebug(function () { return '[' + Base.dateToString(new Date()) + '] refreshing ' + self; });
+ 
+                     const stopwatchCycle = stopwatch('cycle');
++                    // Day graphs carry an exact epoch per point ('ts', added for
++                    // the repeated hour at the end of DST) which DataLoader
++                    // prefers over parsing the wall-clock string. Points with it
++                    // are plotted at true epoch, so "now" for the axis window is
++                    // the browser clock; points without it are plotted at the
++                    // server's wall-clock, so "now" is serverNow().
++                    self._pointsAreEpoch = !!(data.result && data.result.length
++                        && typeof data.result[0].ts === 'number');
+                     loadDataInChart(data);
+                     prepareAxisRange();
+                     synchronizeYaxes();
+@@ -446,8 +460,9 @@ define(['lodash', 'Base', 'DomoticzBase'
+ 
+                         // Remember which offset this render used so a later,
+                         // materially different offset triggers a re-render.
+-                        self._axisNowOffsetUsed = sharedServerTimeOffsetMs;
+-                        var now = serverNow();
++                        // Epoch-based points never consume the offset.
++                        self._axisNowOffsetUsed = self._pointsAreEpoch ? undefined : sharedServerTimeOffsetMs;
++                        var now = chartNow();
+                         var windowEnd, windowStart = null;
+ 
+                         if (self.range === 'hour') {
+@@ -478,7 +493,7 @@ define(['lodash', 'Base', 'DomoticzBase'
+                         var windowEnd = self._missingDataWindowEnd;
+                         if (!windowEnd) return;
+ 
+-                        var now = serverNow();
++                        var now = chartNow();
+                         var dataMax = xAxis.dataMax;
+                         if (!dataMax || !isFinite(dataMax)) return;
+ 
+@@ -845,9 +860,9 @@ define(['lodash', 'Base', 'DomoticzBase'
+ 			
+ 			self.$scope.zoomToday = function() {
+ 				self.$scope.activeZoom = 'today';
+-				var dstart = new Date(serverNow());
++				var dstart = new Date(chartNow());
+ 				dstart.setHours(0,0,0,0);
+-				var dend = new Date(serverNow());
++				var dend = new Date(chartNow());
+ 				dend.setHours(23,59,59,999);
+ 				zoom(dstart.getTime(), dend.getTime(), $.t('Today'));
+ 			}

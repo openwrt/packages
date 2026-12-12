@@ -1,0 +1,39 @@
+From 977916dd55259d82055f76ff88efd6a67c37dc54 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Fri, 27 Nov 2026 09:33:36 +0000
+Subject: [PATCH] fix(hardware): keep a serial port which isn't in the list
+
+When a hardware is edited, its serial port is selected by looking it
+up in the list of ports. If it isn't there, because the adapter is
+unplugged or it is a path we don't list, nothing is selected and
+Update sends an empty port. For most hardware the server refuses
+that, silently. For Evohome it stores it, and the port is lost.
+
+Add the port to the list, and select it.
+
+(cherry picked from commit 977916dd55259d82055f76ff88efd6a67c37dc54)
+---
+ www/app/hardware/Hardware.js | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+--- a/www/app/hardware/Hardware.js
++++ b/www/app/hardware/Hardware.js
+@@ -4570,7 +4570,17 @@ define(['app'], function (app) {
+ 							$("#hardwarecontent #hardwareparamssysfsgpio #sysfsdebounce").val(data["Mode2"]);
+ 						}
+ 						else if (data["Type"].indexOf("USB") >= 0 || data["Type"] == "Teleinfo EDF") {
+-							$("#hardwarecontent #hardwareparamsserial #comboserialport").val(data["IntPort"]);
++							// The port this is set to may not be there to be listed just now, or may be one
++							// which we don't list. Offer it all the same: with none selected, saving sends
++							// an empty port, which the server either stores or refuses without saying so.
++							var serialCombo = $("#hardwarecontent #hardwareparamsserial #comboserialport");
++							var serialValue = data["IntPort"];
++							serialCombo.find("option.missingport").remove();
++							if (serialValue < 0 && data["Port"]) {
++								serialValue = "missing";
++								serialCombo.append($('<option />').addClass("missingport").attr('value', serialValue).text(data["Port"]));
++							}
++							serialCombo.val(serialValue);
+ 							if (data["Type"].indexOf("Evohome") >= 0) {
+ 								$("#hardwarecontent #divevohome #combobaudrateevohome").val(data["Mode1"]);
+ 								$("#hardwarecontent #divevohome #controllerid").val(data["Extra"]);
