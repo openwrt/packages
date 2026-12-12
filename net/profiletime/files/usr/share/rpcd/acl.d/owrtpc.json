@@ -48,55 +48,5 @@
 				"owrtpc"
 			]
 		}
-	},
-	"luci-app-owrtpc": {
-		"description": "Compatibility alias for the ProfileTime API permission",
-		"read": {
-			"ubus": {
-				"uci": ["get"],
-				"owrtpc": [
-					"capabilities",
-					"devices",
-					"edit_snapshot",
-					"status",
-					"validate"
-				],
-				"luci-rpc": [
-					"getDHCPLeases",
-					"getHostHints"
-				]
-			},
-			"uci": [
-				"firewall",
-				"owrtpc"
-			]
-		},
-		"write": {
-			"ubus": {
-				"owrtpc": [
-					"add_time",
-					"profile_apply",
-					"profile_create",
-					"profile_delete",
-					"profiles_reorder",
-					"set_enabled",
-					"set_block",
-					"refresh",
-					"reset"
-				],
-				"uci": [
-					"add",
-					"apply",
-					"confirm",
-					"delete",
-					"order",
-					"rename",
-					"set"
-				]
-			},
-			"uci": [
-				"owrtpc"
-			]
-		}
 	}
 }
