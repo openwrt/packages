@@ -27,6 +27,7 @@ ban_mailtemplate="/etc/banip/banip.tpl"
 ban_pidfile="${ban_rundir}/banIP.pid"
 ban_rtfile="${ban_rundir}/banIP.runtime.json"
 ban_rdapfile="${ban_rundir}/banIP.rdap.json"
+ban_monfile="${ban_rundir}/banIP.monitor"
 ban_lock="${ban_rundir}/banIP.lock"
 ban_etaglock="${ban_rundir}/banIP.etag.lock"
 ban_deduplock="${ban_rundir}/banIP.deduplicate.lock"
@@ -632,7 +633,9 @@ f_chkip() {
 # get nft/monitor actuals
 #
 f_actual() {
-	local nft monitor ppid pids pid
+	local nft monitor pid ppid
+
+	f_conf
 
 	# a chain lookup avoids the element fetch of a full table listing
 	#
@@ -642,12 +645,13 @@ f_actual() {
 		nft="✘"
 	fi
 
+	# the log monitor counts as active if the log reader of its procd instance is running
+	#
 	monitor="✘"
-	ppid="$("${ban_catcmd}" "${ban_pidfile}" 2>>"${ban_errorlog}")"
-	if [ -n "${ppid}" ]; then
-		pids="${ppid} $("${ban_pgrepcmd}" -P "${ppid}" 2>>"${ban_errorlog}")"
-		for pid in ${pids}; do
-			if "${ban_pgrepcmd}" -f "${ban_logreadcmd##*/}" -P "${pid}" >/dev/null 2>&1; then
+	pid="$("${ban_ubuscmd}" -S call service list '{"name":"banip"}' 2>>"${ban_errorlog}" | "${ban_jsoncmd}" -ql1 -e '@.banip.instances["banip-monitor"].pid')"
+	if [ -n "${pid}" ]; then
+		for ppid in ${pid} $("${ban_pgrepcmd}" -P "${pid}" 2>>"${ban_errorlog}"); do
+			if "${ban_pgrepcmd}" -f "${ban_logreadcmd##*/}" -P "${ppid}" >/dev/null 2>&1; then
 				monitor="✔"
 				break
 			fi
@@ -979,6 +983,10 @@ f_refresh() {
 	} | "${ban_nftcmd}" -f - >/dev/null 2>&1; then
 		return 1
 	fi
+
+	# the log monitor caches the allowlist Sets, let it reload them
+	#
+	f_monrefresh
 
 	f_log "debug" "f_refresh ::: devices: ${ban_devup}, uplink: ${ban_uplink}"
 	return 0
@@ -3005,27 +3013,20 @@ f_exit() {
 	fi
 }
 
-# log monitor
+# trigger a Set cache refresh of the log monitor (separate procd instance)
 #
-f_monitor() {
-	local nft_expiry ip proto rdap_log rdap_rc rdap_start rdap_end rdap_range rdap_regex rdap_country rdap_nic rdap_info log_type allow_v4 allow_v6 block_v4 block_v6
-	local file cache_ts date_stamp time_now time_elapsed cache_interval rdap_interval rdap_tsfile rdap_lock rdap_jobs
-	local rdap_ts block_cache block_cache_limit block_cache_cnt monitor_set rs us term_map term_rec term_pat term_cnt term_err term_rc
+f_monrefresh() {
+	local stamp
 
-	# intervals for periodic cache refresh and RDAP queries
-	#
-	cache_interval=300
-	rdap_interval=2
-	rdap_tsfile="${ban_rundir}/banIP_rdap_ts"
-	printf '%s' "0" >"${rdap_tsfile}"
+	read -r stamp _ <"/proc/uptime"
+	printf '%s\n' "${stamp}" 2>/dev/null >"${ban_monfile}"
+}
 
-	# determine the allowlist Set used by the monitor
-	#
-	if [ "${ban_allowlistonly}" = "1" ] && [ "${ban_monitorallowed}" = "1" ]; then
-		monitor_set="allowlist.local"
-	else
-		monitor_set="allowlist"
-	fi
+# prepare the log monitor instance (called by start_service of the init script),
+# returns 0 if the instance should be registered, otherwise an existing instance is removed
+#
+f_monprep() {
+	local log_type rs us term_map term_rec term_pat term_cnt term_err term_rc
 
 	# determine log reader type
 	#
@@ -3068,10 +3069,71 @@ f_monitor() {
 		done
 	fi
 
+	# the log monitor needs a valid log reader and at least one valid log term
+	#
+	if [ "${ban_enabled}" = "1" ] && [ -n "${log_type}" ] && [ -n "${ban_logterm}" ] && [ "${ban_loglimit}" != "0" ]; then
+		return 0
+	else
+		if [ "${ban_enabled}" = "1" ] && [ "${ban_loglimit}" != "0" ]; then
+			f_log "info" "no valid log reader or log terms, banIP log service not started"
+		fi
+		if "${ban_ubuscmd}" -S call service list '{"name":"banip"}' 2>/dev/null | "${ban_jsoncmd}" -ql1 -e '@.banip.instances["banip-monitor"]' >/dev/null; then
+			"${ban_ubuscmd}" -S call service delete '{"name":"banip","instance":"banip-monitor"}' >/dev/null 2>&1
+		fi
+		return 1
+	fi
+}
+
+# log monitor (sub-command 'monitor' of the service script, separate procd instance 'banip-monitor'),
+# the log terms are validated by f_monprep and passed via the instance environment
+#
+f_monitor() {
+	local nft_expiry ip proto rdap_log rdap_rc rdap_start rdap_end rdap_range rdap_regex rdap_country rdap_nic rdap_info log_type allow_v4 allow_v6 block_v4 block_v6
+	local file cache_ts date_stamp time_now time_elapsed cache_interval rdap_interval rdap_tsfile rdap_lock rdap_jobs
+	local rdap_ts block_cache block_cache_limit block_cache_cnt monitor_set mon_stamp cache_stamp pid
+
+	# intervals for periodic cache refresh and RDAP queries
+	#
+	cache_interval=300
+	rdap_interval=2
+	rdap_tsfile="${ban_rundir}/banIP_rdap_ts"
+	printf '%s' "0" >"${rdap_tsfile}"
+
+	# determine the allowlist Set used by the monitor
+	#
+	if [ "${ban_allowlistonly}" = "1" ] && [ "${ban_monitorallowed}" = "1" ]; then
+		monitor_set="allowlist.local"
+	else
+		monitor_set="allowlist"
+	fi
+
+	# determine log reader type
+	#
+	if [ -f "${ban_logreadfile}" ] && [ -x "${ban_logreadcmd}" ] && [ "${ban_logreadcmd##*/}" = "tail" ]; then
+		log_type="tail"
+	elif [ -x "${ban_logreadcmd}" ] && [ "${ban_logreadcmd##*/}" = "logread" ]; then
+		log_type="logread"
+	fi
+
+	# validated log terms (f_monprep)
+	#
+	ban_logterm="${ban_monterm}"
+	ban_logterm_map="${ban_montermmap}"
+
 	# start log monitoring
 	#
-	if [ -n "${log_type}" ] && [ -n "${ban_logterm}" ] && [ "${ban_loglimit}" != "0" ]; then
-		f_log "info" "start detached banIP log service (${ban_logreadcmd})"
+	if [ -n "${log_type}" ] && [ -n "${ban_logterm}" ]; then
+
+		# wait for the banIP Sets, they are set up by the banIP service run
+		#
+		while ! "${ban_nftcmd}" -t list chain inet banIP _reject >/dev/null 2>&1 || {
+			pid=""
+			read -r pid 2>/dev/null <"${ban_pidfile}"
+			[ -n "${pid}" ] && [ -d "/proc/${pid}" ]
+		}; do
+			sleep 1
+		done
+		f_log "info" "start banIP log service (${ban_logreadcmd})"
 
 		# determine nft timeout expression and cache interval
 		#
@@ -3109,8 +3171,10 @@ f_monitor() {
 		block_v4="$(nft_cache blocklist.v4)"
 		block_v6="$(nft_cache blocklist.v6)"
 
-		# initial cache timestamp and datestamp
+		# initial cache timestamps and datestamp
 		#
+		cache_stamp=""
+		read -r cache_stamp 2>/dev/null <"${ban_monfile}"
 		read -r cache_ts _ <"/proc/uptime"
 		cache_ts="${cache_ts%%.*}"
 		date_stamp="$(date "+%Y-%m-%d %H:%M:%S")"
@@ -3290,11 +3354,26 @@ f_monitor() {
 			BLOCK)
 				f_log "debug" "f_monitor ::: block request for IP '${ip}' (protocol: IP${proto})"
 
-				# periodic monitor cache refresh (only on BLOCK events to reduce /proc/uptime reads)
+				# refresh all caches after a banIP run or an uplink change (f_monrefresh),
+				# periodic refresh of the blocklist cache (only on BLOCK events to reduce /proc/uptime reads)
 				#
+				mon_stamp=""
+				read -r mon_stamp 2>/dev/null <"${ban_monfile}"
 				read -r time_now _ <"/proc/uptime"
 				time_now="${time_now%%.*}"
-				if [ "$((time_now - cache_ts))" -ge "${cache_interval}" ]; then
+				if [ "${mon_stamp}" != "${cache_stamp}" ]; then
+					allow_v4="$(nft_cache "${monitor_set}.v4")"
+					allow_v6="$(nft_cache "${monitor_set}.v6")"
+					block_v4="$(nft_cache blocklist.v4)"
+					block_v6="$(nft_cache blocklist.v6)"
+					date_stamp="$(date "+%Y-%m-%d %H:%M:%S")"
+					cache_stamp="${mon_stamp}"
+					cache_ts="${time_now}"
+					block_cache=""
+					block_cache_cnt="0"
+					"${ban_rmcmd}" -f "${ban_rdapfile}".*.done
+					f_log "debug" "f_monitor ::: refreshed all monitor caches at ${date_stamp}"
+				elif [ "$((time_now - cache_ts))" -ge "${cache_interval}" ]; then
 					block_v4="$(nft_cache blocklist.v4)"
 					block_v6="$(nft_cache blocklist.v6)"
 					date_stamp="$(date "+%Y-%m-%d %H:%M:%S")"
@@ -3443,7 +3522,69 @@ f_monitor() {
 										fi
 										;;
 									esac
+									# the range must contain the IP and is limited to one /24 (IPv4) resp. /48 (IPv6),
+									# larger ranges fall back to the /24 resp. /64 of the IP
+									#
 									if [ -n "${rdap_range}" ]; then
+										rdap_range="$(printf '%s %s %s %s\n' "${ip}" "${rdap_start}" "${rdap_end}" "${proto}" | "${ban_awkcmd}" '
+											function k4(a, o, i) {
+												if (split(a, o, ".") != 4) return ""
+												for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]{1,3}$/ || o[i] > 255) return ""
+												return sprintf("%03d%03d%03d%03d", o[1], o[2], o[3], o[4])
+											}
+											function k6(a, h, n, i, l, r, nl, nr, L, R, out) {
+												a = tolower(a)
+												if (gsub(/::/, "&", a) > 1 || a ~ /:::/) return ""
+												if (index(a, "::")) {
+													l = substr(a, 1, index(a, "::") - 1)
+													r = substr(a, index(a, "::") + 2)
+													nl = (l == "") ? 0 : split(l, L, ":")
+													nr = (r == "") ? 0 : split(r, R, ":")
+													if (nl + nr > 7) return ""
+													n = 0
+													for (i = 1; i <= nl; i++) h[++n] = L[i]
+													for (i = 1; i <= 8 - nl - nr; i++) h[++n] = "0"
+													for (i = 1; i <= nr; i++) h[++n] = R[i]
+												} else if (split(a, h, ":") != 8) {
+													return ""
+												}
+												out = ""
+												for (i = 1; i <= 8; i++) {
+													if (h[i] !~ /^[0-9a-f]{1,4}$/) return ""
+													out = out sprintf("%4s", h[i])
+												}
+												gsub(/ /, "0", out)
+												return out
+											}
+											{
+												if ($4 == ".v4") {
+													ki = k4($1); ks = k4($2); ke = k4($3); pl = 9
+												} else {
+													ki = k6($1); ks = k6($2); ke = k6($3); pl = 12
+												}
+												if (ki == "" || ks == "" || ke == "" || ks > ke || ki < ks || ki > ke) exit
+												if (substr(ks, 1, pl) == substr(ke, 1, pl)) {
+													print $2 "-" $3
+												} else if ($4 == ".v4") {
+													split($1, o, ".")
+													print o[1] "." o[2] "." o[3] ".0/24"
+												} else {
+													n = 0
+													for (i = 0; i < 4; i++) {
+														g = substr(ki, i * 4 + 1, 4)
+														sub(/^0+/, "", g)
+														G[++n] = (g == "" ? "0" : g)
+													}
+													while (n > 0 && G[n] == "0") n--
+													for (i = 1; i <= n; i++) net = net G[i] ":"
+													print (n ? net ":/64" : "::/64")
+												}
+											}')"
+									fi
+									if [ -n "${rdap_range}" ]; then
+										case "${rdap_range}" in
+										*/*) rdap_info="${rdap_info:-"n/a"}, capped from '${rdap_start}-${rdap_end}'" ;;
+										esac
 										if "${ban_nftcmd}" add element inet banIP "blocklist${proto}" { ${rdap_range} ${nft_expiry} } >/dev/null 2>&1; then
 											f_log "info" "add IP range '${rdap_range}' (source: ${rdap_info:-"n/a"} ::: expiry: ${ban_nftexpiry:-"-"}) to blocklist${proto} set"
 										else
@@ -3477,11 +3618,8 @@ f_monitor() {
 			esac
 		done
 	else
-
-		# no valid log reader configuration, start detached no-op service to keep monitor option enabled
-		#
-		f_log "info" "start detached no-op banIP service"
-		sleep infinity
+		f_log "info" "no valid log reader or log terms, banIP log service not started"
+		return 1
 	fi
 }
 

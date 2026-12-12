@@ -11,6 +11,19 @@ read -r ban_starttime _ <"/proc/uptime"
 ban_starttime="${ban_starttime%%.*}"
 ban_funlib="/usr/lib/banip-functions.sh"
 [ -z "${ban_bver}" ] && . "${ban_funlib}"
+
+# log monitor (separate procd instance 'banip-monitor' of the init script),
+# restart the log reader if it terminates (e.g. logd/ubusd unavailable or the reader crashed), exit without valid log reader/terms
+#
+if [ "${ban_action}" = "monitor" ]; then
+	f_conf
+	[ "${ban_autoblocksubnet}" = "1" ] && f_getdl
+	while :; do
+		f_monitor || exit 1
+		sleep 5
+		f_log "info" "log reader terminated, restart banIP log service"
+	done
+fi
 trap 'f_exit' EXIT
 
 # load config and set banIP environment
@@ -200,23 +213,17 @@ wait
 # end processing
 #
 f_log "info" "finish banIP processing"
-(
-	sleep 5
-	if [ "${ban_mailnotification}" = "1" ] && [ -n "${ban_mailreceiver}" ] && [ -x "${ban_mailcmd}" ]; then
-		f_mail
-	fi
-	json_cleanup
-	f_rmdir "${ban_tmpdir}"
-	rm -rf "${ban_lock}"
-) &
+if [ "${ban_mailnotification}" = "1" ] && [ -n "${ban_mailreceiver}" ] && [ -x "${ban_mailcmd}" ]; then
+	f_mail
+fi
+json_cleanup
+f_rmdir "${ban_tmpdir}"
 
-# start detached log service (infinite loop),
-# restart the monitor if the log reader terminates (e.g. logd restart),
-# stop if the pidfile has been cleared by f_rmpid
+# let the log monitor (separate procd instance) reload its Set caches
 #
-while :; do
-	f_monitor
-	sleep 5
-	[ "$("${ban_catcmd}" "${ban_pidfile}" 2>/dev/null)" = "${$}" ] || break
-	f_log "info" "log reader terminated, restart detached banIP log service"
-done
+f_monrefresh
+
+# regular end of the service run, clear the pidfile (the EXIT trap reports unexpected terminations only)
+#
+: >"${ban_pidfile}"
+rm -rf "${ban_lock}"
