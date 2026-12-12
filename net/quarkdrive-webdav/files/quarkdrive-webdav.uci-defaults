@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Runs once after install, then deletes itself.
+
+mkdir -p /etc/quarkdrive
+chmod 700 /etc/quarkdrive
+[ -f /etc/quarkdrive/cookie ] && chmod 600 /etc/quarkdrive/cookie
+
+# migrate the pre-1.0 config file name used by hand-rolled installs
+if [ -f /etc/config/quarkdrive ] && [ ! -f /etc/config/quarkdrive-webdav ]; then
+	mv /etc/config/quarkdrive /etc/config/quarkdrive-webdav
+fi
+
+# an upgrade from a build without the bind option: keep the old behaviour
+if [ -z "$(uci -q get quarkdrive-webdav.main.bind)" ]; then
+	uci set quarkdrive-webdav.main.bind='auto'
+	uci commit quarkdrive-webdav
+fi
+
+if [ -x /etc/init.d/quarkdrive-webdav ]; then
+	/etc/init.d/quarkdrive-webdav enable
+	if [ -s /etc/quarkdrive/cookie ]; then
+		/etc/init.d/quarkdrive-webdav restart >/dev/null 2>&1
+	fi
+fi
+
+exit 0
