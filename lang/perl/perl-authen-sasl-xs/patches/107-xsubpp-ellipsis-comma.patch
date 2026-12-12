@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roberto Andrei Bolda <rbolda@taladin.ro>
+Date: Thu, 10 Dec 2026 15:00:00 +0200
+Subject: [PATCH] XS: add comma before ellipsis in prototypes
+
+The server_new and client_new prototypes have no comma before the
+ellipsis, for which newer xsubpp generates invalid C.
+
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/XS.xs
++++ b/XS.xs
+@@ -1193,7 +1193,7 @@ by the underlying mechanism. An example
+ 
+ 
+ Authen_SASL_XS
+-server_new(pkg, parent, service, host = NULL, iplocalport=NULL, ipremoteport=NULL ...)
++server_new(pkg, parent, service, host = NULL, iplocalport=NULL, ipremoteport=NULL, ...)
+ 	char *pkg
+ 	SV *parent
+ 	char *service
+@@ -1263,7 +1263,7 @@ See SYNOPSIS for an example.
+ =cut
+ 
+ Authen_SASL_XS
+-client_new(pkg, parent, service, host, iplocalport = NULL, ipremoteport = NULL...)
++client_new(pkg, parent, service, host, iplocalport = NULL, ipremoteport = NULL, ...)
+     char *pkg
+     SV *parent
+     char *service
