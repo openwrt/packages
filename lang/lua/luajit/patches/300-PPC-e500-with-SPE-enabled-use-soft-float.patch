@@ -1,4 +1,4 @@
-From 2c8b9d5807a515a0ff859899065f512beabcbaed Mon Sep 17 00:00:00 2001
+From ea95e2feb8b777db1b4b22985bd4930481f20d92 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=C5=A0imon=20Bo=C5=99ek?= <simon.borek@nic.cz>
 Date: Sat, 16 Jul 2022 18:39:55 +0200
 Subject: [PATCH] PPC/e500 with SPE enabled: use soft float instead of failing
@@ -6,29 +6,21 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-This allows building LuaJit for systems with Power ISA SPE
-extension[^1] support by using soft float on LuaJit side.
+This allows building LuaJIT for systems with Power ISA SPE extension
+support by using soft float on the LuaJIT side. e500 cores can run
+with software floating point just like FPU-less PowerPC CPUs.
 
-While e500 CPU cores support SPE instruction set extension
-allowing them to perform floating point arithmetic natively,
-this isn't required. They can function with software floating
-point to integer arithmetic translation as well,
-just like FPU-less PowerPC CPUs without SPE support.
-
-Therefore I see no need to prevent them from running LuaJit
-explicitly.
-
-[^1]: https://www.nxp.com/docs/en/reference-manual/SPEPEM.pdf
+Not upstream; upstream still rejects PPC/e500.
 
 Signed-off-by: Pali Rohár <pali@kernel.org>
 Signed-off-by: Šimon Bořek <simon.borek@nic.cz>
 ---
- src/lj_arch.h | 7 ++-----
- 1 file changed, 2 insertions(+), 5 deletions(-)
+ src/lj_arch.h | 8 ++------
+ 1 file changed, 2 insertions(+), 6 deletions(-)
 
 --- a/src/lj_arch.h
 +++ b/src/lj_arch.h
-@@ -256,7 +256,7 @@
+@@ -332,7 +332,7 @@
  #define LJ_ARCH_NAME		"ppc"
  
  #if !defined(LJ_ARCH_HASFPU)
@@ -37,7 +29,7 @@ Signed-off-by: Šimon Bořek <simon.borek@nic.cz>
  #define LJ_ARCH_HASFPU		0
  #else
  #define LJ_ARCH_HASFPU		1
-@@ -264,7 +264,7 @@
+@@ -340,7 +340,7 @@
  #endif
  
  #if !defined(LJ_ABI_SOFTFP)
@@ -46,12 +38,13 @@ Signed-off-by: Šimon Bořek <simon.borek@nic.cz>
  #define LJ_ABI_SOFTFP		1
  #else
  #define LJ_ABI_SOFTFP		0
-@@ -442,9 +442,6 @@
- #if LJ_ARCH_PPC64
- #error "No support for PowerPC 64 bit mode (yet)"
+@@ -547,10 +547,6 @@
+ #error "No support for little-endian PPC32"
+ #undef LJ_TARGET_PPC
  #endif
 -#if defined(__NO_FPRS__) && !defined(_SOFT_FLOAT)
--#error "No support for PPC/e500 anymore (use LuaJIT 2.0)"
+-#error "No support for PPC/e500, use LuaJIT 2.0"
+-#undef LJ_TARGET_PPC
 -#endif
  #elif LJ_TARGET_MIPS32
  #if !((defined(_MIPS_SIM_ABI32) && _MIPS_SIM == _MIPS_SIM_ABI32) || (defined(_ABIO32) && _MIPS_SIM == _ABIO32))
