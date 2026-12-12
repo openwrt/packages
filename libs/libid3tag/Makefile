@@ -8,19 +8,21 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libid3tag
-PKG_VERSION:=0.16.3
-PKG_RELEASE:=3
+PKG_VERSION:=0.16.4
+PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://codeberg.org/tenacityteam/libid3tag.git
 PKG_SOURCE_VERSION:=$(PKG_VERSION)
-PKG_MIRROR_HASH:=b373a3015ace3e9d5db83d0987b1dad8cd02945fd223294365396ec54901b8a5
+PKG_MIRROR_HASH:=512f45b68d5151951dcfc69a641bb7ee453f38b63a56f829a2759eef735fe04a
 
 PKG_MAINTAINER:=Ted Hess <thess@kitschensync.net>
 
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
 PKG_CPE_ID:=cpe:/a:media-libs:libid3tag
+
+PKG_BUILD_DEPENDS:=gperf/host
 
 CMAKE_BINARY_SUBDIR:=openwrt-build
 
