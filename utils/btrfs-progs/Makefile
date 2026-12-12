@@ -55,7 +55,7 @@ endef
 boxprogs = btrfsck mkfs.btrfs btrfs-image btrfstune btrfs-find-root
 progs = btrfs-map-logical btrfs-select-super
 
-TARGET_LDFLAGS += -Wl,--as-needed
+TARGET_LDFLAGS += -Wl,--as-needed -Wl,--no-export-dynamic
 
 EXTRA_CFLAGS=$(TARGET_CPPFLAGS)
 
