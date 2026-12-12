@@ -405,6 +405,11 @@ snmpd_snmpv3_add() {
 	auth_pass_quoted="$(snmpd_quote "$auth_pass")"
 	privacy_pass_quoted="$(snmpd_quote "$privacy_pass")"
 
+	[ -n "$auth_type" ] && [ -z "$auth_pass" ] && {
+		echo "skipping section '$cfg' 'auth_pass' missing"
+		return 0
+	}
+
 	if [ -z "$auth_pass" ]; then
 		echo "createUser $username" >> "$CONFIGFILE"
 		echo "$useraccess $username noauth $oid_val" >> "$CONFIGFILE"
@@ -434,6 +439,112 @@ snmpd_snmpv3_add() {
 		echo "createUser $username $auth_type \"$auth_pass_quoted\"" >> "$CONFIGFILE"
 		echo "$useraccess $username auth $oid_val" >> "$CONFIGFILE"
 	fi
+}
+
+snmpd_trapsess_v3_add() {
+	local cfg="$1"
+	local cfg2="$2"
+
+	local version
+	local host
+	local port
+	local target
+	local inform
+	local username
+	local security_level
+	local auth_type
+	local auth_pass
+	local privacy_type
+	local privacy_pass
+	local engineid
+	local args
+
+	config_get version "$cfg2" snmp_version
+	if [ "$version" != "v1/v2c/v3" ] && [ "$version" != "v3" ]; then
+		echo "skipping section '$cfg' wrong 'snmp_version=$version' configured"
+		return 0
+	fi
+
+	config_get host "$cfg" host
+	[ -n "$host" ] || {
+		echo "skipping section '$cfg' 'host' missing"
+		return 0
+	}
+
+	config_get username "$cfg" username
+	[ -n "$username" ] || {
+		echo "skipping section '$cfg' 'username' missing"
+		return 0
+	}
+
+	config_get port "$cfg" port 162
+	config_get_bool inform "$cfg" inform 0
+	config_get auth_type "$cfg" auth_type
+	config_get auth_pass "$cfg" auth_pass
+	config_get privacy_type "$cfg" privacy_type
+	config_get privacy_pass "$cfg" privacy_pass
+	config_get engineid "$cfg" engineid
+
+	config_get security_level "$cfg" security_level
+	# derive security level for sections without 'security_level'
+	if [ -z "$security_level" ]; then
+		[ -n "$auth_type" ] && [ -z "$auth_pass" ] && {
+			echo "skipping section '$cfg' 'auth_pass' missing"
+			return 0
+		}
+		if [ -z "$auth_pass" ]; then
+			security_level="noAuthNoPriv"
+		elif [ -n "$privacy_type" ] && [ -n "$privacy_pass" ]; then
+			security_level="authPriv"
+		else
+			security_level="authNoPriv"
+		fi
+	fi
+
+	args="-v 3 -u $username -l $security_level"
+	[ "$inform" -eq 1 ] && args="-Ci $args"
+
+	case "$security_level" in
+	noAuthNoPriv)
+		;;
+	authNoPriv|authPriv)
+		[ -z "$auth_type" ] && {
+			echo "skipping section '$cfg' 'auth_type' missing"
+			return 0
+		}
+		[ "${#auth_pass}" -lt 8 ] && {
+			echo "skipping section '$cfg' 'auth_pass' requires a min length of 8"
+			return 0
+		}
+		args="$args -a $auth_type -A \"$(snmpd_quote "$auth_pass")\""
+		;;
+	*)
+		echo "skipping section '$cfg' wrong 'security_level=$security_level' configured"
+		return 0
+		;;
+	esac
+
+	if [ "$security_level" = "authPriv" ]; then
+		[ -z "$privacy_type" ] && {
+			echo "skipping section '$cfg' 'privacy_type' missing"
+			return 0
+		}
+		[ "${#privacy_pass}" -lt 8 ] && {
+			echo "skipping section '$cfg' 'privacy_pass' requires a min length of 8"
+			return 0
+		}
+		args="$args -x $privacy_type -X \"$(snmpd_quote "$privacy_pass")\""
+	fi
+
+	# informs discover the receiver's engine ID, -e would override it
+	[ -n "$engineid" ] && [ "$inform" -eq 0 ] && args="$args -e $engineid"
+
+	case "$host" in
+	*:*) target="udp6:[$host]:$port" ;;
+	*) target="udp:$host:$port" ;;
+	esac
+
+	echo "trapsess $args $target" >> $CONFIGFILE
 }
 
 append_parm() {
@@ -523,6 +634,9 @@ snmpd_configure_logging() {
 start_service() {
 	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
 
+	(umask 077; : > "$CONFIGFILE")
+	chmod 0600 "$CONFIGFILE"
+
 	config_load snmpd
 
 	config_get_bool snmp_enabled general enabled 1
@@ -565,6 +679,7 @@ start_service() {
 	append_authtrapenable authtrapenable enable authtrapenable
 	append_parm v1trapaddress host v1trapaddress
 	append_parm trapsess trapsess trapsess
+	config_foreach snmpd_trapsess_v3_add trapsess_v3 general
 	config_foreach snmpd_snmpv3_add v3 general
 
 	procd_set_param command "$RESTORE_ENGINE_STATE" $PROG -f -r -p "$pid_file"
