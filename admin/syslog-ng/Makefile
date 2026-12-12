@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=syslog-ng
-PKG_VERSION:=4.12.0
-PKG_RELEASE:=5
+PKG_VERSION:=4.13.1
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
 PKG_LICENSE:=LGPL-2.1-or-later GPL-2.0-or-later
@@ -11,7 +11,7 @@ PKG_CPE_ID:=cpe:/a:oneidentity:syslog-ng
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/syslog-ng/syslog-ng/releases/download/$(PKG_NAME)-$(PKG_VERSION)/
-PKG_HASH:=03a03d19ac203dca53c7ec79a7005c8a850665a95ff4cd0f1e7bb4c497c64d46
+PKG_HASH:=aba5e2d59185974c6fcfa3ea0b9841d51e11d5ed5563809aa2049cb3993db13b
 
 PKG_BUILD_DEPENDS:=gperf/host
 
@@ -115,6 +115,7 @@ CMAKE_OPTIONS += \
 	-DENABLE_SUN_STREAMS=OFF \
 	-DENABLE_SQL=OFF \
 	-DJSONC_SOURCE=system \
+	-DENABLE_SYSTEMD=OFF \
 	-DENABLE_JOURNALD=OFF \
 	-DIVYKIS_SOURCE=system
 
@@ -124,12 +125,8 @@ define Package/syslog-ng/install
 
 	$(call libtool_remove_files,$(1))
 	rm -rf $(1)/usr/lib/pkgconfig \
-		$(1)/usr/lib/*.a \
-		$(1)/usr/lib/syslog-ng/loggen/*.a \
 		$(1)/usr/include \
 		$(1)/usr/bin/syslog-ng-update-virtualenv \
-		$(1)/usr/etc \
-		$(1)/usr/var \
 		$(1)/var
 
 	$(INSTALL_DIR) $(1)/etc/init.d
@@ -138,13 +135,6 @@ define Package/syslog-ng/install
 	$(INSTALL_DIR) $(1)/etc/syslog-ng.d
 	$(INSTALL_CONF) ./files/syslog-ng.conf $(1)/etc/syslog-ng.conf
 	touch $(1)/etc/syslog-ng.d/.keep
-
-	# upstream creates it under /usr/etc, which is pruned above
-	$(INSTALL_DIR) $(1)/etc/patterndb.d
-
-	# autotools installs it, the CMake build of 4.12.0 does not
-	$(INSTALL_DIR) $(1)/usr/sbin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/contrib/syslog-ng-debun $(1)/usr/sbin/
 
 	$(INSTALL_DIR) $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/logread.sh $(1)/usr/libexec/logread.sh
