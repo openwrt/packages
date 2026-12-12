@@ -8,12 +8,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=arp-scan
-PKG_VERSION:=1.10.0
-PKG_RELEASE:=5
+PKG_RELEASE:=1
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://codeload.github.com/royhills/arp-scan/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=204b13487158b8e46bf6dd207757a52621148fdd1d2467ebd104de17493bab25
+PKG_SOURCE_PROTO:=git
+PKG_SOURCE_URL:=https://github.com/royhills/arp-scan.git
+PKG_SOURCE_DATE:=2025-03-08
+PKG_SOURCE_VERSION:=a0466d5fc7fa8a1e5625b7aae568ffb384e3f5a5
+PKG_MIRROR_HASH:=4d71ef8abe7f951db916a9e36f05bdd9579bb639ffe740068c6f26e36456b9a4
 
 PKG_MAINTAINER:=Sergey Urushkin <urusha.v1.0@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -67,10 +68,15 @@ $(eval $(call BuildPackage,arp-scan))
 define Package/arp-scan-database
 $(call Package/arp-scan/default)
   TITLE:=MAC database for ARP scanner
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uclient +ucode-mod-uloop
 endef
 
 define Package/arp-scan-database/description
     MAC database for ARP scanner
+
+    Includes arp-scan-update-oui, which refreshes the vendor database
+    from the IEEE registry on the device (needs a libustream TLS
+    library).
 endef
 
 define Package/arp-scan-database/install
@@ -78,6 +84,8 @@ define Package/arp-scan-database/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ieee-oui.txt $(1)/usr/share/arp-scan/
 	$(INSTALL_DIR) $(1)/etc/arp-scan
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/mac-vendor.txt $(1)/etc/arp-scan/
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/arp-scan-update-oui $(1)/usr/sbin/
 endef
 
 define Package/arp-scan-database/postrm
