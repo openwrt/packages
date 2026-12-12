@@ -43,9 +43,9 @@ request_decode() {
 		;;
 	esac
 
-	# only log if token matches and banip is running, otherwise ignore the request
+	# only log if token matches and the banIP log monitor is running, otherwise ignore the request
 	#
-	if [ -n "${token}" ] && [ -n "${key}" ] && [ -n "${value}" ] && [ "${key}" = "${token}" ] && /etc/init.d/banip running; then
+	if [ -n "${token}" ] && [ -n "${key}" ] && [ -n "${value}" ] && [ "${key}" = "${token}" ] && /etc/init.d/banip running banip-monitor; then
 		if [ -r "/usr/lib/banip-functions.sh" ]; then
 			. "/usr/lib/banip-functions.sh"
 			f_conf

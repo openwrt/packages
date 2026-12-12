@@ -460,6 +460,8 @@ Please note: the log terms are POSIX basic regular expressions (as used by `logr
 
 The log terms are checked on start of the log monitor: invalid terms, terms with back-references (e.g. `\(a\)\1`) and terms matching an empty line (e.g. `.*` or `a\|`) are skipped with an info message in the system log, all other terms stay active.
 
+The log monitor runs in its own procd instance `banip-monitor` of the banIP service (sub-command `monitor` of the service script), procd restarts it on changes of the monitor related options and respawns it on errors, the banIP service run itself ends after the Sets are loaded. On start the log monitor waits until the initial setup of the banIP Sets is finished. The allow- and blocklist Sets are cached by the log monitor, all caches are refreshed with the next block request after each banIP run and uplink change, the blocklist cache additionally after half of `ban_nftexpiry` (between 30 and 300 seconds).
+
 The `first:`/`last:` prefix is parsed off before matching and applies only to that single term, so terms with different anchors can be mixed freely.
 
 Please note: `first:` only fits formats where the source IP is genuinely the first address in the line. Do **not** use it for Suricata fast.log (its leading `[1:2013:7]` signature id) or netfilter `LOG` lines (their leading `MAC=` field), as that leading field would be picked instead of the source — keep those on the default `last`.  
@@ -471,6 +473,7 @@ Please note: banIP accepts packets of already established sessions before the Se
 **Allow-/Blocklist handling**  
 banIP supports local allow- and block-lists, MAC/IPv4/IPv6 addresses (incl. ranges in CIDR notation) or domain names. These files are located in /etc/banip/banip.allowlist and /etc/banip/banip.blocklist.
 Unsuccessful login attempts or suspicious requests will be tracked and added to the local blocklist (see the `ban_autoblocklist` option). The blocklist behaviour can be further tweaked with the `ban_nftexpiry` option.
+With `ban_autoblocksubnet` the RDAP range of an offending address must contain the address and is limited to one /24 (IPv4) resp. /48 (IPv6), larger ranges fall back to the /24 resp. /64 of the address.
 Elements added by the log monitor, including the RDAP ranges of an offending address, expire after `ban_nftexpiry`, but every new hit within an existing range resets its timeout. As the Sets use `auto-merge`, overlapping or adjacent ranges are also combined into a single larger element. A network under continuous attack can therefore stay in the blocklist far beyond the configured expiry and grow over time - this is intended behaviour, not a stale entry.
 Depending on the options `ban_autoallowlist` and `ban_autoallowuplink` the uplink subnet or the uplink IP will be added automatically to local allowlist.
 Entries in CIDR notation always refer to the whole network - set host bits are masked by nftables, e.g. `192.168.1.5/24` ends up as `192.168.1.0/24` in the Set and `2001:db8::e65f:1:2:3/64` as `2001:db8::/64`. To allow or block a single host omit the prefix length or use /32 resp. /128.
@@ -573,7 +576,7 @@ Please note: the free ip-api.com batch endpoint is rate limited to 15 requests p
 banIP ships a basic cgi interface in `/www/cgi-bin/banip` to receive remote logging events (disabled by default). The cgi interface evaluates logging events via GET or POST request (see examples below). To enable the cgi interface set the following options:
 
 * set `ban_remotelog` to `1` to enable the cgi interface
-* set `ban_remotetoken` to a secret transfer token, allowed token characters consist of '[A-Za-z]', '[0-9]', '.' and ':'
+* set `ban_remotetoken` to a secret transfer token of 16 to 64 characters, allowed token characters consist of '[A-Za-z]', '[0-9]', '.' and ':'
 * add the remote logging event to the logterm
 
 Examples to transfer remote logging events from an internal server to banIP via cgi interface:
