@@ -302,15 +302,63 @@ validate_server() {
 	esac
 }
 
+add_relay_listener() {
+	local name="$1" tls="$2" port="$3" t p
+
+	check_port "$name" "$port" || return 1
+	while read -r t p; do
+		[ -n "$t" ] || continue
+		if [ "$p" -eq "$port" ]; then
+			log_err "option '$name': port $port is already used by another relay listener"
+			return 1
+		fi
+		if [ "$t" = "$tls" ]; then
+			log_err "option '$name': WeeChat allows only one relay listener with TLS and one without"
+			return 1
+		fi
+	done <<EOF
+$RELAY_LISTENERS
+EOF
+	RELAY_LISTENERS="$RELAY_LISTENERS$tls $port$NL"
+}
+
+# Set RELAY_LISTENERS to one "<tls> <port>" line per listener: the one
+# from relay_port and relay_tls, then one per enabled relay section.
+collect_relay_listeners() {
+	local relay_port relay_tls relay_errors=0
+
+	config_get relay_port weechat relay_port '9000'
+	config_get_bool relay_tls weechat relay_tls 0
+	RELAY_LISTENERS=
+	add_relay_listener relay_port "$relay_tls" "$relay_port" || return 1
+
+	collect_relay_section() {
+		local enabled port tls
+
+		config_get_bool enabled "$1" enabled 1
+		[ "$enabled" -eq 1 ] || return 0
+		config_get port "$1" port ''
+		config_get_bool tls "$1" tls 0
+		add_relay_listener "$1.port" "$tls" "$port" || relay_errors=1
+	}
+	config_foreach collect_relay_section relay
+	[ "$relay_errors" -eq 0 ]
+}
+
+relay_has_tls() {
+	case "$RELAY_LISTENERS" in
+		"1 "*|*"${NL}1 "*) return 0 ;;
+	esac
+	return 1
+}
+
 validate_config() {
-	local relay_enabled relay_address relay_port relay_password relay_tls relay_cert_key
+	local relay_enabled relay_address relay_password relay_cert_key
 	local log_enabled log_dir server_errors relay_address_ok
 
 	config_get_bool relay_enabled weechat relay_enabled 0
 	config_get relay_address weechat relay_address ''
-	config_get relay_port weechat relay_port '9000'
 	config_get relay_password weechat relay_password ''
-	config_get_bool relay_tls weechat relay_tls 0
 	config_get relay_cert_key weechat relay_cert_key ''
 	config_get_bool log_enabled weechat log_enabled 0
 	config_get log_dir weechat log_dir "$LOG_DIR"
@@ -338,14 +386,14 @@ validate_config() {
 
 	# Security: relay must not run without authentication
 	if [ "$relay_enabled" -eq 1 ]; then
-		check_port relay_port "$relay_port" || return 1
+		collect_relay_listeners || return 1
 
 		if is_blank "$relay_password"; then
 			log_err "relay enabled but no relay_password configured, refusing to start"
 			return 1
 		fi
 
-		if [ "$relay_tls" -eq 1 ]; then
+		if relay_has_tls; then
 			[ -n "$relay_cert_key" ] || relay_cert_key="$TLS_DIR/relay.pem"
 			if [ ! -f "$relay_cert_key" ]; then
 				log_err "TLS relay enabled but '$relay_cert_key' does not exist, refusing to start"
@@ -370,7 +418,7 @@ validate_config() {
 }
 
 prepare_dirs() {
-	local relay_enabled relay_tls relay_cert_key log_enabled log_dir
+	local relay_enabled relay_cert_key log_enabled log_dir
 
 	# Parents first, so the daemon has lost write access to them before
 	# any of their entries are inspected.
@@ -384,9 +432,8 @@ prepare_dirs() {
 
 	# Let the daemon read, but not replace, a certificate in the managed directory
 	config_get_bool relay_enabled weechat relay_enabled 0
-	config_get_bool relay_tls weechat relay_tls 0
 	config_get relay_cert_key weechat relay_cert_key "$TLS_DIR/relay.pem"
-	if [ "$relay_enabled" -eq 1 ] && [ "$relay_tls" -eq 1 ] &&
+	if [ "$relay_enabled" -eq 1 ] && collect_relay_listeners && relay_has_tls &&
 	   [ "${relay_cert_key%/*}" = "$TLS_DIR" ] &&
 	   [ -f "$relay_cert_key" ] && [ ! -L "$relay_cert_key" ]; then
 		chown -h "root:$GROUP" "$relay_cert_key" || return 1
@@ -407,18 +454,22 @@ prepare_dirs() {
 }
 
 generate_weechat_configs() {
-	local relay_enabled relay_address relay_port relay_tls relay_cert_key relay_password
-	local log_enabled log_dir tmp_dir cfg family
+	local relay_enabled relay_address relay_tls relay_cert_key relay_password
+	local log_enabled log_dir tmp_dir cfg family tls port
 
 	config_get_bool relay_enabled weechat relay_enabled 0
 	config_get relay_address weechat relay_address ''
-	config_get relay_port weechat relay_port '9000'
 	config_get_bool relay_tls weechat relay_tls 0
 	config_get relay_cert_key weechat relay_cert_key ''
 	config_get relay_password weechat relay_password ''
 
 	config_get_bool log_enabled weechat log_enabled 0
 	config_get log_dir weechat log_dir "$LOG_DIR"
+
+	RELAY_LISTENERS=
+	if [ "$relay_enabled" -eq 1 ]; then
+		collect_relay_listeners || return 1
+	fi
 
 	tmp_dir="$(mktemp -d /tmp/weechat_cfg.XXXXXX)"
 	[ -n "$tmp_dir" ] && [ -d "$tmp_dir" ] || return 1
@@ -441,7 +492,7 @@ config_version = 2
 EOF
 	[ -n "$relay_address" ] && printf 'bind_address = "%s"\n' "$relay_address" >> "$tmp_dir/relay.conf"
 	[ -n "$relay_password" ] && printf 'password = "%s"\n' "$(weechat_secret "$relay_password")" >> "$tmp_dir/relay.conf"
-	if [ "$relay_tls" -eq 1 ]; then
+	if [ "$relay_tls" -eq 1 ] || relay_has_tls; then
 		printf 'tls_cert_key = "%s"\n' "${relay_cert_key:-$TLS_DIR/relay.pem}" >> "$tmp_dir/relay.conf"
 	fi
 
@@ -455,13 +506,16 @@ EOF
 	esac
 
 	echo "[port]" >> "$tmp_dir/relay.conf"
-	if [ "$relay_enabled" -eq 1 ] && [ -n "$relay_port" ]; then
-		if [ "$relay_tls" -eq 1 ]; then
-			echo "${family}tls.weechat = $relay_port" >> "$tmp_dir/relay.conf"
+	while read -r tls port; do
+		[ -n "$tls" ] || continue
+		if [ "$tls" -eq 1 ]; then
+			echo "${family}tls.weechat = $port"
 		else
-			echo "${family}weechat = $relay_port" >> "$tmp_dir/relay.conf"
+			echo "${family}weechat = $port"
 		fi
-	fi
+	done <<EOF >> "$tmp_dir/relay.conf"
+$RELAY_LISTENERS
+EOF
 
 	# 3. irc.conf
 	cat <<EOF > "$tmp_dir/irc.conf"

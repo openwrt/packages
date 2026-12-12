@@ -264,6 +264,70 @@ config weechat 'weechat'
 UCI
 	expect_refused "$td" "should refuse relay TLS without certificate"
 
+	# WeeChat names a listener after its protocol, so two plain ones clash
+	cat <<'UCI' > "$td/uci_sec/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_password 'secret'
+
+config relay
+	option port '9001'
+UCI
+	expect_refused "$td" "should refuse a second relay listener without TLS"
+
+	# The certificate exists, so only the port can get the next two refused
+	: > "$td/relay.pem"
+	cat <<UCI > "$td/uci_sec/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_password 'secret'
+	option relay_cert_key '$td/relay.pem'
+
+config relay
+	option port '9000'
+	option tls '1'
+UCI
+	expect_refused "$td" "should refuse two relay listeners on one port"
+
+	cat <<UCI > "$td/uci_sec/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_password 'secret'
+	option relay_cert_key '$td/relay.pem'
+
+config relay
+	option port '09000'
+	option tls '1'
+UCI
+	expect_refused "$td" "should refuse the same relay port with a leading zero"
+
+	cat <<'UCI' > "$td/uci_sec/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_password 'secret'
+
+config relay
+	option tls '1'
+UCI
+	expect_refused "$td" "should refuse a relay section without a port"
+
+	cat <<'UCI' > "$td/uci_sec/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_password 'secret'
+	option relay_cert_key '/nonexistent/tls/relay.pem'
+
+config relay
+	option port '9001'
+	option tls '1'
+UCI
+	expect_refused "$td" "should refuse a TLS relay section without certificate"
+
 	# A newline must not be able to add lines to the generated files
 	cat <<'UCI' > "$td/uci_sec/weechat"
 config weechat 'weechat'
@@ -479,6 +543,38 @@ UCI
 	done
 }
 
+# Relay sections add listeners to the one from relay_port and relay_tls
+test_relay_listeners() {
+	local td="$1/listen" cfg="$1/listen/etc/config"
+	mkdir -p "$td/uci" "$td/etc/tls"
+	: > "$td/etc/tls/relay.pem"
+
+	cat <<'UCI' > "$td/uci/weechat"
+config weechat 'weechat'
+	option enabled '1'
+	option relay_enabled '1'
+	option relay_address '127.0.0.1'
+	option relay_port '39016'
+	option relay_password 'secret'
+
+config relay
+	option port '39017'
+	option tls '1'
+
+config relay
+	option enabled '0'
+	option port '39016'
+UCI
+	run_start_service "$td" "$td/uci" || { echo "FAIL: start_service rejected a relay section"; exit 1; }
+	grep -x 'ipv4.weechat = 39016' "$cfg/relay.conf" || { echo "FAIL: relay.conf lost the relay_port listener"; exit 1; }
+	grep -x 'ipv4.tls.weechat = 39017' "$cfg/relay.conf" || { echo "FAIL: relay.conf lacks the listener of the relay section"; exit 1; }
+	grep -x "tls_cert_key = \"$td/etc/tls/relay.pem\"" "$cfg/relay.conf" ||
+		{ echo "FAIL: relay.conf lacks the certificate for the TLS listener"; exit 1; }
+	[ "$(sed -n '/^\[port\]/,$p' "$cfg/relay.conf" | wc -l)" -eq 3 ] ||
+		{ echo "FAIL: a disabled relay section added a listener"; exit 1; }
+	check_mode_owner "$td/etc/tls/relay.pem" "-rw-r----- root weechat"
+}
+
 test_runtime() {
 	local td="$1" bin="$2"
 
@@ -524,6 +620,7 @@ test_runtime "$TEST_DIR" "$BIN"
 if [ -s /lib/functions.sh ] && [ -s /etc/rc.common ]; then
 	test_security_validation "$TEST_DIR"
 	test_config_generation "$TEST_DIR" "$BIN"
+	test_relay_listeners "$TEST_DIR"
 fi
 
 echo "$pkg: functional tests PASSED"
