@@ -132,7 +132,7 @@
  ipvs_la_SOURCES = src/ipvs.c
 --- a/configure.ac
 +++ b/configure.ac
-@@ -7091,6 +7091,7 @@ AC_PLUGIN([ipc],                 [$plugi
+@@ -7198,6 +7198,7 @@ AC_PLUGIN([ipc],                 [$plugi
  AC_PLUGIN([ipmi],                [$plugin_ipmi],              [IPMI sensor statistics])
  AC_PLUGIN([iptables],            [$with_libiptc],             [IPTables rule counters])
  AC_PLUGIN([ipstats],             [$plugin_ipstats],           [IP packet statistics])
@@ -140,7 +140,7 @@
  AC_PLUGIN([ipvs],                [$plugin_ipvs],              [IPVS connection statistics])
  AC_PLUGIN([irq],                 [$plugin_irq],               [IRQ statistics])
  AC_PLUGIN([iwinfo],              [$with_iwinfo],              [Common iwinfo wireless statistics])
-@@ -7542,6 +7543,7 @@ AC_MSG_RESULT([    ipc . . . . . . . . .
+@@ -7649,6 +7650,7 @@ AC_MSG_RESULT([    ipc . . . . . . . . .
  AC_MSG_RESULT([    ipmi  . . . . . . . . $enable_ipmi])
  AC_MSG_RESULT([    iptables  . . . . . . $enable_iptables])
  AC_MSG_RESULT([    ipstats . . . . . . . $enable_ipstats])
