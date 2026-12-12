@@ -124,6 +124,211 @@ process_write_http_node() {
 	printf "\\t</Node>\n" >> "$COLLECTD_CONF"
 }
 
+process_write_homeassistant() {
+	printf "<Plugin write_homeassistant>\n" >> "$COLLECTD_CONF"
+	config_foreach process_write_homeassistant_node write_homeassistant_node
+	printf "</Plugin>\n\n" >> "$COLLECTD_CONF"
+}
+
+# How the values which the plugins packaged here commonly report are
+# presented, unless a write_homeassistant_type section for the same values
+# says otherwise. Each entry is type|Plugin|TypeInstance|DataSource.
+WHA_DEFAULT_TYPES="disk_octets||| disk_ops||| if_octets||| if_packets||| \
+	if_errors||| if_dropped||| ipt_bytes||| ipt_packets||| total_bytes||| \
+	load||| load|||shortterm load|||midterm load|||longterm \
+	percent|cpu|| temperature|thermal|| gauge|thermal|| \
+	bitrate|iwinfo|| signal_noise|iwinfo|| signal_power|iwinfo|| \
+	signal_quality|iwinfo|| stations|iwinfo||"
+
+# Sets DEF_* for the entry "$1". The unit and device class are those which
+# are built into the plugin for the type.
+wha_type_defaults() {
+	DEF_AccuracyDecimals=""
+	DEF_EntityNameFormat=""
+
+	case "$1" in
+	"disk_octets|||"|"ipt_bytes|||"|"total_bytes|||")
+		DEF_AccuracyDecimals=0
+		;;
+	"disk_ops|||"|"ipt_packets|||")
+		DEF_AccuracyDecimals=1
+		;;
+	"if_octets|||")
+		DEF_AccuracyDecimals=0
+		DEF_EntityNameFormat="%{plugin_instance} %{ds_name}"
+		;;
+	"if_packets|||")
+		DEF_AccuracyDecimals=1
+		DEF_EntityNameFormat="%{plugin_instance} %{ds_name} packets"
+		;;
+	"if_errors|||")
+		DEF_AccuracyDecimals=2
+		DEF_EntityNameFormat="%{plugin_instance} %{ds_name} errors"
+		;;
+	"if_dropped|||")
+		DEF_AccuracyDecimals=2
+		DEF_EntityNameFormat="%{plugin_instance} %{ds_name} dropped"
+		;;
+	"load|||")
+		DEF_AccuracyDecimals=2
+		;;
+	"load|||shortterm")
+		DEF_EntityNameFormat="Load (1 min)"
+		;;
+	"load|||midterm")
+		DEF_EntityNameFormat="Load (5 min)"
+		;;
+	"load|||longterm")
+		DEF_EntityNameFormat="Load (15 min)"
+		;;
+	"percent|cpu||")
+		DEF_AccuracyDecimals=1
+		DEF_EntityNameFormat="cpu%{plugin_instance} %{type_instance}"
+		;;
+	"temperature|thermal||")
+		DEF_AccuracyDecimals=1
+		DEF_EntityNameFormat="%{plugin_instance} temperature"
+		;;
+	"gauge|thermal||")
+		DEF_AccuracyDecimals=0
+		DEF_EntityNameFormat="%{plugin_instance}"
+		;;
+	"bitrate|iwinfo||")
+		DEF_EntityNameFormat="%{plugin_instance} bitrate"
+		;;
+	"signal_noise|iwinfo||")
+		DEF_EntityNameFormat="%{plugin_instance} noise"
+		;;
+	"signal_power|iwinfo||")
+		DEF_EntityNameFormat="%{plugin_instance} signal"
+		;;
+	"signal_quality|iwinfo||")
+		DEF_EntityNameFormat="%{plugin_instance} quality"
+		;;
+	"stations|iwinfo||")
+		DEF_AccuracyDecimals=0
+		DEF_EntityNameFormat="%{plugin_instance} stations"
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
+# name Plugin TypeInstance DataSource Unit DeviceClass IDFormat EntityNameFormat
+# Binary AccuracyDecimals
+wha_emit_type() {
+	local name="$1" option value
+	shift
+
+	printf "\\t\\t<Type \"%s\">\n" "${name}" >> "$COLLECTD_CONF"
+	# Plugin, TypeInstance and DataSource restrict the block to some of
+	# the values of the type; the others say how those are presented.
+	for option in Plugin TypeInstance DataSource Unit DeviceClass IDFormat \
+		EntityNameFormat; do
+		value="$1"
+		shift
+		[ -z "$value" ] || {
+			printf "\\t\\t\\t%s \"%s\"\n" "${option}" "${value}" >> "$COLLECTD_CONF"
+		}
+	done
+	[ "$1" = "1" ] && printf "\\t\\t\\tBinary true\n" >> "$COLLECTD_CONF"
+	[ "$1" = "0" ] && printf "\\t\\t\\tBinary false\n" >> "$COLLECTD_CONF"
+	[ -z "$2" ] || {
+		printf "\\t\\t\\tAccuracyDecimals %s\n" "$2" >> "$COLLECTD_CONF"
+	}
+	printf "\\t\\t</Type>\n" >> "$COLLECTD_CONF"
+}
+
+process_write_homeassistant_type() {
+	local cfg="$1"
+	local nodename="$2"
+
+	local node name Plugin TypeInstance DataSource Unit DeviceClass IDFormat
+	local EntityNameFormat Binary AccuracyDecimals
+	local DEF_AccuracyDecimals DEF_EntityNameFormat
+
+	# A type section without a node option applies to every node
+	config_get node "$cfg" node
+	[ -z "$node" ] || [ "$node" = "$nodename" ] || return 0
+
+	config_get name "$cfg" name
+	[ -z "$name" ] && {
+		$LOG notice "No name option in config $cfg defined"
+		return 0
+	}
+	config_get Plugin "$cfg" Plugin
+	config_get TypeInstance "$cfg" TypeInstance
+	config_get DataSource "$cfg" DataSource
+	config_get Unit "$cfg" Unit
+	config_get DeviceClass "$cfg" DeviceClass
+	config_get IDFormat "$cfg" IDFormat
+	config_get EntityNameFormat "$cfg" EntityNameFormat
+	config_get_bool Binary "$cfg" Binary
+	config_get AccuracyDecimals "$cfg" AccuracyDecimals
+
+	# The section replaces the default for the same values, but keeps
+	# what it does not set itself.
+	WHA_TYPES_SEEN="$WHA_TYPES_SEEN ${name}|${Plugin}|${TypeInstance}|${DataSource}"
+	wha_type_defaults "${name}|${Plugin}|${TypeInstance}|${DataSource}" && {
+		[ -n "$EntityNameFormat" ] || EntityNameFormat="$DEF_EntityNameFormat"
+		[ -n "$AccuracyDecimals" ] || AccuracyDecimals="$DEF_AccuracyDecimals"
+	}
+
+	wha_emit_type "$name" "$Plugin" "$TypeInstance" "$DataSource" "$Unit" \
+		"$DeviceClass" "$IDFormat" "$EntityNameFormat" "$Binary" \
+		"$AccuracyDecimals"
+}
+
+process_write_homeassistant_node() {
+	local cfg="$1"
+
+	local name Host QoS option value key rest rest2 WHA_TYPES_SEEN
+	local DEF_AccuracyDecimals DEF_EntityNameFormat
+
+	config_get name "$cfg" name
+	[ -z "$name" ] && {
+		$LOG notice "No name option in config $cfg defined"
+		return 0
+	}
+	config_get Host "$cfg" Host
+	[ -z "$Host" ] && {
+		$LOG notice "No Host option in config $cfg defined"
+		return 0
+	}
+
+	printf "\\t<Node \"%s\">\n" "${name}" >> "$COLLECTD_CONF"
+	for option in Host Port User Password ClientId Prefix DiscoveryPrefix \
+		CACert CertificateFile CertificateKeyFile TLSProtocol CipherSuite; do
+		config_get value "$cfg" "$option"
+		[ -z "$value" ] || {
+			printf "\\t\\t%s \"%s\"\n" "${option}" "${value}" >> "$COLLECTD_CONF"
+		}
+	done
+	config_get QoS "$cfg" QoS
+	[ -z "$QoS" ] || {
+		printf "\\t\\tQoS %s\n" "${QoS}" >> "$COLLECTD_CONF"
+	}
+	for option in StoreRates Retain; do
+		config_get_bool value "$cfg" "$option"
+		[ "$value" = "1" ] && printf "\\t\\t%s true\n" "${option}" >> "$COLLECTD_CONF"
+		[ "$value" = "0" ] && printf "\\t\\t%s false\n" "${option}" >> "$COLLECTD_CONF"
+	done
+	config_foreach process_write_homeassistant_type write_homeassistant_type "$name"
+	for key in $WHA_DEFAULT_TYPES; do
+		case " $WHA_TYPES_SEEN " in
+			*" $key "*) continue ;;
+		esac
+		wha_type_defaults "$key" || continue
+		rest="${key#*|}"
+		rest2="${rest#*|}"
+		wha_emit_type "${key%%|*}" "${rest%%|*}" "${rest2%%|*}" \
+			"${rest2#*|}" "" "" "" "$DEF_EntityNameFormat" "" \
+			"$DEF_AccuracyDecimals"
+	done
+	printf "\\t</Node>\n" >> "$COLLECTD_CONF"
+}
+
 process_mqtt() {
 	printf "<Plugin mqtt>\n" >> "$COLLECTD_CONF"
 	config_foreach process_mqtt_block mqtt_block
@@ -504,6 +709,10 @@ process_plugins() {
 		mqtt)
 			CONFIG_STRING=""
 			process_mqtt
+			;;
+		write_homeassistant)
+			CONFIG_STRING=""
+			process_write_homeassistant
 			;;
 		*)
 			CONFIG_STRING=""

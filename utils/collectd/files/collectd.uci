@@ -17,6 +17,12 @@ config globals 'globals'
 #	option Host 'localhost'
 #	option Port '3551'
 
+#config plugin 'connectivity'
+#	option enable '0'
+#	list Interface 'eth0'
+#	option IgnoreSelected '0'
+#	option DispatchValues '1'
+
 #config plugin 'conntrack'
 #	option enable '0'
 
@@ -230,6 +236,41 @@ config globals 'globals'
 #	option blocktype 'Subscribe'
 #	option Host 'localhost'
 #	option Topic 'collectd/#'
+
+#config plugin 'write_homeassistant'
+#	option enable '0'
+#
+#config write_homeassistant_node
+#	option name 'broker'
+#	option Host 'localhost'
+#	option Port '1883'
+#	option User 'collectd'
+#	option Password 'secret'
+#	option Prefix 'collectd'
+#	option DiscoveryPrefix 'homeassistant'
+#	option StoreRates '1'
+#
+## How a collectd type is presented. Without a node option it applies to
+## every node.
+#config write_homeassistant_type
+#	option node 'broker'
+#	option name 'gauge'
+#	option Unit 'ppm'
+#	option DeviceClass 'carbon_dioxide'
+#
+## Common values (interface and disk rates, CPU percentages, load, thermal
+## and iwinfo) get a suitable number of decimals and a shorter name without
+## a section here. AccuracyDecimals and EntityNameFormat override those, or
+## set them for other types. Plugin, TypeInstance and DataSource restrict a
+## section to some of the values of the type.
+#config write_homeassistant_type
+#	option name 'if_octets'
+#	option AccuracyDecimals '0'
+#
+#config write_homeassistant_type
+#	option name 'percent'
+#	option Plugin 'df'
+#	option AccuracyDecimals '1'
 
 #config plugin 'write_prometheus'
 #	option enable '0'

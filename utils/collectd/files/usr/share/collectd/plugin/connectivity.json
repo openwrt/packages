@@ -1,0 +1,9 @@
+{
+	"bool": [
+		"IgnoreSelected",
+		"DispatchValues"
+	],
+	"list": [
+		"Interface"
+	]
+}

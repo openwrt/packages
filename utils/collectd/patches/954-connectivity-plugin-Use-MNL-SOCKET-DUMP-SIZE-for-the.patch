@@ -1,0 +1,54 @@
+From b718c75d195a184699cb26e5ae452f91f0d74a03 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Mon, 7 Dec 2026 09:05:43 +0000
+Subject: [PATCH] connectivity plugin: Use MNL_SOCKET_DUMP_SIZE for the receive
+ buffer
+
+Name the size of the receive buffer instead of hard-coding it. It can't
+be MNL_SOCKET_BUFFER_SIZE, which is one page of at most 8 KiB: the
+replies to the RTM_GETLINK dump can be larger than that, and a message
+which does not fit into the buffer is lost. libmnl has
+MNL_SOCKET_DUMP_SIZE for this since version 1.0.4; define it for older
+versions.
+
+Also say why "sent" is set for the initial state of an interface.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+(cherry picked from commit db7655674a1aabd1e24a747fc4c655f5100ff8ad)
+---
+ src/connectivity.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+--- a/src/connectivity.c
++++ b/src/connectivity.c
+@@ -65,6 +65,13 @@
+  * Messages about changes, which are sent by the kernel unasked, have zero. */
+ #define LINK_DUMP_SEQ 1
+ 
++/* The replies to the RTM_GETLINK dump can be larger than
++ * MNL_SOCKET_BUFFER_SIZE, which is one page of at most 8 KiB, and a message
++ * which does not fit is lost. */
++#ifndef MNL_SOCKET_DUMP_SIZE /* libmnl < 1.0.4 */
++#define MNL_SOCKET_DUMP_SIZE 32768
++#endif
++
+ #define CONNECTIVITY_DOMAIN_FIELD "domain"
+ #define CONNECTIVITY_DOMAIN_VALUE "stateChange"
+ #define CONNECTIVITY_EVENT_ID_FIELD "eventId"
+@@ -473,6 +480,7 @@ static int connectivity_link_state(struc
+     // The initial state of an interface is not a change of its state
+     if (msg->nlmsg_seq == LINK_DUMP_SEQ && prev_status == LINK_STATE_UNKNOWN) {
+       il->prev_status = il->status;
++      // Already handled, do not notify.
+       il->sent = 1;
+       break;
+     }
+@@ -526,7 +534,7 @@ static int read_event(int (*msg_handler)
+ 
+     pthread_mutex_unlock(&connectivity_threads_lock);
+ 
+-    char buf[32768];
++    char buf[MNL_SOCKET_DUMP_SIZE];
+     int status = recv(nl_sock, buf, sizeof(buf), recv_flags);
+ 
+     if (status < 0) {
