@@ -3,11 +3,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=profiletime
-PKG_VERSION:=0.5.3
+PKG_VERSION:=0.5.4
 PKG_RELEASE:=1
 PKG_SOURCE:=profiletime-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/owrtpc/core/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=6dc22f6be30dd060a16944be8f2877220cd3a00514a3eac687b89e67ba10d9c1
+PKG_HASH:=387cd3e91e1ebf7c5553ff4460f4f0c6660931833a0e59d657d6e8411d9fa732
 PKG_BUILD_DIR:=$(BUILD_DIR)/core-$(PKG_VERSION)
 
 PKG_LICENSE:=GPL-3.0-or-later
