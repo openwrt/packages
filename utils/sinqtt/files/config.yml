@@ -1,0 +1,110 @@
+## Example sinqtt configuration
+##
+## Check it with: sinqtt --test --config /etc/sinqtt/config.yml
+
+# MQTT broker
+mqtt:
+  host: 127.0.0.1
+  port: 1883
+  #username: user
+  #password: secret
+
+# InfluxDB
+#
+# InfluxDB 3: token is an API token and bucket is the database. The server
+#             does not use org, but it has to be set.
+# InfluxDB 2: token is an API token, org and bucket as created in InfluxDB.
+# InfluxDB 1.8: token is "username:password", or any text when the server
+#               does not ask for a login. bucket is the database and org is
+#               not used, but it has to be set.
+#
+# Use "https://hostname" as the host for TLS.
+influxdb:
+  host: 127.0.0.1
+  port: 8181
+  token: your-api-token
+  org: your-organization
+  bucket: node
+
+# These points mirror the values sent by the default firmware of the
+# HARDWARIO TOWER modules. Add your topics or drop those for modules you
+# do not own.
+#
+# InfluxDB keeps the type of the first value of a field and rejects others.
+# With "type: float" a 21 is written as 21.0, so a later 21.5 fits too.
+points:
+  - measurement: temperature
+    topic: node/+/thermometer/+/temperature
+    fields:
+      value:
+        value: $.payload
+        type: float
+    tags:
+      id: $.topic[1]
+      channel: $.topic[3]
+
+  - measurement: relative-humidity
+    topic: node/+/hygrometer/+/relative-humidity
+    fields:
+      value:
+        value: $.payload
+        type: float
+    tags:
+      id: $.topic[1]
+      channel: $.topic[3]
+
+  - measurement: illuminance
+    topic: node/+/lux-meter/0:0/illuminance
+    fields:
+      value:
+        value: $.payload
+        type: float
+    tags:
+      id: $.topic[1]
+
+  - measurement: pressure
+    topic: node/+/barometer/0:0/pressure
+    fields:
+      value:
+        value: $.payload
+        type: float
+    tags:
+      id: $.topic[1]
+
+  - measurement: co2
+    topic: node/+/co2-meter/-/concentration
+    fields:
+      value: $.payload
+    tags:
+      id: $.topic[1]
+
+  - measurement: voltage
+    topic: node/+/battery/+/voltage
+    fields:
+      value:
+        value: $.payload
+        type: float
+    tags:
+      id: $.topic[1]
+
+  - measurement: button
+    topic: node/+/push-button/+/event-count
+    fields:
+      value: $.payload
+    tags:
+      id: $.topic[1]
+      channel: $.topic[3]
+
+  - measurement: tvoc
+    topic: node/+/voc-lp-sensor/0:0/tvoc
+    fields:
+      value: $.payload
+    tags:
+      id: $.topic[1]
+
+  - measurement: tvoc
+    topic: node/+/voc-sensor/0:0/tvoc
+    fields:
+      value: $.payload
+    tags:
+      id: $.topic[1]
