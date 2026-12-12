@@ -1,0 +1,9 @@
+{
+  "name": "Spaceship DNS",
+  "ipv4": {
+    "url": "update_spaceship_com.sh"
+  },
+  "ipv6": {
+    "url": "update_spaceship_com.sh"
+  }
+}
