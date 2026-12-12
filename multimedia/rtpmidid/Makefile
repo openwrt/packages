@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=rtpmidid
 PKG_VERSION:=26.01
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/davidmoreno/rtpmidid
@@ -20,7 +20,8 @@ include $(INCLUDE_DIR)/cmake.mk
 # Force c++17 and libfmt and re-evaluate at the next release.
 CMAKE_OPTIONS += \
 	-DCPP_VERSION=17 \
-	-DUSE_FMT=ON
+	-DUSE_FMT=ON \
+	-DRTPMIDID_VERSION=$(PKG_VERSION)
 
 define Package/rtpmidid
   SECTION:=sound

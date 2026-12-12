@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roberto Andrei Bolda <rbolda@taladin.ro>
+Date: Thu, 10 Dec 2026 15:00:00 +0200
+Subject: [PATCH] formatterhelper: include fmt/format.h
+
+Newer fmt versions no longer provide fmt::format through
+fmt/core.h, so include fmt/format.h instead.
+
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/include/rtpmidid/formatterhelper.hpp
++++ b/include/rtpmidid/formatterhelper.hpp
+@@ -24,7 +24,7 @@
+ 
+ #ifdef USE_LIBFMT
+ #define FMT fmt
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ #else
+ #define FMT std
+ #include <format>
