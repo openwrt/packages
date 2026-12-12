@@ -9,12 +9,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lame
-PKG_VERSION:=3.100
+PKG_VERSION:=3.101
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=@SF/lame
-PKG_HASH:=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+PKG_HASH:=7578af6eebd578b2bd64e468fac4ae1f03670a7e028166e67f855674b9b6aeac
 PKG_FIXUP:=autoreconf
 
 PKG_MAINTAINER:=Ted Hess <thess@kitschensync.net>
@@ -53,6 +53,7 @@ endef
 define Package/lame-lib
 $(call Package/lame/Default)
   TITLE:=lame-lib
+  DEPENDS += +libmpg123
 endef
 
 define Package/lame-lib/description

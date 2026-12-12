@@ -1,0 +1,55 @@
+From 648fc3ed76ab33c4e2de2d7ddf7a986cbd381c36 Mon Sep 17 00:00:00 2001
+From: James Buren <braewoods+mgh@braewoods.net>
+Date: Sat, 12 Dec 2026 03:39:27 -0600
+Subject: [PATCH] Fix compile errors for utf8
+
+This is a backport of the existing fix in upstream subversion (r6542).
+There is nothing to upstream, so remove this patch when upgrading.
+---
+ include/lame.h      |  2 +-
+ libmp3lame/id3tag.c | 10 ++++------
+ 2 files changed, 5 insertions(+), 7 deletions(-)
+
+--- a/include/lame.h
++++ b/include/lame.h
+@@ -1303,7 +1303,7 @@ int CDECL id3tag_set_textinfo_utf16(lame
+ int CDECL id3tag_set_comment_utf16(lame_t gfp, char const *lang, unsigned short const *desc, unsigned short const *text);
+ 
+ /* experimental */
+-int CDECL id3tag_set_textinfo_utf8(lame_t gfp, char const *id, unsigned short const *text);
++int CDECL id3tag_set_textinfo_utf8(lame_t gfp, char const *id, char const *text);
+ 
+ /* experimental */
+ int CDECL id3tag_set_comment_utf8(lame_t gfp, char const *lang, char const *desc, char const *text);
+--- a/libmp3lame/id3tag.c
++++ b/libmp3lame/id3tag.c
+@@ -639,17 +639,15 @@ local_strdup_utf16_to_latin1(unsigned sh
+ 
+ 
+ static int
+-id3tag_set_genre_utf8(lame_t gfp, unsigned short const* text)
++id3tag_set_genre_utf8(lame_t gfp, char const* text)
+ {
+     lame_internal_flags* gfc = gfp->internal_flags;
+     int   ret;
+     if (text == 0) {
+         return -3;
+     }
+-    if (maybeLatin1(text)) {
+-        char*   latin1 = local_strdup_utf16_to_latin1(text);
+-        int     num = lookupGenre(latin1);
+-        free(latin1);
++    {
++        int     num = lookupGenre(text);
+         if (num == -1) return -1; /* number out of range */
+         if (num >= 0) {           /* common genre found  */
+             gfc->tag_spec.flags |= CHANGED_FLAG;
+@@ -1125,7 +1123,7 @@ id3tag_set_userinfo_ucs2(lame_t gfp, uin
+ }
+ 
+ int
+-id3tag_set_textinfo_utf8(lame_t gfp, char const *id, unsigned short const *text)
++id3tag_set_textinfo_utf8(lame_t gfp, char const *id, char const *text)
+ {
+     uint32_t const frame_id = toID3v2TagId(id);
+     if (frame_id == 0) {
