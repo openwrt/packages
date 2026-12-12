@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=noto-fonts
-PKG_VERSION:=2026.11.01
+PKG_VERSION:=2026.12.01
 PKG_RELEASE:=1
 
 PKG_LICENSE:=OFL-1.1
