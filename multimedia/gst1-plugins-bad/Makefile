@@ -22,11 +22,11 @@ PKG_LICENSE:=LGPL-2.1-or-later GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING.LIB COPYING
 PKG_CPE_ID:=cpe:/a:freedesktop:gst-plugins-bad
 
-PKG_CONFIG_DEPENDS += CONFIG_PACKAGE_gst1-mod-unixfd
-
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/nls.mk
 include $(INCLUDE_DIR)/meson.mk
+
+PKG_CONFIG_DEPENDS += MESON_ARGS
 
 GST_BAD_LIBS:=
 GST_BAD_MODULES:=
