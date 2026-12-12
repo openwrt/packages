@@ -1,0 +1,97 @@
+From 1feac293b6b44a79a57b4867715add768516afdd Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Tue, 1 Dec 2026 22:29:33 +0000
+Subject: [PATCH] adaptivedemux: Measure fragment bitrate over the transfer
+
+The download bitrate of a fragment is its size divided by the time from
+starting the source to EOS, which includes the request round trip and
+the wait for the first byte. With a few hundred milliseconds of latency
+per request, a small fragment yields a bitrate far below that of the
+link, and a stream of small fragments switches to a lower representation
+on a link with ample capacity.
+
+Time the transfer from the first buffer to EOS and count the bytes
+received after the first buffer. The bitrate over the whole request is a
+lower bound of the link bitrate: use it where it exceeds the transfer
+bitrate, and where a fragment arrives in a single buffer and its
+transfer cannot be timed, raise the previous estimate to it.
+
+Fixes: 4aadf50012cb ("adaptivedemux: Calculate values before queue2")
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ gst-libs/gst/adaptivedemux/gstadaptivedemux.c | 32 +++++++++++++++++--
+ gst-libs/gst/adaptivedemux/gstadaptivedemux.h |  2 ++
+ 2 files changed, 31 insertions(+), 3 deletions(-)
+
+--- a/gst-libs/gst/adaptivedemux/gstadaptivedemux.c
++++ b/gst-libs/gst/adaptivedemux/gstadaptivedemux.c
+@@ -2846,6 +2846,32 @@ _src_query (GstPad * pad, GstObject * pa
+   return gst_pad_peer_query (stream->pad, query);
+ }
+ 
++static void
++gst_adaptive_demux_stream_update_last_bitrate (GstAdaptiveDemuxStream * stream)
++{
++  GstClockTime transfer_time;
++  guint64 transfer_bitrate;
++  guint64 request_bitrate;
++  guint64 transfer_bytes;
++
++  request_bitrate =
++      gst_util_uint64_scale (stream->fragment_bytes_downloaded,
++      8 * GST_SECOND, stream->last_download_time);
++
++  /* The first buffer arrived before the transfer could be timed */
++  transfer_bytes =
++      stream->fragment_bytes_downloaded - stream->fragment_first_buffer_size;
++  transfer_time = stream->last_download_time - stream->last_latency;
++
++  if (transfer_bytes > 0 && transfer_time > 0)
++    transfer_bitrate =
++        gst_util_uint64_scale (transfer_bytes, 8 * GST_SECOND, transfer_time);
++  else
++    transfer_bitrate = stream->last_bitrate;
++
++  stream->last_bitrate = MAX (transfer_bitrate, request_bitrate);
++}
++
+ static GstPadProbeReturn
+ _uri_handler_probe (GstPad * pad, GstPadProbeInfo * info,
+     GstAdaptiveDemuxStream * stream)
+@@ -2855,6 +2881,7 @@ _uri_handler_probe (GstPad * pad, GstPad
+   if (GST_PAD_PROBE_INFO_TYPE (info) & GST_PAD_PROBE_TYPE_BUFFER) {
+     GstBuffer *buf = GST_PAD_PROBE_INFO_BUFFER (info);
+     if (stream->fragment_bytes_downloaded == 0) {
++      stream->fragment_first_buffer_size = gst_buffer_get_size (buf);
+       stream->last_latency =
+           gst_adaptive_demux_get_monotonic_time (stream->demux) -
+           (stream->download_start_time * GST_USECOND);
+@@ -2874,15 +2901,14 @@ _uri_handler_probe (GstPad * pad, GstPad
+     switch (GST_EVENT_TYPE (ev)) {
+       case GST_EVENT_SEGMENT:
+         stream->fragment_bytes_downloaded = 0;
++        stream->fragment_first_buffer_size = 0;
+         break;
+       case GST_EVENT_EOS:
+       {
+         stream->last_download_time =
+             gst_adaptive_demux_get_monotonic_time (stream->demux) -
+             (stream->download_start_time * GST_USECOND);
+-        stream->last_bitrate =
+-            gst_util_uint64_scale (stream->fragment_bytes_downloaded,
+-            8 * GST_SECOND, stream->last_download_time);
++        gst_adaptive_demux_stream_update_last_bitrate (stream);
+         GST_DEBUG_OBJECT (pad,
+             "EOS since download_start %" GST_TIME_FORMAT " bitrate %"
+             G_GUINT64_FORMAT " bps", GST_TIME_ARGS (stream->last_download_time),
+--- a/gst-libs/gst/adaptivedemux/gstadaptivedemux.h
++++ b/gst-libs/gst/adaptivedemux/gstadaptivedemux.h
+@@ -172,6 +172,8 @@ struct _GstAdaptiveDemuxStream
+ 
+   /* amount of data downloaded in current fragment (pre-queue2) */
+   guint64 fragment_bytes_downloaded;
++  /* size of the first buffer of current fragment (pre-queue2) */
++  guint64 fragment_first_buffer_size;
+   /* bitrate of the previous fragment (pre-queue2) */
+   guint64 last_bitrate;
+   /* latency (request to first byte) and full download time (request to EOS)
