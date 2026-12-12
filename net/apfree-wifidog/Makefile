@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=apfree-wifidog
-PKG_VERSION:=9.10.2968
+PKG_VERSION:=9.12.2983
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/liudf0716/$(PKG_NAME)/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=33e1aa4d2696e742cfb4a63f03bfde2a34219d270d669d7afaeb0e59f07bb3bd
+PKG_HASH:=2cf25cb6a41cf16f3d5d84ea4da9b3429e98ba4c31cdf58da98c9c2409e55466
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 
 PKG_MAINTAINER:=Dengfeng Liu <liudf0716@gmail.com>
