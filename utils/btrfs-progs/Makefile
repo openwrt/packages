@@ -55,24 +55,23 @@ endef
 boxprogs = btrfsck mkfs.btrfs btrfs-image btrfstune btrfs-find-root
 progs = btrfs-map-logical btrfs-select-super
 
+# The upstream Makefile takes CFLAGS from configure and ignores CPPFLAGS
+TARGET_CFLAGS += $(TARGET_CPPFLAGS)
 TARGET_LDFLAGS += -Wl,--as-needed -Wl,--no-export-dynamic
-
-EXTRA_CFLAGS=$(TARGET_CPPFLAGS)
 
 CONFIGURE_ARGS += \
 	--disable-backtrace \
 	--disable-convert \
 	--disable-documentation \
 	--disable-libudev \
+	--disable-programs \
 	--disable-python
 
 ifneq ($(CONFIG_BTRFS_PROGS_ZSTD),y)
 CONFIGURE_ARGS += --disable-zstd
 endif
 
-MAKE_INSTALL_FLAGS += BUILD_PROGRAMS=0
-
-Build/Compile=$(call Build/Compile/Default,btrfs.box $(progs))
+Build/Compile=$(call Build/Compile/Default,all btrfs.box $(progs))
 
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/include $(1)/usr/lib
