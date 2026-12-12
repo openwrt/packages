@@ -3,7 +3,7 @@
 set -eu
 
 # Discover devices even on a firmware image without the LuCI RPC module.
-owrtpcctl devices | ucode -e '
+profiletimectl devices | ucode -e '
 	import { stdin } from "fs";
 	let result = json(stdin.read("all"));
 	if (type(result.devices) !== "object")
