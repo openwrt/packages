@@ -20,7 +20,6 @@ PKG_LICENSE_FILES:=COPYING
 
 PKG_INSTALL:=1
 PKG_BUILD_PARALLEL:=1
-PKG_BUILD_DEPENDS:=acl
 PKG_BUILD_FLAGS:=gc-sections
 PKG_CONFIG_DEPENDS:=CONFIG_BTRFS_PROGS_ZSTD
 
@@ -33,9 +32,7 @@ define Package/btrfs-progs
   TITLE:=Btrfs filesystems utilities
   URL:=https://btrfs.readthedocs.io
   DEPENDS:= \
-    +libattr \
     +libuuid \
-    +libmount \
     +zlib \
     +libblkid \
     +liblzo \
