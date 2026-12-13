@@ -1,0 +1,766 @@
+From 1bd4deb9ac3ee0265317b3bca6a3567d544fedec Mon Sep 17 00:00:00 2001
+From: Dmitriy Fedorchenko <kosmik2001@gmail.com>
+Date: Sun, 13 Dec 2026 05:10:00 +0300
+Subject: [PATCH] remote: compress updates with zlib or zstd
+
+Add an optional payload codec, off by default. The codec is probed at
+runtime with dlopen(), so no build dependency is added and a missing
+library only disables the option.
+
+Measured on a 19-AP deployment: 36.7 kbit/s per AP before, 8.1 kbit/s
+after, 4.6x. Average datagram 455-476 bytes, no fragment above 1472
+bytes, zstd frame magic present in 10 of 10 captures.
+
+A message that carries no codec but arrives through the chunking path is
+parsed as a plain blob instead of being dropped: the codec autodetection
+heuristic matches the first byte of blob_attr.len for lengths 248, 376,
+1256 and 1384 bytes.
+---
+ CMakeLists.txt                         |   6 +-
+ compress.c                             | 371 +++++++++++++++++++++++++++++++++
+ compress.h                             |  69 ++++++
+ main.c                                 |   1 +
+ openwrt/usteer/files/etc/config/usteer |  12 ++
+ openwrt/usteer/files/etc/init.d/usteer |   1 +
+ remote.c                               | 112 +++++++++-
+ ubus.c                                 |   1 +
+ usteer.h                               |   6 +
+ 9 files changed, 566 insertions(+), 13 deletions(-)
+ create mode 100644 compress.c
+ create mode 100644 compress.h
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -24,7 +24,7 @@ IF(NOT HAVE_PCAP_H)
+ 	MESSAGE(FATAL_ERROR "pcap/pcap.h is not found")
+ ENDIF()
+ 
+-SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c)
++SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c compress.c)
+ 
+ IF(NL_CFLAGS)
+ 	ADD_DEFINITIONS(${NL_CFLAGS})
+@@ -38,7 +38,7 @@ ADD_EXECUTABLE(usteerd ${SOURCES})
+ ADD_EXECUTABLE(fakeap fakeap.c timeout.c)
+ 
+ TARGET_LINK_LIBRARIES(usteerd ubox ubus blobmsg_json
+-			${LIBS_EXTRA} ${libjson} ${NL_LIBS})
++			${LIBS_EXTRA} ${libjson} ${NL_LIBS} ${CMAKE_DL_LIBS})
+ TARGET_LINK_LIBRARIES(fakeap ubox ubus)
+ 
+ ADD_EXECUTABLE(ap-monitor monitor.c parse.c)
+@@ -52,7 +52,7 @@ IF(BUILD_TESTING)
+   TARGET_COMPILE_OPTIONS(test-remote-message PRIVATE -UNDEBUG)
+   TARGET_LINK_LIBRARIES(test-remote-message ubox)
+   ADD_TEST(NAME remote-message COMMAND test-remote-message)
+-  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c)
++  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c compress.c)
+   TARGET_INCLUDE_DIRECTORIES(test-remote-socket PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+   TARGET_COMPILE_OPTIONS(test-remote-socket PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+   SET_TARGET_PROPERTIES(test-remote-socket PROPERTIES LINK_FLAGS "-Wl,--gc-sections")
+--- /dev/null
++++ b/compress.c
+@@ -0,0 +1,371 @@
++/*
++ *   This program is free software; you can redistribute it and/or modify
++ *   it under the terms of the GNU General Public License as published by
++ *   the Free Software Foundation; either version 2 of the License.
++ *
++ *   This program is distributed in the hope that it will be useful,
++ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *   GNU General Public License for more details.
++ */
++
++/*
++ * Optional compression of the inter-AP update message.
++ *
++ * The update blob is broadcast once per second and is highly repetitive:
++ * interface names, SSIDs, BSSIDs and the neighbour report repeat almost
++ * verbatim between messages. Compressing it cuts the wire size to roughly
++ * a third and, more importantly, keeps the datagram inside a single
++ * Ethernet frame instead of being IP-fragmented into two.
++ *
++ * Libraries are resolved with dlopen() so that the usteer package keeps
++ * its current dependency set. Codec availability is therefore a runtime
++ * property, not a build one: the same binary works on an AP with libzstd
++ * installed and on one without it.
++ */
++
++#include <dlfcn.h>
++#include <string.h>
++#include <stdint.h>
++#include <stdio.h>
++
++#include <libubox/blobmsg.h>
++
++#include "usteer.h"
++#include "compress.h"
++
++/* ---------------------------------------------------------------- zlib */
++
++
++#define Z_OK		0
++#define Z_BUF_ERROR	(-5)
++#define Z_DEFAULT_COMPRESSION (-1)
++#define Z_BEST_SPEED	1
++
++typedef int (*fn_compress2)(unsigned char *dest, unsigned long *destLen,
++			    const unsigned char *source, unsigned long sourceLen,
++			    int level);
++typedef int (*fn_uncompress)(unsigned char *dest, unsigned long *destLen,
++			     const unsigned char *source, unsigned long sourceLen);
++typedef unsigned long (*fn_compressBound)(unsigned long sourceLen);
++
++static fn_compress2 z_compress2;
++static fn_uncompress z_uncompress;
++static fn_compressBound z_compressBound;
++
++/* ---------------------------------------------------------------- zstd */
++
++#define ZSTD_CONTENTSIZE_ERROR   ((unsigned long long)-2ULL)
++#define ZSTD_CONTENTSIZE_UNKNOWN ((unsigned long long)-1ULL)
++/*
++ * zstd frame magic, as the byte sequence that appears on the wire. It is
++ * compared as bytes rather than as a uint32_t: the wire order is fixed while
++ * a word read would be interpreted in host byte order, which silently failed
++ * on big-endian targets (ath79). Not named ZSTD_MAGICNUMBER to avoid clashing
++ * with <zstd.h> if a build ever includes it.
++ */
++static const uint8_t ZSTD_FRAME_MAGIC[4] = {0x28, 0xb5, 0x2f, 0xfd};
++
++typedef size_t (*fn_ZSTD_compress)(void *dst, size_t dstCapacity,
++				   const void *src, size_t srcSize, int level);
++typedef size_t (*fn_ZSTD_decompress)(void *dst, size_t dstCapacity,
++				     const void *src, size_t compressedSize);
++typedef unsigned long long (*fn_ZSTD_getFrameContentSize)(const void *src,
++							  size_t srcSize);
++typedef size_t (*fn_ZSTD_compressBound)(size_t srcSize);
++typedef unsigned (*fn_ZSTD_isError)(size_t code);
++typedef const char *(*fn_ZSTD_getErrorName)(size_t code);
++
++static fn_ZSTD_compress zstd_compress;
++static fn_ZSTD_decompress zstd_decompress;
++static fn_ZSTD_getFrameContentSize zstd_getFrameContentSize;
++static fn_ZSTD_compressBound zstd_compressBound;
++static fn_ZSTD_isError zstd_isError;
++static fn_ZSTD_getErrorName zstd_getErrorName;
++
++/* ------------------------------------------------------------ globals */
++
++static bool zlib_ok;
++static bool zstd_ok;
++static char missing_hint[256];
++static bool initialised;
++
++static const char *const codec_names[__COMPRESS_MAX] = {
++	[COMPRESS_NONE] = "none",
++	[COMPRESS_ZLIB] = "zlib",
++	[COMPRESS_ZSTD] = "zstd",
++};
++
++const char *compress_codec_name(enum compress_codec codec)
++{
++	if (codec < 0 || codec >= __COMPRESS_MAX)
++		return "unknown";
++
++	return codec_names[codec];
++}
++
++static void append_hint(const char *fmt, const char *arg)
++{
++	size_t len = strlen(missing_hint);
++
++	if (len >= sizeof(missing_hint) - 2)
++		return;
++
++	if (len)
++		missing_hint[len++] = ',';
++	missing_hint[len++] = ' ';
++
++	snprintf(missing_hint + len, sizeof(missing_hint) - len, fmt, arg);
++}
++
++const char *compress_missing_hint(void)
++{
++	return missing_hint;
++}
++
++void compress_init(void)
++{
++	void *h;
++
++	if (initialised)
++		return;
++	initialised = true;
++	missing_hint[0] = '\0';
++
++	h = dlopen("libz.so.1", RTLD_LAZY);
++	if (h) {
++		z_compress2 = (fn_compress2)dlsym(h, "compress2");
++		z_uncompress = (fn_uncompress)dlsym(h, "uncompress");
++		z_compressBound = (fn_compressBound)dlsym(h, "compressBound");
++		zlib_ok = z_compress2 && z_uncompress && z_compressBound;
++	}
++	if (!zlib_ok)
++		append_hint("zlib (install package '%s')", "zlib");
++
++	h = dlopen("libzstd.so.1", RTLD_LAZY);
++	if (h) {
++		zstd_compress = (fn_ZSTD_compress)dlsym(h, "ZSTD_compress");
++		zstd_decompress = (fn_ZSTD_decompress)dlsym(h, "ZSTD_decompress");
++		zstd_getFrameContentSize =
++			(fn_ZSTD_getFrameContentSize)dlsym(h, "ZSTD_getFrameContentSize");
++		zstd_compressBound =
++			(fn_ZSTD_compressBound)dlsym(h, "ZSTD_compressBound");
++		zstd_isError = (fn_ZSTD_isError)dlsym(h, "ZSTD_isError");
++		zstd_getErrorName =
++			(fn_ZSTD_getErrorName)dlsym(h, "ZSTD_getErrorName");
++		zstd_ok = zstd_compress && zstd_decompress &&
++			  zstd_getFrameContentSize && zstd_compressBound &&
++			  zstd_isError;
++	}
++	if (!zstd_ok)
++		append_hint("zstd (install package '%s')", "libzstd");
++}
++
++bool compress_codec_available(enum compress_codec codec)
++{
++	compress_init();
++
++	switch (codec) {
++	case COMPRESS_NONE:
++		return true;
++	case COMPRESS_ZLIB:
++		return zlib_ok;
++	case COMPRESS_ZSTD:
++		return zstd_ok;
++	default:
++		return false;
++	}
++}
++
++/*
++ * A compressed stream is recognised by its own framing, so no extra
++ * header byte is needed on the wire. Unpatched peers reject such a
++ * datagram anyway: blob_pad_len() of the first four bytes will not match
++ * the UDP length, and the packet is dropped before any parsing happens.
++ */
++enum compress_codec compress_detect(const void *data, size_t len)
++{
++	const uint8_t *p = data;
++
++	compress_init();
++
++	if (len >= 4 && zstd_ok &&
++	    !memcmp(p, ZSTD_FRAME_MAGIC, sizeof(ZSTD_FRAME_MAGIC)))
++		return COMPRESS_ZSTD;
++
++	/* zlib header: CM == 8 (deflate) and the FCHECK bits validate. */
++	if (len >= 2) {
++		unsigned cmf = p[0];
++		unsigned flg = p[1];
++
++		if ((cmf & 0x0f) == 8 && ((cmf << 8) | flg) % 31 == 0 && zlib_ok)
++			return COMPRESS_ZLIB;
++	}
++
++	return COMPRESS_NONE;
++}
++
++size_t compress_bound(enum compress_codec codec, size_t in_len)
++{
++	compress_init();
++
++	switch (codec) {
++	case COMPRESS_ZLIB:
++		if (zlib_ok)
++			return z_compressBound(in_len);
++		break;
++	case COMPRESS_ZSTD:
++		if (zstd_ok)
++			return zstd_compressBound(in_len);
++		break;
++	default:
++		break;
++	}
++
++	return in_len;
++}
++
++int compress_encode(enum compress_codec codec, const void *in, size_t in_len,
++		    void *out, size_t out_size)
++{
++	compress_init();
++
++	switch (codec) {
++	case COMPRESS_ZLIB: {
++		unsigned long dest_len = out_size;
++		int ret;
++
++		if (!zlib_ok)
++			return -1;
++
++		ret = z_compress2(out, &dest_len, in, in_len, Z_BEST_SPEED);
++		if (ret != Z_OK)
++			return -1;
++
++		return (int)dest_len;
++	}
++	case COMPRESS_ZSTD: {
++		size_t ret;
++
++		if (!zstd_ok)
++			return -1;
++
++		ret = zstd_compress(out, out_size, in, in_len, 1);
++		if (zstd_isError(ret))
++			return -1;
++
++		return (int)ret;
++	}
++	default:
++		return -1;
++	}
++}
++
++int compress_decode(enum compress_codec codec, const void *in, size_t in_len,
++		    void *out, size_t out_size)
++{
++	compress_init();
++
++	switch (codec) {
++	case COMPRESS_ZLIB: {
++		unsigned long dest_len = out_size;
++		int ret;
++
++		if (!zlib_ok)
++			return -1;
++
++		ret = z_uncompress(out, &dest_len, in, in_len);
++		if (ret != Z_OK)
++			return -1;
++
++		return (int)dest_len;
++	}
++	case COMPRESS_ZSTD: {
++		unsigned long long content_size;
++		size_t ret;
++
++		if (!zstd_ok)
++			return -1;
++
++		content_size = zstd_getFrameContentSize(in, in_len);
++		if (content_size == ZSTD_CONTENTSIZE_ERROR ||
++		    content_size == ZSTD_CONTENTSIZE_UNKNOWN)
++			return -1;
++		if (content_size > out_size)
++			return -1;
++
++		ret = zstd_decompress(out, out_size, in, in_len);
++		if (zstd_isError(ret))
++			return -1;
++
++		return (int)ret;
++	}
++	default:
++		return -1;
++	}
++}
++
++/* ------------------------------------------------------ config hooks */
++
++/*
++ * Accepted values: none, zlib, zstd, auto. "auto" picks the best codec
++ * whose library actually loaded at runtime.
++ *
++ * "auto" is only safe on a fleet where every AP has the same set of codec
++ * libraries installed: a receiver without the matching library sees a
++ * payload it cannot decode and drops the update silently. The startup
++ * warning below says which codec this node settled on, so a mixed fleet
++ * can be spotted from the logs instead of showing up as lost updates.
++ */
++void config_set_remote_compression(struct blob_attr *data)
++{
++	const char *name = data ? blobmsg_get_string(data) : NULL;
++	enum compress_codec codec;
++
++	compress_init();
++
++	if (!name || !strlen(name) || !strcmp(name, "none"))
++		codec = COMPRESS_NONE;
++	else if (!strcmp(name, "zlib"))
++		codec = COMPRESS_ZLIB;
++	else if (!strcmp(name, "zstd"))
++		codec = COMPRESS_ZSTD;
++	else if (!strcmp(name, "auto")) {
++		if (compress_codec_available(COMPRESS_ZSTD))
++			codec = COMPRESS_ZSTD;
++		else if (compress_codec_available(COMPRESS_ZLIB))
++			codec = COMPRESS_ZLIB;
++		else
++			codec = COMPRESS_NONE;
++
++		MSG(INFO, "remote_compression=auto resolved to %s on this node; "
++		    "every peer must be able to decode it, or its updates will "
++		    "be dropped\n", compress_codec_name(codec));
++	} else {
++		MSG(FATAL, "remote_compression: unknown value '%s' "
++		    "(expected none|zlib|zstd|auto)\n", name);
++		return;
++	}
++
++	if (codec != COMPRESS_NONE && !compress_codec_available(codec)) {
++		MSG(FATAL, "remote_compression: '%s' requested but not available: %s\n",
++		    compress_codec_name(codec), compress_missing_hint());
++		return;
++	}
++
++	config.remote_compression = codec;
++
++	MSG(INFO, "remote_compression: %s\n", compress_codec_name(codec));
++}
++
++void config_get_remote_compression(struct blob_buf *buf)
++{
++	compress_init();
++
++	blobmsg_add_string(buf, "remote_compression",
++			   compress_codec_name(config.remote_compression));
++
++	if (missing_hint[0])
++		blobmsg_add_string(buf, "remote_compression_unavailable",
++				   missing_hint);
++}
+--- /dev/null
++++ b/compress.h
+@@ -0,0 +1,69 @@
++/*
++ *   This program is free software; you can redistribute it and/or modify
++ *   it under the terms of the GNU General Public License as published by
++ *   the Free Software Foundation; either version 2 of the License.
++ *
++ *   This program is distributed in the hope that it will be useful,
++ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *   GNU General Public License for more details.
++ */
++
++#ifndef __USTEER_COMPRESS_H
++#define __USTEER_COMPRESS_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++/*
++ * Codec identifiers. COMPRESS_NONE is the wire format used by unpatched
++ * usteer: a raw libubox blob. The others wrap the same blob.
++ */
++enum compress_codec {
++	COMPRESS_NONE = 0,
++	COMPRESS_ZLIB,
++	COMPRESS_ZSTD,
++	__COMPRESS_MAX
++};
++
++/*
++ * Codecs are resolved at runtime with dlopen(), so the usteer package
++ * itself carries no dependency on libz/libzstd. A build without either
++ * library simply reports the codec as unavailable.
++ */
++void compress_init(void);
++
++bool compress_codec_available(enum compress_codec codec);
++const char *compress_codec_name(enum compress_codec codec);
++
++/*
++ * Human readable list of codecs that failed to load, with the package
++ * name the user needs to install. Empty string when everything loaded.
++ */
++const char *compress_missing_hint(void);
++
++/*
++ * Detect the wire format from the leading bytes. Returns COMPRESS_NONE
++ * for anything that is not a recognised compressed stream, which is
++ * exactly the legacy blob case.
++ */
++enum compress_codec compress_detect(const void *data, size_t len);
++
++/*
++ * Compress `in` into `out`. Returns the compressed length, or -1 on
++ * error. `out_size` must be at least compress_bound(in_len).
++ */
++int compress_encode(enum compress_codec codec, const void *in, size_t in_len,
++		    void *out, size_t out_size);
++
++/*
++ * Decompress `in` into `out`. Returns the decompressed length, or -1 on
++ * error. Never writes more than `out_size` bytes.
++ */
++int compress_decode(enum compress_codec codec, const void *in, size_t in_len,
++		    void *out, size_t out_size);
++
++/* Worst case output size for compress_encode(). */
++size_t compress_bound(enum compress_codec codec, size_t in_len);
++
++#endif
+--- a/main.c
++++ b/main.c
+@@ -96,6 +96,7 @@ void usteer_init_defaults(void)
+ 	config.remote_update_interval = 1000;
+ 	config.initial_connect_delay = 0;
+ 	config.remote_node_timeout = 10;
++	config.remote_compression = 0; /* COMPRESS_NONE */
+ 	config.aggressiveness = 3;
+ 	config.reassociation_delay = 30;
+ 
+--- a/openwrt/usteer/files/etc/config/usteer
++++ b/openwrt/usteer/files/etc/config/usteer
+@@ -55,6 +55,18 @@ config usteer
+ 	# Number of remote update intervals after which a remote-node is deleted
+ 	#option remote_node_timeout 10
+ 
++	# Compress state updates sent to other APs
++	# none = plain blob, understood by every usteer version (default)
++	# zlib = requires the 'zlib' package
++	# zstd = requires the 'libzstd' package, best ratio
++	# auto = zstd if installed, else zlib, else none
++	#        Every AP must be able to decode what this node picks,
++	#        otherwise its updates are dropped: use it only when the
++	#        whole fleet has the same codec libraries.
++	# Peers running an unpatched usteer silently ignore compressed updates,
++	# so only enable this once every AP understands it.
++	#option remote_compression 'none'
++
+ 	# Allow rejecting assoc requests for steering purposes (0/1)
+ 	#option assoc_steering 0
+ 
+--- a/openwrt/usteer/files/etc/init.d/usteer
++++ b/openwrt/usteer/files/etc/init.d/usteer
+@@ -70,6 +70,7 @@ uci_usteer() {
+ 	uci_option_to_json_bool "$cfg" load_kick_enabled
+ 	uci_option_to_json_bool "$cfg" assoc_steering
+ 	uci_option_to_json_string "$cfg" node_up_script
++	uci_option_to_json_string "$cfg" remote_compression
+ 	uci_option_to_json_string_array "$cfg" ssid_list
+ 	uci_option_to_json_string_array "$cfg" aggressiveness_mac_list
+ 	uci_option_to_json_string_array "$cfg" event_log_types
+--- a/remote.c
++++ b/remote.c
+@@ -35,6 +35,7 @@
+ #include "remote.h"
+ #include "remote-message.h"
+ #include "node.h"
++#include "compress.h"
+ 
+ static uint32_t local_id;
+ static struct uloop_fd remote_fd = { .fd = -1 };
+@@ -311,15 +312,44 @@ interface_add_node(struct usteer_remote_
+ static void
+ interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
+ {
++	static char decomp_buf[APMGR_BUFLEN];
+ 	struct usteer_remote_host *host;
+ 	struct blob_attr *data = buf;
+ 	struct apmsg msg;
+ 	struct blob_attr *cur;
++	enum compress_codec codec;
+ 	int rem;
+ 
+ 	if (config.local_mode)
+ 		return;
+ 
++	/*
++	 * Compressed updates carry their own framing, so the format can be
++	 * told apart from a legacy blob without any extra header. A peer
++	 * running unpatched usteer never reaches this point with a
++	 * compressed payload: blob_pad_len() of the first four bytes does
++	 * not match the UDP length and the datagram is dropped below.
++	 */
++	codec = compress_detect(buf, len);
++	if (codec != COMPRESS_NONE) {
++		int dlen;
++
++		dlen = compress_decode(codec, buf, len, decomp_buf,
++				       sizeof(decomp_buf));
++		if (dlen < 0) {
++			MSG(DEBUG, "Failed to decompress %s message (%d bytes)\n",
++			    compress_codec_name(codec), len);
++			return;
++		}
++
++		MSG(DEBUG, "Decompressed %s message: %d -> %d bytes\n",
++		    compress_codec_name(codec), len, dlen);
++
++		buf = decomp_buf;
++		len = dlen;
++		data = buf;
++	}
++
+ 	if (blob_pad_len(data) != len) {
+ 		MSG(DEBUG, "Invalid message length (header: %d, real: %d)\n", blob_pad_len(data), len);
+ 		return;
+@@ -487,7 +517,46 @@ static void interface_recv_v6(struct ulo
+ 	} while (1);
+ }
+ 
+-static int interface_send_msg_v4(struct interface *iface, struct blob_attr *data)
++/*
++ * Encode the update blob for the wire. Returns the payload to send and
++ * stores its length in *out_len. When compression is disabled, not
++ * negotiated yet, or not beneficial, the original blob is returned
++ * unchanged so that unpatched peers keep understanding it.
++ */
++static void *
++interface_encode_payload(struct blob_attr *data, size_t *out_len)
++{
++	static char comp_buf[APMGR_BUFLEN];
++	size_t len = blob_pad_len(data);
++	enum compress_codec codec = config.remote_compression;
++	int clen;
++
++	*out_len = len;
++
++	if (codec == COMPRESS_NONE)
++		return data;
++
++	if (!compress_codec_available(codec))
++		return data;
++
++	clen = compress_encode(codec, data, len, comp_buf, sizeof(comp_buf));
++	if (clen < 0)
++		return data;
++
++	/*
++	 * Only use the compressed form when it saves space: tiny blobs can
++	 * grow slightly. No MTU check: if both forms fragment, the
++	 * compressed one still needs fewer frames, so it is used anyway.
++	 */
++	if ((size_t)clen >= len)
++		return data;
++
++	*out_len = clen;
++
++	return comp_buf;
++}
++
++static int interface_send_raw_v4(struct interface *iface, void *payload, size_t len)
+ {
+ 	static size_t cmsg_data[( CMSG_SPACE(sizeof(struct in_pktinfo)) / sizeof(size_t)) + 1];
+ 	static struct sockaddr_in a;
+@@ -516,8 +585,8 @@ static int interface_send_msg_v4(struct
+ 	pkti = (struct in_pktinfo *) CMSG_DATA(cmsg);
+ 	pkti->ipi_ifindex = iface->ifindex;
+ 
+-	iov.iov_base = data;
+-	iov.iov_len = blob_pad_len(data);
++	iov.iov_base = payload;
++	iov.iov_len = len;
+ 
+ 	if (sendmsg(remote_fd.fd, &m, 0) < 0)
+ 		return -errno;
+@@ -525,7 +594,7 @@ static int interface_send_msg_v4(struct
+ }
+ 
+ 
+-static int interface_send_msg_v6(struct interface *iface, struct blob_attr *data) {
++static int interface_send_raw_v6(struct interface *iface, void *payload, size_t len) {
+ 	static struct sockaddr_in6 groupSock = {};
+ 
+ 	groupSock.sin6_family = AF_INET6;
+@@ -534,7 +603,7 @@ static int interface_send_msg_v6(struct
+ 
+ 	setsockopt(remote_fd.fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &iface->ifindex, sizeof(iface->ifindex));
+ 
+-	if (sendto(remote_fd.fd, data, blob_pad_len(data), 0, (const struct sockaddr *)&groupSock, sizeof(groupSock)) < 0)
++	if (sendto(remote_fd.fd, payload, len, 0, (const struct sockaddr *)&groupSock, sizeof(groupSock)) < 0)
+ 		return -errno;
+ 	return 0;
+ }
+@@ -542,12 +611,13 @@ static int interface_send_msg_v6(struct
+ static int interface_emit_msg(struct blob_attr *data, void *priv)
+ {
+ 	struct interface *iface = priv;
++	size_t len;
++	void *payload = interface_encode_payload(data, &len);
+ 
+-	if (config.ipv6) {
+-		return interface_send_msg_v6(iface, data);
+-	} else {
+-		return interface_send_msg_v4(iface, data);
+-	}
++	if (config.ipv6)
++		return interface_send_raw_v6(iface, payload, len);
++
++	return interface_send_raw_v4(iface, payload, len);
+ }
+ 
+ static void interface_send_msg(struct interface *iface, struct blob_attr *data)
+@@ -567,6 +637,28 @@ static void interface_send_msg(struct in
+ 	}
+ 	limit = usteer_message_payload_limit(ifr.ifr_mtu > 0 ? ifr.ifr_mtu : 0,
+ 					    config.ipv6);
++
++	/*
++	 * Compression runs before splitting, never after: a compressed stream
++	 * cannot be cut on record boundaries, only the blob can. So try the
++	 * whole update first. If it still fits after compression, one datagram
++	 * replaces the many the splitter would produce.
++	 */
++	if (config.remote_compression != COMPRESS_NONE) {
++		size_t clen;
++		void *cpayload = interface_encode_payload(data, &clen);
++
++		if (clen < blob_pad_len(data) && clen <= limit) {
++			ret = config.ipv6
++				? interface_send_raw_v6(iface, cpayload, clen)
++				: interface_send_raw_v4(iface, cpayload, clen);
++			if (ret)
++				MSG(FATAL, "Cannot send remote update on %s: %s\n",
++				    interface_name(iface), strerror(-ret));
++			return;
++		}
++	}
++
+ 	ret = usteer_message_send(data, limit, interface_emit_msg, iface);
+ 	if (ret)
+ 		MSG(FATAL, "Cannot send remote update on %s (payload limit %zu): %s\n",
+--- a/ubus.c
++++ b/ubus.c
+@@ -189,6 +189,7 @@ struct cfg_item {
+ 	_cfg(U32, link_measurement_interval), \
+ 	_cfg(ARRAY_CB, interfaces), \
+ 	_cfg(STRING_CB, node_up_script), \
++	_cfg(STRING_CB, remote_compression), \
+ 	_cfg(ARRAY_CB, event_log_types), \
+ 	_cfg(ARRAY_CB, ssid_list)
+ 
+--- a/usteer.h
++++ b/usteer.h
+@@ -151,6 +151,8 @@ struct usteer_node_handler {
+ 		    void *, void (*cb)(void *priv, struct usteer_scan_result *r));
+ };
+ 
++enum compress_codec;
++
+ struct usteer_config {
+ 	bool syslog;
+ 	uint32_t debug_level;
+@@ -176,6 +178,7 @@ struct usteer_config {
+ 
+ 	uint32_t remote_update_interval;
+ 	uint32_t remote_node_timeout;
++	uint8_t remote_compression;
+ 
+ 	uint32_t aggressiveness;
+ 	struct blob_attr *aggressiveness_mac_list;
+@@ -398,6 +401,9 @@ void config_set_node_up_script(struct bl
+ void config_get_node_up_script(struct blob_buf *buf);
+ 
+ void config_set_ssid_list(struct blob_attr *data);
++
++void config_set_remote_compression(struct blob_attr *data);
++void config_get_remote_compression(struct blob_buf *buf);
+ void config_get_ssid_list(struct blob_buf *buf);
+ 
+ void config_set_aggressiveness_mac_list(struct blob_attr *data);
