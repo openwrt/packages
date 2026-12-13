@@ -1,0 +1,29 @@
+From 15157aafc5a35fe3ef9da48acb3825286c2e236d Mon Sep 17 00:00:00 2001
+From: gregor herrmann <gregoa@debian.org>
+Date: Sat, 23 Aug 2025 04:22:20 +0200
+Subject: [PATCH] Fix syntax. Perl 5.42 / ExtUtils::ParseXS 3.57
+
+---
+ XS.xs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+--- a/XS.xs
++++ b/XS.xs
+@@ -1193,7 +1193,7 @@ by the underlying mechanism. An example
+ 
+ 
+ Authen_SASL_XS
+-server_new(pkg, parent, service, host = NULL, iplocalport=NULL, ipremoteport=NULL ...)
++server_new(pkg, parent, service, host = NULL, iplocalport=NULL, ipremoteport=NULL, ...)
+ 	char *pkg
+ 	SV *parent
+ 	char *service
+@@ -1263,7 +1263,7 @@ See SYNOPSIS for an example.
+ =cut
+ 
+ Authen_SASL_XS
+-client_new(pkg, parent, service, host, iplocalport = NULL, ipremoteport = NULL...)
++client_new(pkg, parent, service, host, iplocalport = NULL, ipremoteport = NULL, ...)
+     char *pkg
+     SV *parent
+     char *service
