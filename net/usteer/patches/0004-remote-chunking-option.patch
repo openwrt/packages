@@ -1,0 +1,99 @@
+From eecdd0ce30b091372d800aed9e3292dba7bf3f32 Mon Sep 17 00:00:00 2001
+From: Dmitriy Fedorchenko <kosmik2001@gmail.com>
+Date: Sun, 13 Dec 2026 05:30:00 +0300
+Subject: [PATCH] remote: add remote_chunking option
+
+Put chunking behind a config option, off by default. On a wired L2
+segment between APs the fragmentation that chunking removes is cheaper
+than the duplication of host and node metadata it introduces: measured
+1.69x inflation of the original blob.
+---
+ main.c                                 |  1 +
+ openwrt/usteer/files/etc/config/usteer |  8 ++++++++
+ openwrt/usteer/files/etc/init.d/usteer |  1 +
+ remote.c                               | 15 +++++++++++++++
+ ubus.c                                 |  1 +
+ usteer.h                               |  1 +
+ 6 files changed, 27 insertions(+)
+
+--- a/main.c
++++ b/main.c
+@@ -97,6 +97,7 @@ void usteer_init_defaults(void)
+ 	config.initial_connect_delay = 0;
+ 	config.remote_node_timeout = 10;
+ 	config.remote_compression = 0; /* COMPRESS_NONE */
++	config.remote_chunking = false;
+ 	config.aggressiveness = 3;
+ 	config.reassociation_delay = 30;
+ 
+--- a/openwrt/usteer/files/etc/config/usteer
++++ b/openwrt/usteer/files/etc/config/usteer
+@@ -67,6 +67,14 @@ config usteer
+ 	# so only enable this once every AP understands it.
+ 	#option remote_compression 'none'
+ 
++	# Split state updates into MTU-safe datagrams (0/1).
++	# Removes IP fragmentation of the broadcast, but each chunk repeats the
++	# host and node metadata, so a network whose updates are large enough to
++	# split may end up sending MORE bytes than fragmentation cost.
++	# Measure before enabling: only worth it when fragments are a real
++	# problem (clients with reassembly timeouts, APs on a lossy uplink).
++	#option remote_chunking 0
++
+ 	# Allow rejecting assoc requests for steering purposes (0/1)
+ 	#option assoc_steering 0
+ 
+--- a/openwrt/usteer/files/etc/init.d/usteer
++++ b/openwrt/usteer/files/etc/init.d/usteer
+@@ -71,6 +71,7 @@ uci_usteer() {
+ 	uci_option_to_json_bool "$cfg" assoc_steering
+ 	uci_option_to_json_string "$cfg" node_up_script
+ 	uci_option_to_json_string "$cfg" remote_compression
++	uci_option_to_json_bool "$cfg" remote_chunking
+ 	uci_option_to_json_string_array "$cfg" ssid_list
+ 	uci_option_to_json_string_array "$cfg" aggressiveness_mac_list
+ 	uci_option_to_json_string_array "$cfg" event_log_types
+--- a/remote.c
++++ b/remote.c
+@@ -675,6 +675,21 @@ static void interface_send_msg(struct in
+ 		}
+ 	}
+ 
++	/*
++	 * Splitting bounds the update to MTU-safe datagrams, which removes IP
++	 * fragmentation. It is off by default: the splitter repeats the host and
++	 * node metadata in every chunk, so a network whose updates are large
++	 * enough to split pays more bytes than fragmentation ever cost. Enable
++	 * it on networks that actually suffer from fragmented broadcasts.
++	 */
++	if (!config.remote_chunking) {
++		ret = interface_emit_msg(data, iface);
++		if (ret)
++			MSG(FATAL, "Cannot send remote update on %s: %s\n",
++			    interface_name(iface), strerror(-ret));
++		return;
++	}
++
+ 	ret = usteer_message_send(data, limit, interface_emit_msg,
+ 				  config.remote_compression != COMPRESS_NONE ?
+ 					  interface_wire_size : NULL,
+--- a/ubus.c
++++ b/ubus.c
+@@ -190,6 +190,7 @@ struct cfg_item {
+ 	_cfg(ARRAY_CB, interfaces), \
+ 	_cfg(STRING_CB, node_up_script), \
+ 	_cfg(STRING_CB, remote_compression), \
++	_cfg(BOOL, remote_chunking), \
+ 	_cfg(ARRAY_CB, event_log_types), \
+ 	_cfg(ARRAY_CB, ssid_list)
+ 
+--- a/usteer.h
++++ b/usteer.h
+@@ -179,6 +179,7 @@ struct usteer_config {
+ 	uint32_t remote_update_interval;
+ 	uint32_t remote_node_timeout;
+ 	uint8_t remote_compression;
++	bool remote_chunking;
+ 
+ 	uint32_t aggressiveness;
+ 	struct blob_attr *aggressiveness_mac_list;
