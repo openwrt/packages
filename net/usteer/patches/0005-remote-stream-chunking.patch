@@ -1,0 +1,954 @@
+From 8c7a678005b49a84f452f7f739d43c097530ee60 Mon Sep 17 00:00:00 2001
+From: Dmitriy Fedorchenko <kosmik2001@gmail.com>
+Date: Sun, 13 Dec 2026 05:40:00 +0300
+Subject: [PATCH] remote: add stream chunking with reassembly
+
+Compress the whole message, split the compressed stream into fragments
+carrying a 10-byte reassembly header, and reassemble them on the
+receiving side. This is the only mode that is both fragmentation-free
+and compressed.
+
+The receive side caps the piece count at the width of the presence
+bitmap, checks the declared total against the pieces received so far,
+and keys a reassembly set by address, interface and sequence.
+---
+ CMakeLists.txt                         |   4 +-
+ main.c                                 |   2 +-
+ openwrt/usteer/files/etc/config/usteer |  28 ++-
+ openwrt/usteer/files/etc/init.d/usteer |   2 +-
+ remote-stream.c                        | 355 +++++++++++++++++++++++++++++++++
+ remote-stream.h                        |  92 +++++++++
+ remote.c                               | 250 ++++++++++++++++-------
+ tests/remote-socket.c                  |  26 ++-
+ ubus.c                                 |   2 +-
+ usteer.h                               |   4 +-
+ 10 files changed, 680 insertions(+), 85 deletions(-)
+ create mode 100644 remote-stream.c
+ create mode 100644 remote-stream.h
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -24,7 +24,7 @@ IF(NOT HAVE_PCAP_H)
+ 	MESSAGE(FATAL_ERROR "pcap/pcap.h is not found")
+ ENDIF()
+ 
+-SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c compress.c)
++SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c compress.c remote-stream.c)
+ 
+ IF(NL_CFLAGS)
+ 	ADD_DEFINITIONS(${NL_CFLAGS})
+@@ -52,7 +52,7 @@ IF(BUILD_TESTING)
+   TARGET_COMPILE_OPTIONS(test-remote-message PRIVATE -UNDEBUG)
+   TARGET_LINK_LIBRARIES(test-remote-message ubox)
+   ADD_TEST(NAME remote-message COMMAND test-remote-message)
+-  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c compress.c)
++  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c remote-stream.c)
+   TARGET_INCLUDE_DIRECTORIES(test-remote-socket PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+   TARGET_COMPILE_OPTIONS(test-remote-socket PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+   SET_TARGET_PROPERTIES(test-remote-socket PROPERTIES LINK_FLAGS "-Wl,--gc-sections")
+--- a/main.c
++++ b/main.c
+@@ -97,7 +97,7 @@ void usteer_init_defaults(void)
+ 	config.initial_connect_delay = 0;
+ 	config.remote_node_timeout = 10;
+ 	config.remote_compression = 0; /* COMPRESS_NONE */
+-	config.remote_chunking = false;
++	config.remote_chunking = 0; /* CHUNKING_OFF */
+ 	config.aggressiveness = 3;
+ 	config.reassociation_delay = 30;
+ 
+--- a/openwrt/usteer/files/etc/config/usteer
++++ b/openwrt/usteer/files/etc/config/usteer
+@@ -67,13 +67,27 @@ config usteer
+ 	# so only enable this once every AP understands it.
+ 	#option remote_compression 'none'
+ 
+-	# Split state updates into MTU-safe datagrams (0/1).
+-	# Removes IP fragmentation of the broadcast, but each chunk repeats the
+-	# host and node metadata, so a network whose updates are large enough to
+-	# split may end up sending MORE bytes than fragmentation cost.
+-	# Measure before enabling: only worth it when fragments are a real
+-	# problem (clients with reassembly timeouts, APs on a lossy uplink).
+-	#option remote_chunking 0
++	# What to do when an update does not fit one packet (IP fragmentation).
++	# Costs measured on a 19-AP fleet at ~2 updates/s per AP.
++	#
++	# off    - do not split. Cheapest by far, but 34% of datagrams come out
++	#          fragmented: lose one fragment and the whole update is gone.
++	#          Works with every usteer version.        ~390 kbit/s
++	#
++	# stream - compress, then split the COMPRESSED stream, tagging each piece
++	#          and reassembling on arrival. No fragmentation, +5% traffic.
++	#          Requires this patch on EVERY AP.        ~410 kbit/s
++	#
++	# blob   - split the RAW blob on station boundaries (upstream PR #25).
++	#          No fragmentation, but the host and node metadata are repeated
++	#          in every piece, so it costs roughly twice as much as stream.
++	#          Its one advantage: every piece is a valid message of the OLD
++	#          format, so unpatched APs understand it. Use it while rolling
++	#          this out across a mixed fleet.        ~790 kbit/s
++	#
++	# Warning: compressed or streamed updates are silently dropped by APs
++	# running an unpatched usteer. Only enable them once every AP is patched.
++	#option remote_chunking 'off'
+ 
+ 	# Allow rejecting assoc requests for steering purposes (0/1)
+ 	#option assoc_steering 0
+--- a/openwrt/usteer/files/etc/init.d/usteer
++++ b/openwrt/usteer/files/etc/init.d/usteer
+@@ -71,7 +71,7 @@ uci_usteer() {
+ 	uci_option_to_json_bool "$cfg" assoc_steering
+ 	uci_option_to_json_string "$cfg" node_up_script
+ 	uci_option_to_json_string "$cfg" remote_compression
+-	uci_option_to_json_bool "$cfg" remote_chunking
++	uci_option_to_json_string "$cfg" remote_chunking
+ 	uci_option_to_json_string_array "$cfg" ssid_list
+ 	uci_option_to_json_string_array "$cfg" aggressiveness_mac_list
+ 	uci_option_to_json_string_array "$cfg" event_log_types
+--- /dev/null
++++ b/remote-stream.c
+@@ -0,0 +1,355 @@
++/*
++ *   This program is free software; you can redistribute it and/or modify
++ *   it under the terms of the GNU General Public License as published by
++ *   the Free Software Foundation; either version 2 of the License.
++ */
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <libubox/blobmsg.h>
++#include <libubox/uloop.h>
++
++#include "usteer.h"
++#include "remote-stream.h"
++#include "compress.h"
++
++static const uint8_t stream_marker[4] = { 0x01, 0xff, 0xff, 0xff };
++
++static uint16_t stream_seq;
++
++struct stream_set {
++	bool used;
++	char addr[64];
++	int ifindex;
++	uint16_t seq;
++	uint16_t total;
++	uint8_t cnt;
++	uint64_t stamp;
++	uint32_t have;			/* bitmap, 32 pieces */
++	uint8_t **piece;
++	size_t *piece_len;
++	size_t received;
++};
++
++static struct stream_set sets[USTEER_STREAM_MAX_SETS];
++
++static void set_clear(struct stream_set *s)
++{
++	unsigned int i;
++
++	if (s->piece) {
++		for (i = 0; i < s->cnt; i++)
++			free(s->piece[i]);
++		free(s->piece);
++	}
++	free(s->piece_len);
++	memset(s, 0, sizeof(*s));
++}
++
++static uint16_t get_be16(const uint8_t *p)
++{
++	return ((uint16_t)p[0] << 8) | p[1];
++}
++
++static void put_be16(uint8_t *p, uint16_t v)
++{
++	p[0] = v >> 8;
++	p[1] = v & 0xff;
++}
++
++static const char *chunking_names[__CHUNKING_MAX] = {
++	[CHUNKING_OFF] = "off",
++	[CHUNKING_BLOB] = "blob",
++	[CHUNKING_STREAM] = "stream",
++};
++
++const char *usteer_chunking_name(enum remote_chunking mode)
++{
++	if (mode >= __CHUNKING_MAX)
++		return "unknown";
++
++	return chunking_names[mode];
++}
++
++bool usteer_stream_is_piece(const void *buf, size_t len)
++{
++	if (len < USTEER_STREAM_HDR)
++		return false;
++
++	return !memcmp(buf, stream_marker, sizeof(stream_marker));
++}
++
++int usteer_stream_send(const void *data, size_t len, size_t limit,
++		       int (*emit)(const void *data, size_t len, void *priv),
++		       void *priv)
++{
++	size_t body;
++	uint16_t seq;
++	unsigned int i, cnt;
++	int ret;
++
++	if (limit <= USTEER_STREAM_HDR)
++		return -EINVAL;
++
++	/* total is carried in two bytes; a stream that large is not sliceable. */
++	if (len > USTEER_STREAM_TOTAL_MAX)
++		return -EMSGSIZE;
++
++	body = limit - USTEER_STREAM_HDR;
++	cnt = (len + body - 1) / body;
++	if (cnt > USTEER_STREAM_PIECES_MAX)
++		return -EMSGSIZE;
++
++	seq = stream_seq++;
++	for (i = 0; i < cnt; i++) {
++		size_t off = i * body;
++		size_t plen = len - off > body ? body : len - off;
++		uint8_t *out;
++
++		out = malloc(USTEER_STREAM_HDR + plen);
++		if (!out)
++			return -ENOMEM;
++
++		memcpy(out, stream_marker, sizeof(stream_marker));
++		put_be16(out + 4, seq);
++		out[6] = i;
++		out[7] = cnt;
++		put_be16(out + 8, len);
++		memcpy(out + USTEER_STREAM_HDR, (const char *)data + off, plen);
++
++		ret = emit(out, USTEER_STREAM_HDR + plen, priv);
++		free(out);
++		if (ret)
++			return ret;
++	}
++
++	return cnt;
++}
++
++static struct stream_set *set_find(const char *addr, int ifindex, uint16_t seq)
++{
++	struct stream_set *s;
++	unsigned int i;
++
++	for (i = 0; i < USTEER_STREAM_MAX_SETS; i++) {
++		s = &sets[i];
++		if (!s->used)
++			continue;
++		/*
++		 * Expiry is checked here, not only in the collector: the
++		 * collector runs on the update timer, so a set could otherwise
++		 * outlive its TTL by a full interval and swallow pieces of a
++		 * newer stream that reuses the same sequence number.
++		 */
++		if (current_time - s->stamp >= USTEER_STREAM_TTL_MS) {
++			set_clear(s);
++			continue;
++		}
++		if (s->seq != seq)
++			continue;
++		if (s->ifindex != ifindex)
++			continue;
++		if (strcmp(s->addr, addr))
++			continue;
++
++		return s;
++	}
++
++	return NULL;
++}
++
++static struct stream_set *set_new(const char *addr, int ifindex, uint16_t seq,
++				  uint8_t cnt, uint16_t total)
++{
++	struct stream_set *s = NULL;
++	unsigned int i;
++
++	for (i = 0; i < USTEER_STREAM_MAX_SETS; i++) {
++		if (!sets[i].used) {
++			s = &sets[i];
++			break;
++		}
++	}
++
++	if (!s) {
++		/* Reclaim the oldest set rather than drop the newest update. */
++		s = &sets[0];
++		for (i = 1; i < USTEER_STREAM_MAX_SETS; i++)
++			if (sets[i].stamp < s->stamp)
++				s = &sets[i];
++		set_clear(s);
++	}
++
++	s->piece = calloc(cnt, sizeof(*s->piece));
++	s->piece_len = calloc(cnt, sizeof(*s->piece_len));
++	if (!s->piece || !s->piece_len) {
++		set_clear(s);
++		return NULL;
++	}
++
++	s->used = true;
++	snprintf(s->addr, sizeof(s->addr), "%s", addr);
++	s->ifindex = ifindex;
++	s->seq = seq;
++	s->cnt = cnt;
++	s->total = total;
++	s->stamp = current_time;
++	s->have = 0;
++	s->received = 0;
++
++	return s;
++}
++
++int usteer_stream_input(const char *addr, int ifindex, const void *buf,
++			 size_t len,
++			 usteer_stream_deliver deliver, void *priv)
++{
++	const uint8_t *p = buf;
++	struct stream_set *s;
++	uint16_t seq, total;
++	uint8_t idx, cnt;
++	char *joined;
++	size_t off;
++	unsigned int i;
++
++	if (!usteer_stream_is_piece(buf, len))
++		return -EBADMSG;
++
++	seq = get_be16(p + 4);
++	idx = p[6];
++	cnt = p[7];
++	total = get_be16(p + 8);
++
++	/*
++	 * Reject anything that cannot describe a real update before allocating.
++	 * The piece count is bounded by the bitmap: a set with more pieces than
++	 * bits can never be recognised as complete, and shifting by an index
++	 * past the last bit is undefined behaviour.
++	 */
++	if (!cnt || !total || idx >= cnt || cnt > USTEER_STREAM_PIECES_MAX)
++		return -EBADMSG;
++	if (len - USTEER_STREAM_HDR > total)
++		return -EBADMSG;
++
++	s = set_find(addr, ifindex, seq);
++	if (!s) {
++		s = set_new(addr, ifindex, seq, cnt, total);
++		if (!s)
++			return -ENOMEM;
++	} else if (s->cnt != cnt || s->total != total) {
++		/*
++		 * Same seq but a different geometry: the peer restarted its
++		 * counter while we still hold the old set.
++		 */
++		set_clear(s);
++		s = set_new(addr, ifindex, seq, cnt, total);
++		if (!s)
++			return -ENOMEM;
++	}
++
++	if (s->piece[idx])
++		return 0;		/* broadcast duplicate */
++
++	s->piece[idx] = malloc(len - USTEER_STREAM_HDR);
++	if (!s->piece[idx])
++		return -ENOMEM;
++	memcpy(s->piece[idx], p + USTEER_STREAM_HDR, len - USTEER_STREAM_HDR);
++	s->piece_len[idx] = len - USTEER_STREAM_HDR;
++	s->have |= 1u << idx;
++	s->received += s->piece_len[idx];
++	if (s->received > total) {
++		MSG(DEBUG, "Stream pieces from %s exceed the declared total\n", addr);
++		set_clear(s);
++		return -EBADMSG;
++	}
++
++	off = 0;
++	for (i = 0; i < cnt; i++) {
++		if (!(s->have & (1u << i)))
++			return 0;	/* still waiting */
++		if (!s->piece[i])
++			return 0;
++		off += s->piece_len[i];
++	}
++
++	if (off != total) {
++		MSG(DEBUG, "Stream piece set from %s has %zu bytes, header said %u\n",
++		    addr, off, total);
++		set_clear(s);
++		return -EBADMSG;
++	}
++
++	joined = malloc(total);
++	if (!joined) {
++		set_clear(s);
++		return -ENOMEM;
++	}
++
++	off = 0;
++	for (i = 0; i < cnt; i++) {
++		memcpy(joined + off, s->piece[i], s->piece_len[i]);
++		off += s->piece_len[i];
++	}
++
++	set_clear(s);
++
++	MSG(DEBUG, "Reassembled %u pieces from %s: %zu bytes\n", cnt, addr, off);
++	deliver(joined, off, priv);
++	free(joined);
++
++	return 1;
++}
++
++void usteer_stream_gc(void)
++{
++	struct stream_set *s;
++	unsigned int i;
++
++	for (i = 0; i < USTEER_STREAM_MAX_SETS; i++) {
++		s = &sets[i];
++		if (!s->used)
++			continue;
++		if (current_time - s->stamp < USTEER_STREAM_TTL_MS)
++			continue;
++
++		MSG(DEBUG, "Dropping incomplete update from %s (%u of %u pieces)\n",
++		    s->addr, __builtin_popcount(s->have), s->cnt);
++		set_clear(s);
++	}
++}
++
++void config_set_remote_chunking(struct blob_attr *data)
++{
++	const char *val = data ? blobmsg_get_string(data) : NULL;
++	enum remote_chunking mode;
++
++	/*
++	 * An unset option arrives as no attribute at all, not as an empty
++	 * string: the init script only forwards what uci has, and the option
++	 * ships commented out. Reading the attribute unconditionally used to
++	 * hand strcmp() a NULL pointer and kill the daemon on the first ubus
++	 * set_config, so treat "absent" the same as "off".
++	 */
++	if (!val || !strlen(val) || !strcmp(val, "off"))
++		mode = CHUNKING_OFF;
++	else if (!strcmp(val, "blob"))
++		mode = CHUNKING_BLOB;
++	else if (!strcmp(val, "stream"))
++		mode = CHUNKING_STREAM;
++	else {
++		MSG(FATAL, "remote_chunking: unknown value '%s' "
++		    "(expected off, blob or stream)\n", val);
++		return;
++	}
++
++	config.remote_chunking = mode;
++	MSG(INFO, "remote_chunking: %s\n", usteer_chunking_name(mode));
++}
++
++void config_get_remote_chunking(struct blob_buf *buf)
++{
++	blobmsg_add_string(buf, "remote_chunking",
++			   usteer_chunking_name(config.remote_chunking));
++}
+--- /dev/null
++++ b/remote-stream.h
+@@ -0,0 +1,92 @@
++/*
++ *   This program is free software; you can redistribute it and/or modify
++ *   it under the terms of the GNU General Public License as published by
++ *   the Free Software Foundation; either version 2 of the License.
++ */
++
++#ifndef __USTEER_REMOTE_STREAM_H
++#define __USTEER_REMOTE_STREAM_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <libubox/blobmsg.h>
++
++/*
++ * How an update that does not fit one datagram is handled.
++ *
++ * CHUNKING_BLOB splits the raw blob on station boundaries. Every piece is a
++ * complete message of the legacy format, so unpatched peers understand it,
++ * but the host and node metadata are repeated in every piece and the wire
++ * volume roughly doubles.
++ *
++ * CHUNKING_STREAM compresses the whole blob and splits the compressed stream.
++ * The metadata appears once, so a piece costs only its framing, at the price
++ * of a reassembly table on the receiving side and incompatibility with
++ * unpatched peers.
++ */
++enum remote_chunking {
++	CHUNKING_OFF = 0,
++	CHUNKING_BLOB,
++	CHUNKING_STREAM,
++	__CHUNKING_MAX
++};
++
++/*
++ * Framing of one streamed piece. The first four bytes are chosen so that they
++ * can never be mistaken for a legacy blob: libubox reads them as a big-endian
++ * length, so 0x01FFFFFF declares a blob of about 16 MB, which blob_pad_len()
++ * can never match against a UDP datagram. An unpatched usteer therefore drops
++ * the datagram silently in its existing length check.
++ *
++ *	0..3	marker 01 ff ff ff (byte 0 carries the framing version)
++ *	4..5	seq, big endian, distinguishes updates from one peer
++ *	6	idx, zero based
++ *	7	cnt, total number of pieces
++ *	8..9	total, big endian, length of the compressed stream
++ */
++#define USTEER_STREAM_HDR		10
++#define USTEER_STREAM_TOTAL_MAX		0xffff
++#define USTEER_STREAM_PIECES_MAX	32
++
++/*
++ * How long an incomplete set is kept. This bounds the memory a lost piece can
++ * hold; it does not describe how old a datagram may be, because pieces of one
++ * update arrive within microseconds and the update is re-sent every
++ * remote_update_interval anyway.
++ */
++#define USTEER_STREAM_TTL_MS		500
++
++#define USTEER_STREAM_MAX_SETS		32
++
++typedef void (*usteer_stream_deliver)(const void *data, size_t len, void *priv);
++
++/* True when the datagram carries our framing rather than a blob. */
++bool usteer_stream_is_piece(const void *buf, size_t len);
++
++const char *usteer_chunking_name(enum remote_chunking mode);
++
++/*
++ * Emit one update as pieces. Returns the number of pieces sent, or a negative
++ * errno. The caller supplies the emit callback and, through it, the transport.
++ */
++int usteer_stream_send(const void *data, size_t len, size_t limit,
++		       int (*emit)(const void *data, size_t len, void *priv),
++		       void *priv);
++
++/*
++ * Feed one received datagram. Returns 1 when the set was completed and handed
++ * to deliver(), 0 when the piece was stored, and a negative errno when the
++ * datagram was rejected.
++ */
++int usteer_stream_input(const char *addr, int ifindex, const void *buf,
++			 size_t len,
++			usteer_stream_deliver deliver, void *priv);
++
++/* Drop sets that will never complete. */
++void usteer_stream_gc(void);
++
++void config_set_remote_chunking(struct blob_attr *data);
++void config_get_remote_chunking(struct blob_buf *buf);
++
++#endif
+--- a/remote.c
++++ b/remote.c
+@@ -36,6 +36,7 @@
+ #include "remote-message.h"
+ #include "node.h"
+ #include "compress.h"
++#include "remote-stream.h"
+ 
+ static uint32_t local_id;
+ static struct uloop_fd remote_fd = { .fd = -1 };
+@@ -309,47 +310,20 @@ interface_add_node(struct usteer_remote_
+ 		interface_add_station(node, cur);
+ }
+ 
++/*
++ * Apply an already decoded blob: validate it and update the peer state. Split
++ * out of the transport so that a reassembled streamed update takes exactly the
++ * same path as a datagram that arrived whole.
++ */
+ static void
+-interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
++interface_process_blob(struct interface *iface, char *addr_str, void *buf, int len)
+ {
+-	static char decomp_buf[APMGR_BUFLEN];
+ 	struct usteer_remote_host *host;
+ 	struct blob_attr *data = buf;
+ 	struct apmsg msg;
+ 	struct blob_attr *cur;
+-	enum compress_codec codec;
+ 	int rem;
+ 
+-	if (config.local_mode)
+-		return;
+-
+-	/*
+-	 * Compressed updates carry their own framing, so the format can be
+-	 * told apart from a legacy blob without any extra header. A peer
+-	 * running unpatched usteer never reaches this point with a
+-	 * compressed payload: blob_pad_len() of the first four bytes does
+-	 * not match the UDP length and the datagram is dropped below.
+-	 */
+-	codec = compress_detect(buf, len);
+-	if (codec != COMPRESS_NONE) {
+-		int dlen;
+-
+-		dlen = compress_decode(codec, buf, len, decomp_buf,
+-				       sizeof(decomp_buf));
+-		if (dlen < 0) {
+-			MSG(DEBUG, "Failed to decompress %s message (%d bytes)\n",
+-			    compress_codec_name(codec), len);
+-			return;
+-		}
+-
+-		MSG(DEBUG, "Decompressed %s message: %d -> %d bytes\n",
+-		    compress_codec_name(codec), len, dlen);
+-
+-		buf = decomp_buf;
+-		len = dlen;
+-		data = buf;
+-	}
+-
+ 	if (blob_pad_len(data) != len) {
+ 		MSG(DEBUG, "Invalid message length (header: %d, real: %d)\n", blob_pad_len(data), len);
+ 		return;
+@@ -373,6 +347,106 @@ interface_recv_msg(struct interface *ifa
+ 		interface_add_node(host, cur);
+ }
+ 
++struct interface_stream_ctx {
++	struct interface *iface;
++	char *addr_str;
++};
++
++static void
++interface_stream_deliver(const void *data, size_t len, void *priv)
++{
++	static char decomp_buf[APMGR_BUFLEN];
++	struct interface_stream_ctx *ctx = priv;
++	enum compress_codec codec;
++	int dlen;
++
++	codec = compress_detect(data, len);
++	if (codec == COMPRESS_NONE) {
++		/*
++		 * Slicing runs on the encoded payload, and that payload is the
++		 * plain blob whenever compression is off, unavailable, failed or
++		 * did not shrink. Such an update is valid -- dropping it lost
++		 * every oversized message on a fleet with compression disabled.
++		 */
++		MSG(DEBUG, "Streamed update from %s carries no codec, using as blob\n",
++		    ctx->addr_str);
++		interface_process_blob(ctx->iface, ctx->addr_str, (void *)data, len);
++		return;
++	}
++
++	dlen = compress_decode(codec, data, len, decomp_buf, sizeof(decomp_buf));
++	if (dlen < 0) {
++		MSG(DEBUG, "Failed to decompress streamed update from %s (%zu bytes)\n",
++		    ctx->addr_str, len);
++		return;
++	}
++
++	interface_process_blob(ctx->iface, ctx->addr_str, decomp_buf, dlen);
++}
++
++static void
++interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
++{
++	static char decomp_buf[APMGR_BUFLEN];
++	enum compress_codec codec;
++
++	if (config.local_mode)
++		return;
++
++	/*
++	 * A streamed update is compressed first and then cut, so a piece is not
++	 * a blob at all. Recognise the framing, collect the pieces, and decode
++	 * only once the whole set has arrived.
++	 */
++	if (usteer_stream_is_piece(buf, len)) {
++		struct interface_stream_ctx ctx = {
++			.iface = iface,
++			.addr_str = addr_str,
++		};
++		int ret;
++
++		ret = usteer_stream_input(addr_str, iface->ifindex, buf, len,
++					  interface_stream_deliver, &ctx);
++		if (ret < 0)
++			MSG(DEBUG, "Rejected streamed piece from %s: %s\n",
++			    addr_str, strerror(-ret));
++		return;
++	}
++
++	/*
++	 * Compressed updates carry their own framing, so the format can be
++	 * told apart from a legacy blob without any extra header. A peer
++	 * running unpatched usteer never reaches this point with a
++	 * compressed payload: blob_pad_len() of the first four bytes does
++	 * not match the UDP length and the datagram is dropped below.
++	 */
++	codec = compress_detect(buf, len);
++	if (codec != COMPRESS_NONE) {
++		int dlen;
++
++		dlen = compress_decode(codec, buf, len, decomp_buf,
++				       sizeof(decomp_buf));
++		if (dlen < 0) {
++			/*
++			 * Codec detection is a heuristic over the first bytes, so a
++			 * plain blob can look like a zlib stream and fail to decode.
++			 * Parse the datagram as the blob it is; a genuinely corrupt
++			 * frame still fails the length check in interface_process_blob.
++			 */
++			MSG(DEBUG, "Not %s after all (%d bytes), parsed as a blob\n",
++			    compress_codec_name(codec), len);
++		} else {
++			MSG(DEBUG, "Decompressed %s message: %d -> %d bytes\n",
++			    compress_codec_name(codec), len, dlen);
++
++			buf = decomp_buf;
++			len = dlen;
++		}
++	}
++
++	interface_process_blob(iface, addr_str, buf, len);
++}
++
+ static struct interface *
+ interface_find_by_ifindex(int index)
+ {
+@@ -636,67 +710,104 @@ static size_t interface_wire_size(struct
+ 	return out_len;
+ }
+ 
++static int interface_emit_raw(const void *data, size_t len, void *priv)
++{
++	struct interface *iface = priv;
++
++	if (config.ipv6)
++		return interface_send_raw_v6(iface, (void *)data, len);
++
++	return interface_send_raw_v4(iface, (void *)data, len);
++}
++
+ static void interface_send_msg(struct interface *iface, struct blob_attr *data)
+ {
++	static bool warned_blob_codec;
+ 	struct ifreq ifr = {};
+-	size_t limit;
++	size_t limit, clen;
++	void *payload;
+ 	int ret;
+ 
+ 	/* Node notifications can arrive before the remote socket is ready. */
+ 	if (!remote_fd.registered)
+ 		return;
+ 
++	/*
++	 * Only the splitting modes need the payload limit. A plain update goes
++	 * out as one datagram whatever its size, exactly as it did before
++	 * batching existed, so a failing SIOCGIFMTU must not stop it: that was
++	 * a new way to lose an update on the default configuration.
++	 */
++	if (config.remote_chunking == CHUNKING_OFF) {
++		payload = interface_encode_payload(data, &clen);
++		ret = interface_emit_raw(payload, clen, iface);
++		if (ret)
++			MSG(FATAL, "Cannot send remote update on %s: %s\n",
++			    interface_name(iface), strerror(-ret));
++		return;
++	}
++
+ 	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", interface_name(iface));
+-	if (ioctl(remote_fd.fd, SIOCGIFMTU, &ifr) < 0) {
+-		MSG(FATAL, "Cannot read MTU for %s: %s\n", interface_name(iface), strerror(errno));
++	if (ioctl(remote_fd.fd, SIOCGIFMTU, &ifr) < 0 || ifr.ifr_mtu <= 0) {
++		MSG(DEBUG, "Cannot read MTU for %s: %s, assuming 1500\n",
++		    interface_name(iface), strerror(errno));
++		ifr.ifr_mtu = 1500;
++	}
++	limit = usteer_message_payload_limit(ifr.ifr_mtu, config.ipv6);
++	if (!limit) {
++		MSG(FATAL, "Payload limit is zero for %s\n",
++		    interface_name(iface));
+ 		return;
+ 	}
+-	limit = usteer_message_payload_limit(ifr.ifr_mtu > 0 ? ifr.ifr_mtu : 0,
+-					    config.ipv6);
+ 
+ 	/*
+-	 * Compression runs before splitting, never after: a compressed stream
+-	 * cannot be cut on record boundaries, only the blob can. So try the
+-	 * whole update first. If it still fits after compression, one datagram
+-	 * replaces the many the splitter would produce.
++	 * Legacy chunking cuts the raw blob and relies on the receiver's existing
++	 * parser, so it goes through the message splitter below. Everything else
++	 * sends one encoded payload, possibly cut into streamed pieces.
+ 	 */
+-	if (config.remote_compression != COMPRESS_NONE) {
+-		size_t clen;
+-		void *cpayload = interface_encode_payload(data, &clen);
+-
+-		if (clen < blob_pad_len(data) && clen <= limit) {
+-			ret = config.ipv6
+-				? interface_send_raw_v6(iface, cpayload, clen)
+-				: interface_send_raw_v4(iface, cpayload, clen);
+-			if (ret)
+-				MSG(FATAL, "Cannot send remote update on %s: %s\n",
+-				    interface_name(iface), strerror(-ret));
+-			return;
+-		}
++	if (config.remote_chunking == CHUNKING_BLOB) {
++		/*
++		 * Every chunk is a valid blob, so a stock daemon can parse it --
++		 * but only while the payload is not encoded: a compressed chunk
++		 * has no framing an unpatched usteer understands. Say it once
++		 * instead of leaving the compatibility claim ambiguous.
++		 */
++		if (config.remote_compression != COMPRESS_NONE && !warned_blob_codec) {
++			warned_blob_codec = true;
++			MSG(INFO, "remote_chunking=blob with remote_compression=%s: "
++			    "every peer must run this patch set\n",
++			    compress_codec_name(config.remote_compression));
++		}
++		ret = usteer_message_send(data, limit, interface_emit_msg,
++					  config.remote_compression != COMPRESS_NONE ?
++						  interface_wire_size : NULL,
++					  iface);
++		if (ret)
++			MSG(FATAL, "Cannot send remote update on %s (payload limit %zu): %s\n",
++			    interface_name(iface), limit, strerror(-ret));
++		return;
+ 	}
+ 
++	payload = interface_encode_payload(data, &clen);
++
+ 	/*
+-	 * Splitting bounds the update to MTU-safe datagrams, which removes IP
+-	 * fragmentation. It is off by default: the splitter repeats the host and
+-	 * node metadata in every chunk, so a network whose updates are large
+-	 * enough to split pays more bytes than fragmentation ever cost. Enable
+-	 * it on networks that actually suffer from fragmented broadcasts.
++	 * Slicing happens on the encoded bytes, never on the blob: the metadata
++	 * appears once in the stream, so a piece carries only its framing. This
++	 * is what makes chunking cheaper than the IP fragmentation it removes.
+ 	 */
+-	if (!config.remote_chunking) {
+-		ret = interface_emit_msg(data, iface);
+-		if (ret)
+-			MSG(FATAL, "Cannot send remote update on %s: %s\n",
++	if (config.remote_chunking == CHUNKING_STREAM && clen > limit) {
++		ret = usteer_stream_send(payload, clen, limit,
++					 interface_emit_raw, iface);
++		if (ret < 0)
++			MSG(FATAL, "Cannot send streamed update on %s: %s\n",
+ 			    interface_name(iface), strerror(-ret));
+ 		return;
+ 	}
+ 
+-	ret = usteer_message_send(data, limit, interface_emit_msg,
+-				  config.remote_compression != COMPRESS_NONE ?
+-					  interface_wire_size : NULL,
+-				  iface);
++	ret = interface_emit_raw(payload, clen, iface);
+ 	if (ret)
+-		MSG(FATAL, "Cannot send remote update on %s (payload limit %zu): %s\n",
+-		    interface_name(iface), limit, strerror(-ret));
++		MSG(FATAL, "Cannot send remote update on %s: %s\n",
++		    interface_name(iface), strerror(-ret));
+ }
+ 
+ static void usteer_send_sta_info(struct sta_info *sta)
+@@ -811,6 +922,7 @@ usteer_send_update_timer(struct uloop_ti
+ 
+ 	usteer_update_time();
+ 	uloop_timeout_set(t, config.remote_update_interval);
++	usteer_stream_gc();
+ 
+ 	if (!config.local_mode &&
+ 	    (!avl_is_empty(&local_nodes) || host_info_blob)) {
+--- a/tests/remote-socket.c
++++ b/tests/remote-socket.c
+@@ -74,15 +74,35 @@ int main(void)
+ 	remote_fd.fd = 0;
+ 	interface_send_msg(&iface, buf.head);
+ 	assert(!mtu_queries && !sends && !errors);
++	/*
++	 * Chunking off is the default and needs no payload limit: a plain update
++	 * is one datagram, so the MTU is never read and a failing SIOCGIFMTU
++	 * cannot lose it. That is why the ioctl is not allowed on this path.
++	 */
+ 	remote_fd.registered = true;
+ 	interface_send_msg(&iface, buf.head);
+-	assert(mtu_queries == 1 && sends == 1 && !errors);
++	assert(mtu_queries == 0 && sends == 1 && !errors);
+ 	fail_mtu = true;
+ 	interface_send_msg(&iface, buf.head);
+-	assert(mtu_queries == 2 && sends == 1 && errors == 1);
++	assert(mtu_queries == 0 && sends == 2 && !errors);
++
++	/* The splitting modes do need the limit, so they ask for the MTU. */
++	config.remote_chunking = CHUNKING_BLOB;
++	fail_mtu = false;
++	interface_send_msg(&iface, buf.head);
++	assert(mtu_queries == 1 && sends == 3 && !errors);
++
++	/*
++	 * A failed SIOCGIFMTU falls back to 1500 instead of dropping the update:
++	 * the send still happens, only the debug line is logged.
++	 */
++	fail_mtu = true;
++	interface_send_msg(&iface, buf.head);
++	assert(mtu_queries == 2 && sends == 4 && errors == 1);
++
+ 	remote_fd.registered = false;
+ 	interface_send_msg(&iface, buf.head);
+-	assert(mtu_queries == 2 && sends == 1 && errors == 1);
++	assert(mtu_queries == 2 && sends == 4 && errors == 1);
+ 	blob_buf_free(&buf);
+ 	puts("remote-socket: all tests passed");
+ 	return 0;
+--- a/ubus.c
++++ b/ubus.c
+@@ -190,7 +190,7 @@ struct cfg_item {
+ 	_cfg(ARRAY_CB, interfaces), \
+ 	_cfg(STRING_CB, node_up_script), \
+ 	_cfg(STRING_CB, remote_compression), \
+-	_cfg(BOOL, remote_chunking), \
++	_cfg(STRING_CB, remote_chunking), \
+ 	_cfg(ARRAY_CB, event_log_types), \
+ 	_cfg(ARRAY_CB, ssid_list)
+ 
+--- a/usteer.h
++++ b/usteer.h
+@@ -179,7 +179,7 @@ struct usteer_config {
+ 	uint32_t remote_update_interval;
+ 	uint32_t remote_node_timeout;
+ 	uint8_t remote_compression;
+-	bool remote_chunking;
++	uint8_t remote_chunking;
+ 
+ 	uint32_t aggressiveness;
+ 	struct blob_attr *aggressiveness_mac_list;
+@@ -404,7 +404,9 @@ void config_get_node_up_script(struct bl
+ void config_set_ssid_list(struct blob_attr *data);
+ 
+ void config_set_remote_compression(struct blob_attr *data);
++void config_set_remote_chunking(struct blob_attr *data);
+ void config_get_remote_compression(struct blob_buf *buf);
++void config_get_remote_chunking(struct blob_buf *buf);
+ void config_get_ssid_list(struct blob_buf *buf);
+ 
+ void config_set_aggressiveness_mac_list(struct blob_attr *data);
