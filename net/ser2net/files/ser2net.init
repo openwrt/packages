@@ -119,7 +119,7 @@ ser2net_led() {
 
 ser2net_proxy() {
 	local cfg="$1"
-	local enabled port protocol timeout device baudrate databits parity stopbits
+	local enabled host port protocol timeout device baudrate databits parity stopbits
 	local key boolval options custom_options
 	local echo_options=1
 
@@ -128,6 +128,7 @@ ser2net_proxy() {
 	config_get device "$cfg" device
 	[ -z "$device" ] && return 1
 
+	config_get host "$cfg" host
 	config_get port "$cfg" port
 	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
 
@@ -189,7 +190,7 @@ ser2net_proxy() {
 	config_list_foreach "$cfg" options list_cb_append custom_options
 
 	echo "connection: &$cfg"
-	echo "  accepter: $protocol,$port"
+	echo "  accepter: $protocol,${host:+$host,}$port"
 	echo "  timeout: $timeout"
 	[ "$enabled" -eq 0 ] && echo "  enable: off"
 	echo "  connector: serialdev,$device${baudrate:+,$baudrate${parity:+$parity$databits$stopbits}}${options:+,$options}${custom_options:+,$custom_options}"
