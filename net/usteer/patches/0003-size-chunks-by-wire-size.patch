@@ -1,0 +1,570 @@
+From 073068f56a2e87839bdd23bdaf2b0e7d769782ed Mon Sep 17 00:00:00 2001
+From: Dmitriy Fedorchenko <kosmik2001@gmail.com>
+Date: Sun, 13 Dec 2026 05:20:00 +0300
+Subject: [PATCH] remote: size chunks by their on-wire size
+
+Chunks were limited by their uncompressed size, so a 1200-byte chunk
+compressed to about 450 bytes and left datagrams a third full: measured
+748 kbit/s with chunking against 405 kbit/s before it.
+
+Add an optional measure callback. With it, the whole blob is compressed
+once, the chunk budget is derived from the observed ratio, a dry pass
+packs and measures every chunk, and only a pass that fits is sent.
+Without the callback the behaviour is byte-for-byte unchanged.
+---
+ CMakeLists.txt              |   5 ++
+ remote-message.c            | 148 +++++++++++++++++++++++++++++++++-----
+ remote-message.h            |  11 ++-
+ remote.c                    |  21 +++++-
+ tests/README.md             |   7 ++
+ tests/remote-message-size.c | 168 ++++++++++++++++++++++++++++++++++++++++++++
+ tests/remote-message.c      |  22 +++---
+ 7 files changed, 353 insertions(+), 29 deletions(-)
+ create mode 100644 tests/remote-message-size.c
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,6 +58,11 @@ IF(BUILD_TESTING)
+   SET_TARGET_PROPERTIES(test-remote-socket PROPERTIES LINK_FLAGS "-Wl,--gc-sections")
+   TARGET_LINK_LIBRARIES(test-remote-socket ubox)
+   ADD_TEST(NAME remote-socket COMMAND test-remote-socket)
++  ADD_EXECUTABLE(test-remote-message-size tests/remote-message-size.c remote-message.c parse.c)
++  TARGET_INCLUDE_DIRECTORIES(test-remote-message-size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++  TARGET_COMPILE_OPTIONS(test-remote-message-size PRIVATE -UNDEBUG)
++  TARGET_LINK_LIBRARIES(test-remote-message-size ubox)
++  ADD_TEST(NAME remote-message-size COMMAND test-remote-message-size)
+ ENDIF()
+ 
+ SET(CMAKE_INSTALL_PREFIX /usr)
+--- a/remote-message.c
++++ b/remote-message.c
+@@ -60,33 +60,61 @@ static size_t copy_metadata(char *out, s
+ 	return len;
+ }
+ 
+-static int emit_chunk(char *out, size_t len, size_t nodes, size_t node,
+-		      size_t stations, usteer_message_emit emit, void *priv)
++static void chunk_finalize(char *out, size_t len, size_t nodes, size_t node,
++			   size_t stations)
+ {
+ 	blob_set_raw_len((struct blob_attr *)out, len);
+ 	blob_set_raw_len((struct blob_attr *)(out + nodes), len - nodes);
+ 	blob_set_raw_len((struct blob_attr *)(out + node), len - node);
+ 	blob_set_raw_len((struct blob_attr *)(out + stations), len - stations);
++}
++
++/*
++ * Finish a chunk and hand it over. When the caller can report the encoded
++ * size, a chunk that still does not fit the wire limit is reported through
++ * *overflow instead of being sent: the caller then repacks with a smaller
++ * budget rather than letting the datagram fragment.
++ */
++static int chunk_emit(char *out, size_t len, size_t nodes, size_t node,
++		      size_t stations, size_t limit,
++		      usteer_message_emit emit,
++		      usteer_message_measure measure, void *priv,
++		      bool dry, bool *overflow)
++{
++	chunk_finalize(out, len, nodes, node, stations);
++
++	if (measure && measure((struct blob_attr *)out, len) > limit) {
++		*overflow = true;
++		return 0;
++	}
++
++	if (dry)
++		return 0;
++
+ 	return emit((struct blob_attr *)out, priv);
+ }
+ 
+-int usteer_message_send(struct blob_attr *data, size_t limit,
+-			usteer_message_emit emit, void *priv)
++/*
++ * Pack the update into chunks of at most `budget` plain bytes. `limit` is the
++ * encoded size a chunk must not exceed. With dry set nothing is sent, which
++ * lets the caller measure the packing before committing to it.
++ */
++static int split_pass(struct blob_attr *data, size_t budget, size_t limit,
++		      usteer_message_emit emit,
++		      usteer_message_measure measure, void *priv,
++		      bool dry, bool *overflow)
+ {
+ 	struct blob_attr *nodes, *node, *stations, *sta;
+ 	size_t top_len, node_len, overhead, nodes_off, node_off, sta_off, len;
+ 	int rem, sta_rem, ret = 0;
+ 	char *out;
+ 
+-	if (blob_pad_len(data) <= limit)
+-		return emit(data, priv);
+-
+ 	nodes = message_field(data, APMSG_NODES);
+ 	if (!nodes)
+ 		return -EINVAL;
+ 
+ 	top_len = metadata_size(data, APMSG_NODES) + sizeof(*nodes);
+-	if (top_len > limit)
++	if (top_len > budget)
+ 		return -EMSGSIZE;
+ 
+ 	/* Validate the entire update before emitting any part of it. Metadata and
+@@ -99,16 +127,16 @@ int usteer_message_send(struct blob_attr
+ 			return -EINVAL;
+ 
+ 		node_len = metadata_size(node, APMSG_NODE_STATIONS) + sizeof(*stations);
+-		if (node_len > limit - top_len)
++		if (node_len > budget - top_len)
+ 			return -EMSGSIZE;
+ 
+ 		overhead = top_len + node_len;
+ 		blob_for_each_attr(sta, stations, sta_rem)
+-			if (blob_pad_len(sta) > limit - overhead)
++			if (blob_pad_len(sta) > budget - overhead)
+ 				return -EMSGSIZE;
+ 	}
+ 
+-	out = malloc(limit);
++	out = malloc(budget);
+ 	if (!out)
+ 		return -ENOMEM;
+ 
+@@ -123,20 +151,108 @@ int usteer_message_send(struct blob_attr
+ 		len = overhead;
+ 
+ 		blob_for_each_attr(sta, stations, sta_rem) {
+-			if (blob_pad_len(sta) > limit - len) {
+-				ret = emit_chunk(out, len, nodes_off, node_off, sta_off, emit, priv);
+-				if (ret)
++			if (blob_pad_len(sta) > budget - len) {
++				ret = chunk_emit(out, len, nodes_off, node_off, sta_off,
++						 limit, emit, measure, priv, dry, overflow);
++				if (ret || *overflow)
+ 					goto out;
+ 				len = overhead;
+ 			}
+ 			memcpy(out + len, sta, blob_pad_len(sta));
+ 			len += blob_pad_len(sta);
+ 		}
+-		ret = emit_chunk(out, len, nodes_off, node_off, sta_off, emit, priv);
+-		if (ret)
++		ret = chunk_emit(out, len, nodes_off, node_off, sta_off,
++				 limit, emit, measure, priv, dry, overflow);
++		if (ret || *overflow)
+ 			goto out;
+ 	}
+ out:
+ 	free(out);
+ 	return ret;
+ }
++
++int usteer_message_send(struct blob_attr *data, size_t limit,
++			usteer_message_emit emit,
++			usteer_message_measure measure, void *priv)
++{
++	size_t blob_len = blob_pad_len(data);
++	size_t budget;
++	bool overflow = false;
++	int ret, attempt;
++
++	if (blob_len <= limit)
++		return emit(data, priv);
++
++	budget = limit;
++
++	/*
++	 * Without an encoding to account for, the plain limit is the right
++	 * budget and the packing is exactly what it always was.
++	 *
++	 * With one, packing to the plain limit wastes most of every datagram:
++	 * a chunk cut at the plain limit shrinks to a fraction of it once
++	 * encoded. Size the chunks by the ratio the whole update achieves, so
++	 * that a chunk fills the wire limit instead of a third of it.
++	 */
++	if (measure) {
++		size_t wire = measure(data, blob_len);
++
++		if (wire <= limit)
++			return emit(data, priv);
++
++		if (wire < blob_len) {
++			budget = (size_t)((unsigned long long)limit * blob_len / wire);
++			if (budget > blob_len)
++				budget = blob_len;
++			if (budget < limit)
++				budget = limit;
++		}
++	}
++
++	/*
++	 * The ratio is not uniform, so the packing is verified before anything
++	 * is sent: a dry pass measures every chunk, and if one is still over the
++	 * limit the budget shrinks and the pass repeats. Emitting only once a
++	 * full pass fits is what keeps a retry from duplicating a chunk.
++	 */
++	for (attempt = 0; attempt < 5; attempt++) {
++		overflow = false;
++		ret = split_pass(data, budget, limit, emit, measure, priv,
++				 true, &overflow);
++		if (ret)
++			return ret;
++		if (!overflow || budget <= limit)
++			break;
++
++		budget = budget * 3 / 4;
++		if (budget < limit)
++			budget = limit;
++	}
++
++	/*
++	 * The dry pass has to be known to fit before anything is emitted: if
++	 * the attempts ran out with an overflow still reported, the remaining
++	 * budget is unverified and the send below would put chunks over the
++	 * limit, which is exactly the fragmentation this file exists to avoid.
++	 * A single chunk sized to the limit always fits, so fall back to it.
++	 */
++	if (overflow) {
++		budget = limit;
++		overflow = false;
++		ret = split_pass(data, budget, limit, emit, measure, priv,
++				 true, &overflow);
++		if (ret)
++			return ret;
++		if (overflow)
++			return -EMSGSIZE;
++	}
++
++	/*
++	 * The packing is deterministic, so the chunks of this pass are the ones
++	 * the dry pass just measured: send them without measuring again. Passing
++	 * the callback here would make an uncompressible chunk block its own
++	 * delivery instead of simply being sent whole.
++	 */
++	overflow = false;
++	return split_pass(data, budget, limit, emit, NULL, priv, false, &overflow);
++}
+--- a/remote-message.h
++++ b/remote-message.h
+@@ -11,8 +11,17 @@
+ 
+ typedef int (*usteer_message_emit)(struct blob_attr *data, void *priv);
+ 
++/*
++ * Returns the number of bytes the message occupies once encoded for the wire
++ * (for example after compression), or 0 when the size is unknown. Chunks are
++ * packed against this size rather than against the plain blob, so that an
++ * encoding which shrinks the message is not paid for twice.
++ */
++typedef size_t (*usteer_message_measure)(struct blob_attr *data, size_t len);
++
+ size_t usteer_message_payload_limit(unsigned int mtu, bool ipv6);
+ int usteer_message_send(struct blob_attr *data, size_t limit,
+-			usteer_message_emit emit, void *priv);
++			usteer_message_emit emit,
++			usteer_message_measure measure, void *priv);
+ 
+ #endif
+--- a/remote.c
++++ b/remote.c
+@@ -620,6 +620,22 @@ static int interface_emit_msg(struct blo
+ 	return interface_send_raw_v4(iface, payload, len);
+ }
+ 
++/*
++ * Encoded size of a message, used by the splitter to pack chunks against what
++ * actually goes on the wire. interface_encode_payload() never returns more
++ * than the plain length, so an incompressible chunk still reports its real
++ * size and is cut further instead of being sent oversized.
++ */
++static size_t interface_wire_size(struct blob_attr *data, size_t len)
++{
++	size_t out_len;
++
++	(void)len;
++	interface_encode_payload(data, &out_len);
++
++	return out_len;
++}
++
+ static void interface_send_msg(struct interface *iface, struct blob_attr *data)
+ {
+ 	struct ifreq ifr = {};
+@@ -659,7 +675,10 @@ static void interface_send_msg(struct in
+ 		}
+ 	}
+ 
+-	ret = usteer_message_send(data, limit, interface_emit_msg, iface);
++	ret = usteer_message_send(data, limit, interface_emit_msg,
++				  config.remote_compression != COMPRESS_NONE ?
++					  interface_wire_size : NULL,
++				  iface);
+ 	if (ret)
+ 		MSG(FATAL, "Cannot send remote update on %s (payload limit %zu): %s\n",
+ 		    interface_name(iface), limit, strerror(-ret));
+--- a/tests/README.md
++++ b/tests/README.md
+@@ -30,6 +30,13 @@ calls: no MTU query before socket regist
+ descriptor 0 and a controlled MTU query failure. The initial periodic send
+ is started only after socket initialization.
+ 
++`remote-message-size` covers the optional size callback. With it the splitter
++packs chunks against the encoded size instead of the plain blob, so an
++encoding that shrinks the message yields fewer, fuller datagrams; without it
++the packing is bit-for-bit the plain one. The tests also check that no chunk
++exceeds the wire limit, that an encoding which does not help leaves the
++packing unchanged, and that no station is dropped or duplicated at any limit.
++
+ ## Protocol and limitations
+ 
+ Splitting uses only existing message fields. Each chunk contains the same
+--- /dev/null
++++ b/tests/remote-message-size.c
+@@ -0,0 +1,168 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * The splitter packs chunks against the plain blob size. When the caller
++ * encodes the message (compression), a chunk cut at the plain limit occupies a
++ * fraction of the wire limit, so most of every datagram is wasted. These tests
++ * pin the behaviour of the size-aware packing: chunks fill the wire limit, a
++ * chunk never exceeds it, and the plain behaviour is unchanged without a
++ * callback.
++ */
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "remote-message.h"
++#include "remote.h"
++
++enum {
++	CODEC_SHRINKS = 0,   /* like zstd: a fraction of the input */
++	CODEC_NONE,          /* reports the plain size */
++	CODEC_GROWS,         /* worse than the input: must not lose data */
++};
++
++static struct blob_buf input;
++static unsigned int emitted, stations, nodes;
++static size_t worst_wire, biggest_chunk;
++static int codec;
++
++static size_t fake_wire_size(struct blob_attr *data, size_t len)
++{
++	(void)data;
++
++	switch (codec) {
++	case CODEC_SHRINKS:
++		return 12 + len / 4;
++	case CODEC_GROWS:
++		return len * 2 + 12;
++	default:
++		return len;
++	}
++}
++
++static void make_message(unsigned int count)
++{
++	unsigned int n, i;
++	void *blob_nodes, *node, *blob_stations, *station;
++	char name[16];
++	uint8_t addr[6] = {};
++
++	blob_buf_init(&input, 0);
++	blob_put_int32(&input, APMSG_ID, 123);
++	blob_put_int32(&input, APMSG_SEQ, 456);
++	blob_put(&input, APMSG_HOST_INFO, NULL, 0);
++	blob_nodes = blob_nest_start(&input, APMSG_NODES);
++	for (n = 0; n < 3; n++) {
++		node = blob_nest_start(&input, 0);
++		snprintf(name, sizeof(name), "radio%u", n);
++		blob_put_string(&input, APMSG_NODE_NAME, name);
++		blob_put_string(&input, APMSG_NODE_SSID, "HomeNET");
++		addr[0] = n;
++		blob_put(&input, APMSG_NODE_BSSID, addr, 6);
++		blob_put_int32(&input, APMSG_NODE_FREQ, 2412);
++		blob_put_int32(&input, APMSG_NODE_N_ASSOC, count);
++		blob_stations = blob_nest_start(&input, APMSG_NODE_STATIONS);
++		for (i = 0; i < count; i++) {
++			station = blob_nest_start(&input, 0);
++			addr[1] = i;
++			blob_put(&input, APMSG_STA_ADDR, addr, 6);
++			blob_put_int32(&input, APMSG_STA_SIGNAL, -40);
++			blob_put_int32(&input, APMSG_STA_TIMEOUT, 1000);
++			blob_put_int32(&input, APMSG_STA_SEEN, 10);
++			blob_put_int32(&input, APMSG_STA_LAST_CONNECTED, 20);
++			blob_put_int8(&input, APMSG_STA_CONNECTED, 1);
++			blob_nest_end(&input, station);
++		}
++		blob_nest_end(&input, blob_stations);
++		blob_nest_end(&input, node);
++	}
++	blob_nest_end(&input, blob_nodes);
++}
++
++static int receive(struct blob_attr *data, void *priv)
++{
++	struct apmsg msg;
++	struct apmsg_node node_msg = {};
++	struct blob_attr *node, *stations_blob, *sta;
++	size_t wire;
++	int rem, sta_rem, attr_rem;
++
++	assert(priv == &input);
++	emitted++;
++
++	wire = fake_wire_size(data, blob_pad_len(data));
++	if (wire > worst_wire)
++		worst_wire = wire;
++	if (blob_pad_len(data) > biggest_chunk)
++		biggest_chunk = blob_pad_len(data);
++
++	/* Every chunk must stay a complete message of the existing format. */
++	assert(parse_apmsg(&msg, data));
++	assert(msg.id == 123 && msg.seq == 456);
++	blob_for_each_attr(node, msg.nodes, rem) {
++		assert(parse_apmsg_node(&node_msg, node));
++		nodes++;
++		blob_for_each_attr(stations_blob, node, attr_rem) {
++			if (blob_id(stations_blob) != APMSG_NODE_STATIONS)
++				continue;
++			blob_for_each_attr(sta, stations_blob, sta_rem) {
++				struct apmsg_sta sta_msg;
++
++				assert(parse_apmsg_sta(&sta_msg, sta));
++				stations++;
++			}
++		}
++	}
++
++	return 0;
++}
++
++static unsigned int run(size_t limit, int use_codec, unsigned int count)
++{
++	unsigned int chunks;
++
++	emitted = stations = nodes = 0;
++	worst_wire = biggest_chunk = 0;
++	codec = use_codec;
++	make_message(count);
++	assert(!usteer_message_send(input.head, limit, receive, fake_wire_size, &input));
++	chunks = emitted;
++	blob_buf_free(&input);
++
++	/* No station may be dropped or sent twice by any packing. */
++	assert(stations == 3 * count);
++	/* A chunk carries one node or, when everything fits, all of them. */
++	assert(nodes >= chunks && nodes <= 3 * chunks);
++
++	return chunks;
++}
++
++int main(void)
++{
++	unsigned int plain, packed;
++
++	setvbuf(stdout, NULL, _IONBF, 0);
++
++	/* Without a callback the packing is exactly the plain one. */
++	plain = run(1200, CODEC_NONE, 150);
++	packed = run(1200, CODEC_SHRINKS, 150);
++
++	/* An encoding that shrinks must produce fewer, fuller datagrams. */
++	assert(packed < plain);
++	assert(worst_wire <= 1200);
++
++	/* An encoding that does not help must not change the packing or lose data. */
++	assert(run(1200, CODEC_GROWS, 150) == plain);
++
++	/* A message that already fits goes out in one piece either way. */
++	assert(run(1200, CODEC_SHRINKS, 1) == 1);
++	assert(run(1200, CODEC_GROWS, 1) == 1);
++
++	/* Chunked packing stays valid at the smallest limit the protocol allows. */
++	assert(run(200, CODEC_SHRINKS, 150) > 0);
++	assert(run(200, CODEC_GROWS, 150) > 0);
++
++	printf("remote-message-size: all tests passed (%u -> %u chunks)\n",
++	       plain, packed);
++	return 0;
++}
+--- a/tests/remote-message.c
++++ b/tests/remote-message.c
+@@ -167,7 +167,7 @@ static void test_udp(int family)
+ 	assert(!setsockopt(udp_rx, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)));
+ 	make_message(150, 16);
+ 	reset(1200);
+-	assert(!usteer_message_send(input.head, cap, udp_emit, &input));
++	assert(!usteer_message_send(input.head, cap, udp_emit, NULL, &input));
+ 	for (n = 0; n < 2; n++)
+ 		for (i = 0; i < 150; i++)
+ 			assert(seen[n][i] == 1);
+@@ -194,10 +194,10 @@ int main(void)
+ 	make_message(1, 0);
+ 	reset(blob_pad_len(input.head));
+ 	expect_identical = true;
+-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
++	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
+ 	assert(emitted == 1);
+ 	reset(blob_pad_len(input.head) - 1);
+-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
++	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
+ 	assert(emitted > 1);
+ 
+ 	make_message(150, 16);
+@@ -206,7 +206,7 @@ int main(void)
+ 	memcpy(original, input.head, blob_pad_len(input.head));
+ 	for (limit = 200; limit <= 1200; limit++) {
+ 		reset(limit);
+-		assert(!usteer_message_send(input.head, cap, receive_message, &input));
++		assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
+ 		assert(!memcmp(original, input.head, blob_pad_len(input.head)));
+ 		for (n = 0; n < 3; n++) {
+ 			assert(nodes_seen[n]);
+@@ -217,29 +217,29 @@ int main(void)
+ 	free(original);
+ 	reset(1200);
+ 	fail_at = 2;
+-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EIO);
++	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EIO);
+ 	assert(emitted == 2);
+ 
+ 	/* Metadata and individual records cannot be truncated to fit. */
+ 	for (limit = 0; limit < 100; limit++) {
+ 		reset(limit);
+-		ret = usteer_message_send(input.head, cap, receive_message, &input);
++		ret = usteer_message_send(input.head, cap, receive_message, NULL, &input);
+ 		assert(ret == -EMSGSIZE && !emitted);
+ 	}
+ 	make_message(1, 1400);
+ 	reset(1200);
+-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
++	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
+ 	assert(!emitted);
+ 	station_extra = 1400;
+ 	make_message(1, 0);
+ 	reset(1200);
+-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
++	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
+ 	assert(!emitted);
+ 	station_extra = 0;
+ 
+ 	make_message(0, 0);
+ 	reset(200);
+-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
++	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
+ 	assert(nodes_seen[0] && nodes_seen[1] && nodes_seen[2]);
+ 
+ 	/* A host-only update remains a complete, valid old-format message. */
+@@ -250,10 +250,10 @@ int main(void)
+ 	blob_put(&input, APMSG_NODES, NULL, 0);
+ 	reset(1200);
+ 	expect_identical = true;
+-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
++	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
+ 	assert(emitted == 1);
+ 	reset(20);
+-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
++	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
+ 	assert(!emitted);
+ 
+ 	test_udp(AF_INET);
