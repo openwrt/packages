@@ -119,6 +119,18 @@
 		"size": "S",
 		"descr": "phishing"
 	},
+	"services": {
+		"url": "https://raw.githubusercontent.com/dibdot/adblock-services/main/services/",
+		"rule": "feed 1",
+		"size": "VAR",
+		"descr": "services"
+	},
+	"shadowwhisperer": {
+		"url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/",
+		"rule": "feed 1",
+		"size": "VAR",
+		"descr": "compilation"
+	},
 	"smarttv_tracking": {
 		"url": "https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt",
 		"rule": "feed 1",
