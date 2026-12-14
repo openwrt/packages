@@ -13,7 +13,7 @@ Signed-off-by: Florian Eckert <fe@dev.tdt.de>
 
 --- a/src/smart.c
 +++ b/src/smart.c
-@@ -121,6 +121,7 @@ static int create_ignorelist_by_serial(i
+@@ -120,6 +120,7 @@ static int create_ignorelist_by_serial(i
    struct udev_enumerate *enumerate;
    struct udev_list_entry *devices, *dev_list_entry;
    struct udev_device *dev;
@@ -21,7 +21,7 @@ Signed-off-by: Florian Eckert <fe@dev.tdt.de>
  
    if (ignorelist_by_serial == NULL)
      ignorelist_by_serial = ignorelist_create(invert_ignorelist);
-@@ -144,7 +145,13 @@ static int create_ignorelist_by_serial(i
+@@ -143,7 +144,13 @@ static int create_ignorelist_by_serial(i
    }
    udev_enumerate_add_match_subsystem(enumerate, "block");
    udev_enumerate_add_match_property(enumerate, "DEVTYPE", "disk");
@@ -36,7 +36,7 @@ Signed-off-by: Florian Eckert <fe@dev.tdt.de>
    devices = udev_enumerate_get_list_entry(enumerate);
    if (devices == NULL) {
      ERROR("udev returned an empty list deviecs");
-@@ -625,6 +632,7 @@ static int smart_read(void) {
+@@ -624,6 +631,7 @@ static int smart_read(void) {
    struct udev_enumerate *enumerate;
    struct udev_list_entry *devices, *dev_list_entry;
    struct udev_device *dev;
@@ -44,7 +44,7 @@ Signed-off-by: Florian Eckert <fe@dev.tdt.de>
  
    /* Use udev to get a list of disks */
    handle_udev = udev_new();
-@@ -639,7 +647,13 @@ static int smart_read(void) {
+@@ -638,7 +646,13 @@ static int smart_read(void) {
    }
    udev_enumerate_add_match_subsystem(enumerate, "block");
    udev_enumerate_add_match_property(enumerate, "DEVTYPE", "disk");
