@@ -181,7 +181,6 @@ The `report` sub-command accepts an output mode: `cli` (default, human-readable 
 | adb_dns              | -, auto-detected                   | `dnsmasq`, `unbound`, `named`, `kresd`, `smartdns` or `raw`                                        |
 | adb_cores            | -, auto-detected                   | limit the cpu cores used by adblock; only auto-detection is memory-capped                          |
 | adb_fetchcmd         | -, auto-detected                   | `uclient-fetch`, `wget` or `curl`                                                                  |
-| adb_fetchparm        | -, auto-detected                   | manually override the config options for the selected download utility                             |
 | adb_fetchretry       | 5                                  | number of download attempts in case of an error (not supported by uclient-fetch)                   |
 | adb_fetchinsecure    | 0, disabled                        | don't check SSL server certificates during download                                                |
 | adb_trigger          | -, not set                         | logical reload trigger interface(s), e.g. `wan` and `wan6`                                         |
@@ -450,7 +449,7 @@ By default adblock uses the following pre-configured download options:
     * uclient-fetch: --timeout=20 -O
 ```
 
-To override the default set `adb_fetchretry`, `adb_fetchinsecure` or globally `adb_fetchparm` to your needs.
+To adjust the defaults set `adb_fetchretry` or `adb_fetchinsecure` to your needs, the download parameters themselves are not configurable.
 
 **Enable E-Mail notification via `msmtp`:**  
 To use the email notification you have to install & configure the package `msmtp`.
