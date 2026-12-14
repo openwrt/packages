@@ -461,6 +461,122 @@ process_generic() {
 	}
 }
 
+# Quotes a value for collectd.conf: escapes backslashes and double quotes.
+ubus_quote() {
+	printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+
+# Numbers are written unquoted: only digits with at most one ".".
+ubus_number() {
+	case "$1" in
+	"" | *[!0-9.]* | *.*.* | .) return 1 ;;
+	esac
+	return 0
+}
+
+# One "list value '<path> <type> [<type_instance> [<plugin_instance>]]'";
+# the path is below the query's "option path", if it has one.
+process_ubus_value() {
+	local path type type_instance plugin_instance
+
+	set -f
+	# shellcheck disable=SC2086
+	set -- $1
+	set +f
+	path="$1" type="$2" type_instance="$3" plugin_instance="$4"
+	[ -n "$path" ] && [ -n "$type" ] || {
+		$LOG notice "ubus: value '$*' needs a path and a type; ignored"
+		return 0
+	}
+
+	printf "\\t\\t<Value>\n" >> "$COLLECTD_CONF"
+	printf "\\t\\t\\tPath %s\n" "$(ubus_quote "$path")" >> "$COLLECTD_CONF"
+	printf "\\t\\t\\tType %s\n" "$(ubus_quote "$type")" >> "$COLLECTD_CONF"
+	[ -z "$type_instance" ] || printf "\\t\\t\\tTypeInstance %s\n" "$(ubus_quote "$type_instance")" >> "$COLLECTD_CONF"
+	[ -z "$plugin_instance" ] || printf "\\t\\t\\tPluginInstance %s\n" "$(ubus_quote "$plugin_instance")" >> "$COLLECTD_CONF"
+	printf "\\t\\t</Value>\n" >> "$COLLECTD_CONF"
+}
+
+# One "list lookup '<path> <name>'": a table of names that marks such as
+# '*{query.name}' in other paths use to rename keys.
+process_ubus_lookup() {
+	local path name
+
+	set -f
+	# shellcheck disable=SC2086
+	set -- $1
+	set +f
+	path="$1" name="$2"
+	[ -n "$path" ] && [ -n "$name" ] || {
+		$LOG notice "ubus: lookup '$*' needs a path and a name; ignored"
+		return 0
+	}
+
+	printf "\\t\\t<Value %s>\n" "$(ubus_quote "$name")" >> "$COLLECTD_CONF"
+	printf "\\t\\t\\tPath %s\n" "$(ubus_quote "$path")" >> "$COLLECTD_CONF"
+	printf "\\t\\t</Value>\n" >> "$COLLECTD_CONF"
+}
+
+process_ubus_query() {
+	local cfg="$1"
+
+	local enable name object method interval args path
+
+	config_get_bool enable "$cfg" enable 1
+	[ "$enable" = "1" ] || return 0
+
+	config_get name "$cfg" name "$cfg"
+	config_get object "$cfg" object
+	config_get method "$cfg" method
+	[ -n "$object" ] && [ -n "$method" ] || {
+		$LOG notice "ubus_query $cfg: object and method are required; ignored"
+		return 0
+	}
+
+	printf "\\t<Query %s>\n" "$(ubus_quote "$name")" >> "$COLLECTD_CONF"
+	printf "\\t\\tObject %s\n" "$(ubus_quote "$object")" >> "$COLLECTD_CONF"
+	printf "\\t\\tMethod %s\n" "$(ubus_quote "$method")" >> "$COLLECTD_CONF"
+
+	config_get interval "$cfg" interval
+	if ubus_number "$interval"; then
+		printf "\\t\\tInterval %s\n" "$interval" >> "$COLLECTD_CONF"
+	elif [ -n "$interval" ]; then
+		$LOG notice "ubus_query $cfg: interval '$interval' is not a number; ignored"
+	fi
+
+	config_get args "$cfg" args
+	[ -z "$args" ] || printf "\\t\\tArgs %s\n" "$(ubus_quote "$args")" >> "$COLLECTD_CONF"
+
+	config_get path "$cfg" path
+	[ -z "$path" ] || printf "\\t\\tPath %s\n" "$(ubus_quote "$path")" >> "$COLLECTD_CONF"
+
+	config_list_foreach "$cfg" value process_ubus_value
+	config_list_foreach "$cfg" lookup process_ubus_lookup
+	printf "\\t</Query>\n" >> "$COLLECTD_CONF"
+}
+
+process_ubus() {
+	local cfg="$1"
+
+	local Socket Timeout
+
+	printf "<Plugin ubus>\n" >> "$COLLECTD_CONF"
+
+	config_get Socket "$cfg" Socket
+	[ -z "$Socket" ] || printf "\\tSocket %s\n" "$(ubus_quote "$Socket")" >> "$COLLECTD_CONF"
+
+	config_get Timeout "$cfg" Timeout
+	if ubus_number "$Timeout"; then
+		printf "\\tTimeout %s\n" "$Timeout" >> "$COLLECTD_CONF"
+	elif [ -n "$Timeout" ]; then
+		$LOG notice "ubus: Timeout '$Timeout' is not a number; ignored"
+	fi
+
+	config_foreach process_ubus_query ubus_query
+
+	printf "</Plugin>\n\n" >> "$COLLECTD_CONF"
+}
+
 process_plugins() {
 	local cfg="$1"
 
@@ -504,6 +620,10 @@ process_plugins() {
 		mqtt)
 			CONFIG_STRING=""
 			process_mqtt
+			;;
+		ubus)
+			CONFIG_STRING=""
+			process_ubus "$cfg"
 			;;
 		*)
 			CONFIG_STRING=""

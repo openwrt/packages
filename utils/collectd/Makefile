@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
 PKG_VERSION:=5.12.1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
@@ -202,6 +202,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	thermal \
 	threshold \
 	ubi \
+	ubus \
 	unixsock \
 	uptime \
 	users \
@@ -520,6 +521,7 @@ $(eval $(call BuildPlugin,tcpconns,TCP connection tracking input,tcpconns,))
 $(eval $(call BuildPlugin,thermal,system temperatures input,thermal,))
 $(eval $(call BuildPlugin,threshold,Notifications and thresholds,threshold,))
 $(eval $(call BuildPlugin,ubi,Unsorted block images,ubi,@NAND_SUPPORT))
+$(eval $(call BuildPlugin,ubus,ubus method values input,ubus,+PACKAGE_collectd-mod-ubus:libubus +PACKAGE_collectd-mod-ubus:libubox +PACKAGE_collectd-mod-ubus:libblobmsg-json))
 $(eval $(call BuildPlugin,unixsock,unix socket output,unixsock,))
 $(eval $(call BuildPlugin,uptime,uptime status input,uptime,))
 $(eval $(call BuildPlugin,users,user logged in status input,users,))
