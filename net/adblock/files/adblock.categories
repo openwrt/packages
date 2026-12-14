@@ -54,6 +54,172 @@ ipf;streaming;streaming/domains.txt
 ipf;url-shorteners;url-shorteners/domains.txt
 ipf;violence;violence/domains.txt
 ipf;vpn-proxies;vpn-proxies/domains.txt
+shw;ads;Ads
+shw;adult;Adult
+shw;ai;AI
+shw;apple;Apple
+shw;chat;Chat
+shw;cryptocurrency;Cryptocurrency
+shw;dating;Dating
+shw;dns;DNS
+shw;dynamic;Dynamic
+shw;fonts;Fonts
+shw;free;Free
+shw;gambling;Gambling
+shw;junk;Junk
+shw;malware;Malware
+shw;marketing;Marketing
+shw;microsoft;Microsoft
+shw;remote;Remote
+shw;risk;Risk
+shw;scam;Scam
+shw;shock;Shock
+shw;tracking;Tracking
+shw;tunnels;Tunnels
+shw;typo;Typo
+shw;urlshortener;UrlShortener
+srv;4chan;4chan.txt
+srv;500px;500px.txt
+srv;9GAG;9gag.txt
+srv;Activision Blizzard;activision_blizzard.txt
+srv;AliExpress;aliexpress.txt
+srv;Amazon;amazon.txt
+srv;Amazon Streaming;amazon_streaming.txt
+srv;Amino;amino.txt
+srv;Apple Streaming;apple_streaming.txt
+srv;Battle.net;battle_net.txt
+srv;Betano;betano.txt
+srv;Betfair;betfair.txt
+srv;Betway;betway.txt
+srv;Bigo Live;bigo_live.txt
+srv;Bilibili;bilibili.txt
+srv;Blaze;blaze.txt
+srv;Blizzard Entertainment;blizzard_entertainment.txt
+srv;Bluesky;bluesky.txt
+srv;Box;box.txt
+srv;Canais Globo;canais_globo.txt
+srv;ChatGPT;chatgpt.txt
+srv;Claro;claro.txt
+srv;Claude;claude.txt
+srv;Cloudflare;cloudflare.txt
+srv;Clubhouse;clubhouse.txt
+srv;CoolApk;coolapk.txt
+srv;Copilot;copilot.txt
+srv;Crunchyroll;crunchyroll.txt
+srv;Dailymotion;dailymotion.txt
+srv;DeepSeek;deepseek.txt
+srv;Deezer;deezer.txt
+srv;DirecTV Go;directvgo.txt
+srv;Discord;discord.txt
+srv;Discovery+;discoveryplus.txt
+srv;Disney+;disneyplus.txt
+srv;Dola;dola.txt
+srv;Douban;douban.txt
+srv;Dropbox;dropbox.txt
+srv;eBay;ebay.txt
+srv;Electronic Arts;electronic_arts.txt
+srv;Epic Games;epic_games.txt
+srv;ESPN;espn.txt
+srv;Facebook;facebook.txt
+srv;FDJ United;fdj_united.txt
+srv;FIFA;fifa.txt
+srv;Flickr;flickr.txt
+srv;Globoplay;globoplay.txt
+srv;GOG;gog.txt
+srv;Google Gemini;gemini.txt
+srv;Google Play Store;playstore.txt
+srv;Grindr;grindr.txt
+srv;Grok;grok.txt
+srv;HBO Max;hbomax.txt
+srv;Hulu;hulu.txt
+srv;iCloud Private Relay;icloud_private_relay.txt
+srv;iHeartRadio;iheartradio.txt
+srv;Imgur;imgur.txt
+srv;Instagram;instagram.txt
+srv;IO Interactive;io_interactive.txt
+srv;iQIYI;iqiyi.txt
+srv;KakaoTalk;kakaotalk.txt
+srv;Kik;kik.txt
+srv;KOOK;kook.txt
+srv;Lazada;lazada.txt
+srv;League of Legends;leagueoflegends.txt
+srv;LINE;line.txt
+srv;LinkedIn;linkedin.txt
+srv;Lionsgate+;lionsgateplus.txt
+srv;Looke;looke.txt
+srv;Mail.ru;mail_ru.txt
+srv;Manus;manus.txt
+srv;Mastodon;mastodon.txt
+srv;MAX;max.txt
+srv;Mercado Libre;mercado_libre.txt
+srv;Meta AI;meta_ai.txt
+srv;Microsoft Teams;microsoft_teams.txt
+srv;Minecraft;minecraft.txt
+srv;Nebula;nebula.txt
+srv;Netflix;netflix.txt
+srv;Nintendo;nintendo.txt
+srv;Nvidia;nvidia.txt
+srv;Odysee;odysee.txt
+srv;OK.ru;ok.txt
+srv;Olvid;olvid.txt
+srv;OnlyFans;onlyfans.txt
+srv;Origin;origin.txt
+srv;Paramount Plus;paramountplus.txt
+srv;Peacock TV;peacock_tv.txt
+srv;Perplexity;perplexity.txt
+srv;Pinterest;pinterest.txt
+srv;PlayStation;playstation.txt
+srv;Plenty of Fish;plenty_of_fish.txt
+srv;Plex;plex.txt
+srv;Pluto TV;pluto_tv.txt
+srv;Privacy;privacy.txt
+srv;Proton;proton.txt
+srv;QQ;qq.txt
+srv;QuestionAI;questionai.txt
+srv;Qwen;qwen.txt
+srv;Rakuten Viki;rakuten_viki.txt
+srv;Reddit;reddit.txt
+srv;Riot Games;riot_games.txt
+srv;Roblox;roblox.txt
+srv;Rockstar Games;rockstar_games.txt
+srv;Samsung TV Plus;samsung_tv_plus.txt
+srv;Shein;shein.txt
+srv;Shell Shockers;shell_shockers.txt
+srv;Shopee;shopee.txt
+srv;Signal;signal.txt
+srv;Skype;skype.txt
+srv;Slack;slack.txt
+srv;Snapchat;snapchat.txt
+srv;SoundCloud;soundcloud.txt
+srv;Spotify;spotify.txt
+srv;Spotify Video;spotify_video.txt
+srv;Steam;steam.txt
+srv;Telegram (Web);telegram.txt
+srv;Temu;temu.txt
+srv;Tidal;tidal.txt
+srv;TikTok;tiktok.txt
+srv;Tinder;tinder.txt
+srv;Tumblr;tumblr.txt
+srv;Twitch;twitch.txt
+srv;Ubisoft;ubisoft.txt
+srv;Valorant;valorant.txt
+srv;Viber;viber.txt
+srv;Vimeo;vimeo.txt
+srv;Vivo Play;vivo_play.txt
+srv;VK.com;vk.txt
+srv;Voot;voot.txt
+srv;Wargaming;wargaming.txt
+srv;Warner Bros. Games;warnerbrosgames.txt
+srv;WeChat;wechat.txt
+srv;Weibo;weibo.txt
+srv;WhatsApp;whatsapp.txt
+srv;Wizz;wizz.txt
+srv;X (formerly Twitter);twitter.txt
+srv;Xbox Live;xboxlive.txt
+srv;Xiaohongshu;xiaohongshu.txt
+srv;YouTube;youtube.txt
+srv;YY;yy.txt
+srv;Zhihu;zhihu.txt
 stb;standard;hosts
 stb;standard-fakenews;alternates/fakenews/hosts
 stb;standard-fakenews-gambling;alternates/fakenews-gambling/hosts

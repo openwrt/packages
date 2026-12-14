@@ -63,7 +63,7 @@ if [ -x "${adb_mailcmd}" ]; then
 	{
 		printf '%b' "${adb_mailhead}"
 		printf '%s\n' "${adb_mailtext}"
-	} 2>/dev/null | "${adb_mailcmd}" ${debug} -a "${adb_mailprofile}" "${adb_mailreceiver}" 2>>"${adb_errorlog}"
+	} 2>/dev/null | "${adb_mailcmd}" ${debug} -a "${adb_mailprofile}" -- "${adb_mailreceiver}" 2>>"${adb_errorlog}"
 	mail_rc="${?}"
 	if [ "${mail_rc}" = "0" ]; then
 		f_log "info" "mail successfully sent to '${adb_mailreceiver}'"

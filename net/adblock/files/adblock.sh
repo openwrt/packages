@@ -139,6 +139,15 @@ f_load() {
 	adb_packages="$("${adb_ubuscmd}" -S call rpc-sys packagelist '{ "all": true }' 2>>"${adb_errorlog}")"
 	adb_bver="$(printf '%s' "${adb_packages}" | "${adb_jsoncmd}" -ql1 -e '@.packages.adblock')"
 	adb_fver="$(printf '%s' "${adb_packages}" | "${adb_jsoncmd}" -ql1 -e '@.packages["luci-app-adblock"]')"
+
+	# validate options that are used in the nft ruleset (after the version lookup for proper log tags)
+	#
+	f_chkopt "list" "dev" adb_nftdevforce adb_nftdevallow adb_nftdevblock
+	f_chkopt "list" "port" adb_nftportforce
+	f_chkopt "list" "mac" adb_nftmacallow adb_nftmacblock adb_nftmacremote
+	f_chkopt "list" "ip4" adb_allowdnsv4 adb_blockdnsv4 adb_remotednsv4 adb_bridgednsv4
+	f_chkopt "list" "ip6" adb_allowdnsv6 adb_blockdnsv6 adb_remotednsv6 adb_bridgednsv6
+	f_chkopt "15" "timeout" adb_nftremotetimeout
 	adb_sysver="$("${adb_ubuscmd}" -S call system board 2>>"${adb_errorlog}" |
 		"${adb_jsoncmd}" -ql1 -e '@.model' -e '@.release.target' -e '@.release.distribution' -e '@.release.version' -e '@.release.revision' |
 		"${adb_awkcmd}" 'BEGIN{RS="";FS="\n"}{printf "%s, %s, %s %s (%s)",$1,$2,$3,$4,$5}')"
@@ -258,14 +267,28 @@ f_env() {
 # load adblock config
 #
 f_conf() {
+	local adb_options
+
+	# documented UCI options, all other option names are ignored
+	#
+	adb_options=" adb_allowdnsv4 adb_allowdnsv6 adb_allowurl adb_backupdir adb_basedir adb_blockdnsv4 adb_blockdnsv6
+		adb_bridgednsv4 adb_bridgednsv6 adb_cores adb_debug adb_dns adb_dnsdir adb_dnsflush adb_dnsinstance adb_dnsshift
+		adb_dnstimeout adb_enabled adb_feed adb_feedfile adb_fetchcmd adb_fetchinsecure adb_fetchretry
+		adb_hag_feed adb_ipf_feed adb_jail adb_lookupdomain adb_mail adb_mailprofile adb_mailreceiver adb_mailsender
+		adb_mailtopic adb_map adb_nftallow adb_nftblock adb_nftbridge adb_nftdevallow adb_nftdevblock adb_nftdevforce
+		adb_nftforce adb_nftmacallow adb_nftmacblock adb_nftmacremote adb_nftportforce adb_nftremote adb_nftremotetimeout
+		adb_nicelimit adb_remotednsv4 adb_remotednsv6 adb_repchunkcnt adb_repchunksize adb_repfilter adb_repiface
+		adb_report adb_reportdir adb_repport adb_represolve adb_safesearch adb_safesearchlist adb_shw_feed adb_srv_feed
+		adb_stb_feed adb_tld adb_trigger adb_triggerdelay adb_utc_feed "
+	set -- ${adb_options}
+	adb_options="${*}"
+
 	config_cb() {
 		option_cb() {
 			local option="${1}" value="${2}"
 
-			case "${option}" in
-			*[!a-zA-Z0-9_]*) ;;
-
-			*)
+			case " ${adb_options} " in
+			*" ${option} "*)
 				[ -n "${value}" ] && eval "${option}=\"\${value}\""
 				;;
 			esac
@@ -273,10 +296,8 @@ f_conf() {
 		list_cb() {
 			local append option="${1}" value="${2}"
 
-			case "${option}" in
-			*[!a-zA-Z0-9_]*) ;;
-
-			*)
+			case " ${adb_options} " in
+			*" ${option} "*)
 				eval "append=\"\${${option}}\""
 				if [ -n "${append}" ]; then
 					eval "${option}=\"\${append} \${value}\""
@@ -288,6 +309,103 @@ f_conf() {
 		}
 	}
 	config_load adblock
+}
+
+# validate a single value
+#
+f_chkval() {
+	local octet hex="[0-9A-Fa-f][0-9A-Fa-f]" type="${1}" value="${2}"
+
+	case "${type}" in
+	"dev")
+		case "${value}" in
+		"" | -* | *[!A-Za-z0-9._@-]*)
+			return 1
+			;;
+		esac
+		;;
+	"port" | "timeout")
+		case "${value}" in
+		"" | 0* | *[!0-9]*)
+			return 1
+			;;
+		esac
+		[ "${#value}" -le "5" ] || return 1
+		if [ "${type}" = "port" ]; then
+			[ "${value}" -le "65535" ] || return 1
+		else
+			[ "${value}" -le "300" ] || return 1
+		fi
+		;;
+	"mac")
+		case "${value}" in
+		${hex}:${hex}:${hex}:${hex}:${hex}:${hex}) ;;
+
+		*)
+			return 1
+			;;
+		esac
+		;;
+	"ip4")
+		case "${value}" in
+		"" | *[!0-9.]* | *..* | .* | *.)
+			return 1
+			;;
+		esac
+		set -- ${value//./ }
+		[ "${#}" = "4" ] || return 1
+		for octet in "${@}"; do
+			[ "${#octet}" -le "3" ] && [ "${octet}" -le "255" ] || return 1
+		done
+		;;
+	"ip6")
+		case "${value}" in
+		"" | *[!0-9A-Fa-f:.]* | *:*:*:*:*:*:*:*:*:*)
+			return 1
+			;;
+		*:*) ;;
+
+		*)
+			return 1
+			;;
+		esac
+		[ "${#value}" -le "45" ] || return 1
+		;;
+	*)
+		return 1
+		;;
+	esac
+	return 0
+}
+
+# validate options, invalid values are removed (lists) or reset to the default (single values) and logged
+#
+f_chkopt() {
+	local option value values result default="${1}" type="${2}"
+
+	shift 2
+	for option in "${@}"; do
+		eval "values=\"\${${option}}\""
+		if [ "${default}" = "list" ]; then
+			result=""
+			set -f
+			for value in ${values}; do
+				if f_chkval "${type}" "${value}"; then
+					result="${result:+${result} }${value}"
+				else
+					f_log "info" "invalid value '${value}' in option '${option}' removed"
+				fi
+			done
+			set +f
+		else
+			result="${values}"
+			if ! f_chkval "${type}" "${values}"; then
+				f_log "info" "invalid value '${values}' in option '${option}' reset to '${default}'"
+				result="${default}"
+			fi
+		fi
+		eval "${option}=\"\${result}\""
+	done
 }
 
 # domain validation
@@ -594,7 +712,15 @@ f_fetch() {
 	# check if the configured fetch utility is available and has SSL support,
 	# if not try to find an alternative with SSL support or log an error if not found
 	#
-	adb_fetchcmd="$(command -v "${adb_fetchcmd}" 2>/dev/null)"
+	case "${adb_fetchcmd}" in
+	"" | "curl" | "wget" | "uclient-fetch") ;;
+
+	*)
+		f_log "info" "unsupported download utility '${adb_fetchcmd}', falling back to auto-detection"
+		adb_fetchcmd=""
+		;;
+	esac
+	[ -n "${adb_fetchcmd}" ] && adb_fetchcmd="$(command -v "${adb_fetchcmd}" 2>/dev/null)"
 	if [ -z "${adb_fetchcmd}" ]; then
 		fetch_list="curl wget-ssl libustream-openssl libustream-wolfssl libustream-mbedtls"
 		for fetch in ${fetch_list}; do
@@ -633,19 +759,19 @@ f_fetch() {
 	case "${adb_fetchcmd##*/}" in
 	"curl")
 		[ "${adb_fetchinsecure}" = "1" ] && insecure="--insecure"
-		adb_fetchparm="${adb_fetchparm:-"${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((adb_fetchretry - 1)) --retry-all-errors --fail --silent --globoff --show-error --location -o"}"
+		adb_fetchparm="${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((adb_fetchretry - 1)) --retry-all-errors --fail --silent --globoff --show-error --location -o"
 		adb_etagparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --location --head"
 		adb_geoparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --show-error --location"
 		;;
 	"wget")
 		[ "${adb_fetchinsecure}" = "1" ] && insecure="--no-check-certificate"
-		adb_fetchparm="${adb_fetchparm:-"${insecure} --no-cache --no-cookies --timeout=20 --waitretry=10 --tries=${adb_fetchretry} --retry-connrefused -O"}"
+		adb_fetchparm="${insecure} --no-cache --no-cookies --timeout=20 --waitretry=10 --tries=${adb_fetchretry} --retry-connrefused -O"
 		adb_etagparm="${insecure} --tries=1 --timeout=5 --spider --server-response"
 		adb_geoparm="${insecure} --tries=1 --timeout=5 --quiet -O-"
 		;;
 	"uclient-fetch")
 		[ "${adb_fetchinsecure}" = "1" ] && insecure="--no-check-certificate"
-		adb_fetchparm="${adb_fetchparm:-"${insecure} --timeout=20 -O"}"
+		adb_fetchparm="${insecure} --timeout=20 -O"
 		adb_geoparm="${insecure} --timeout=5 --quiet -O-"
 		;;
 	esac
@@ -1593,16 +1719,37 @@ f_switch() {
 	f_rmtemp
 }
 
+# run a command with a time limit in seconds
+#
+f_timeout() {
+	local rc limit="${1}" marker="${2}"
+
+	shift 2
+	if [ -n "${adb_timeoutcmd}" ]; then
+		"${adb_timeoutcmd}" "${limit}" "${@}" 2>>"${adb_errorlog}"
+	else
+		"${@}"
+	fi
+	rc="${?}"
+	case "${rc}" in
+	"124" | "143")
+		[ -n "${marker}" ] && : >"${marker}"
+		;;
+	esac
+	return "${rc}"
+}
+
 # search blocklist for certain (sub-)domains
 #
 f_search() {
-	local rc cnt res search result result_tmp result_flag result_tc backup_tmp prefix suffix field search_start search_end search_timeout="90" domain="${1}" tld query
+	local rc cnt rem res search result result_tmp result_flag result_tc backup_tmp prefix suffix field search_start search_end search_timeout="50" domain="${1}" tld query
 
 	# prepare result files
 	#
 	result="${adb_rundir}/adblock.search"
 	result_tmp="${adb_rundir}/adblock.search.tmp"
 	result_flag="${adb_rundir}/adblock.search.flag"
+	result_tc="${adb_rundir}/adblock.search.tc"
 
 	# input validation
 	#
@@ -1703,13 +1850,16 @@ f_search() {
 	if [ -d "${adb_backupdir}" ]; then
 		search="${query//./\\.}"
 		printf '%s\n%s\n%s\n' ":::" "::: domain '${query}' in backups and in local block-/allowlist" ":::" >>"${result_tmp}"
-		"${adb_rmcmd}" -f "${result_flag}" "${adb_rundir}"/adblock.search.frag.*
-		result_tc=""
+		"${adb_rmcmd}" -f "${result_flag}" "${result_tc}" "${adb_rundir}"/adblock.search.frag.*
 		cnt="1"
+
+		# the whole search is limited to search_timeout
+		#
 		for file in "${adb_backupdir}/adb_list".*.gz "${adb_blocklist}" "${adb_allowlist}"; do
 			read -r search_end _ </proc/uptime
-			if [ "$((${search_end%.*} - search_start))" -gt "${search_timeout}" ]; then
-				result_tc="1"
+			rem="$((search_timeout - (${search_end%.*} - search_start)))"
+			if [ "${rem}" -le "0" ]; then
+				: >"${result_tc}"
 				break
 			fi
 
@@ -1720,16 +1870,16 @@ f_search() {
 				suffix="${file##*.}"
 				if [ "${suffix}" = "gz" ]; then
 					if [ "${adb_tld}" = "1" ]; then
-						"${adb_zcatcmd}" "${file}" 2>>"${adb_errorlog}" |
+						f_timeout "${rem}" "${result_tc}" "${adb_zcatcmd}" "${file}" 2>>"${adb_errorlog}" |
 							"${adb_awkcmd}" 'BEGIN{FS="."}NF==2{print $2"."$1;next}NF==3{print $3"."$2"."$1;next}{for(f=NF;f>1;f--)printf "%s.",$f;print $1}' |
 							"${adb_awkcmd}" -v f="${file##*/}" "BEGIN{rc=1};/^($search|.*\\.${search})\$/{i++;if(i<=3){printf \"  + %-30s%s\n\",f,\$1;rc=0}else if(i==4){printf \"  + %-30s%s\n\",f,\"[...]\"}};END{exit rc}" >"${backup_tmp}"
 					else
-						"${adb_zcatcmd}" "${file}" 2>>"${adb_errorlog}" |
+						f_timeout "${rem}" "${result_tc}" "${adb_zcatcmd}" "${file}" 2>>"${adb_errorlog}" |
 							"${adb_awkcmd}" -v f="${file##*/}" "BEGIN{rc=1};/^($search|.*\\.${search})\$/{i++;if(i<=3){printf \"  + %-30s%s\n\",f,\$1;rc=0}else if(i==4){printf \"  + %-30s%s\n\",f,\"[...]\"}};END{exit rc}" >"${backup_tmp}"
 					fi
 					rc="${?}"
 				else
-					"${adb_awkcmd}" -v f="${file##*/}" "BEGIN{rc=1};/^($search|.*\\.${search})\$/{i++;if(i<=3){printf \"  + %-30s%s\n\",f,\$1;rc=0}else if(i==4){printf \"  + %-30s%s\n\",f,\"[...]\"}};END{exit rc}" "${file}" >"${backup_tmp}"
+					f_timeout "${rem}" "${result_tc}" "${adb_awkcmd}" -v f="${file##*/}" "BEGIN{rc=1};/^($search|.*\\.${search})\$/{i++;if(i<=3){printf \"  + %-30s%s\n\",f,\$1;rc=0}else if(i==4){printf \"  + %-30s%s\n\",f,\"[...]\"}};END{exit rc}" "${file}" >"${backup_tmp}"
 					rc="${?}"
 				fi
 				if [ "${rc}" = "0" ]; then
@@ -1743,14 +1893,15 @@ f_search() {
 		done
 		wait
 
-		# if result_tc is set, it means that the search was stopped due to timeout and the result is truncated
+		# if result_tc exists, the search was stopped due to timeout and the result is truncated
 		#
-		if [ -n "${result_tc}" ]; then
+		if [ -f "${result_tc}" ]; then
 			printf '%s\n\n' "  - [...]" >>"${result_tmp}"
 		elif [ ! -f "${result_flag}" ]; then
 			printf '%s\n\n' "  - no match" >>"${result_tmp}"
 		fi
 	fi
+	"${adb_rmcmd}" -f "${result_tc}"
 	"${adb_mvcmd}" -f "${result_tmp}" "${result}"
 	"${adb_catcmd}" "${result}" 2>>"${adb_errorlog}"
 }
@@ -2079,6 +2230,20 @@ f_main() {
 			;;
 		"ipfire_dbl")
 			src_cat="${adb_ipf_feed}"
+			if [ -z "${src_cat}" ]; then
+				f_log "info" "feed '${src_name}' requires category configuration, skipping"
+				continue
+			fi
+			;;
+		"services")
+			src_cat="${adb_srv_feed}"
+			if [ -z "${src_cat}" ]; then
+				f_log "info" "feed '${src_name}' requires category configuration, skipping"
+				continue
+			fi
+			;;
+		"shadowwhisperer")
+			src_cat="${adb_shw_feed}"
 			if [ -z "${src_cat}" ]; then
 				f_log "info" "feed '${src_name}' requires category configuration, skipping"
 				continue
@@ -2689,6 +2854,7 @@ adb_loggercmd="$(f_cmd logger)"
 adb_lookupcmd="$(f_cmd nslookup)"
 adb_xargscmd="$(f_cmd xargs)"
 adb_flockcmd="$(f_cmd flock)"
+adb_timeoutcmd="$(f_cmd timeout optional)"
 adb_dumpcmd="$(f_cmd tcpdump optional)"
 adb_mailcmd="$(f_cmd msmtp optional)"
 adb_logreadcmd="$(f_cmd logread optional)"
