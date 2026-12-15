@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
-PKG_VERSION:=5.12.3
+PKG_VERSION:=5.13.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
-PKG_HASH:=1a5afdcbece746da4818aae4cb7c7b08d28daf8703b8b41e4b80be69b883d419
+PKG_HASH:=f037bb5d2d7c42b6659c6c2802ebe04a16e4ddf33d3db3239f1453d9d61d5e0e
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
@@ -52,6 +52,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	dpdkstat \
 	dpdk_telemetry \
 	drbd \
+	epics \
 	fhcount \
 	genericjmx \
 	gmond \
@@ -80,6 +81,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	memcachec \
 	memcached \
 	mic \
+	mmc \
 	monitorus \
 	multimeter \
 	netapp \
@@ -101,6 +103,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	pinba \
 	procevent \
 	python \
+	ras \
 	redfish \
 	redis \
 	rrdcached \
@@ -139,6 +142,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	ascent \
 	bind \
 	chrony \
+	connectivity \
 	conntrack \
 	contextswitch \
 	cpu \
@@ -208,6 +212,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	vmem \
 	wireless \
 	write_graphite \
+	write_homeassistant \
 	write_http \
 	write_prometheus
 
