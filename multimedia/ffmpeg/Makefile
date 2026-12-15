@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ffmpeg
 PKG_VERSION:=6.1.4
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://ffmpeg.org/releases/
@@ -250,6 +250,7 @@ define Package/ffmpeg
   TITLE+= program
   DEPENDS+= +libffmpeg-full
   VARIANT:=full
+  CONFLICTS:=ffmpeg-custom
 endef
 
 define Package/ffmpeg-custom
@@ -276,6 +277,7 @@ define Package/ffprobe
   TITLE+= CLI media identifier
   DEPENDS+= +libffmpeg-full
   VARIANT:=full
+  CONFLICTS:=ffprobe-custom
 endef
 
 define Package/ffprobe-custom
@@ -301,7 +303,7 @@ define Package/libffmpeg/Default
   CATEGORY:=Libraries
   TITLE+= libraries
   DEPENDS+= +libpthread +zlib +libbz2
-  PROVIDES:=libffmpeg
+  PROVIDES:=@libffmpeg
 endef
 
 
@@ -333,7 +335,7 @@ define Package/libffmpeg-audio-dec
   $(call Package/libffmpeg/Default)
   TITLE+= (audio)
   VARIANT:=audio-dec
-  CONFLICTS:=libffmpeg-full
+  CONFLICTS:=libffmpeg-mini libffmpeg-custom
 endef
 
 define Package/libffmpeg-audio-dec/description
@@ -353,7 +355,8 @@ define Package/libffmpeg-full
     +PACKAGE_libx264:libx264 \
     +!PACKAGE_libx264:fdk-aac
   VARIANT:=full
-  PROVIDES+=libffmpeg-mini libffmpeg-audio-dec
+  PROVIDES:=libffmpeg @libffmpeg-mini @libffmpeg-audio-dec
+  CONFLICTS:=libffmpeg-audio-dec libffmpeg-mini libffmpeg-custom
 endef
 
 
@@ -368,7 +371,7 @@ define Package/libffmpeg-mini
   $(call Package/libffmpeg/Default)
   TITLE+= (mini)
   VARIANT:=mini
-  CONFLICTS:=libffmpeg-full
+  CONFLICTS:=libffmpeg-custom
 endef
 
 define Package/libffmpeg-mini/description
@@ -770,7 +773,7 @@ $(eval $(call BuildPackage,ffmpeg))
 $(eval $(call BuildPackage,ffprobe))
 $(eval $(call BuildPackage,ffmpeg-custom))
 $(eval $(call BuildPackage,ffprobe-custom))
-$(eval $(call BuildPackage,libffmpeg-audio-dec))
 $(eval $(call BuildPackage,libffmpeg-full))
+$(eval $(call BuildPackage,libffmpeg-audio-dec))
 $(eval $(call BuildPackage,libffmpeg-mini))
 $(eval $(call BuildPackage,libffmpeg-custom))
