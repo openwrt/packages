@@ -29,7 +29,7 @@ PKG_CPE_ID:=cpe:/a:ruby-lang:ruby
 # (https://bugs.ruby-lang.org/issues/21810)
 # It will only work when host alias matches the build alias. However, in OpenWrt,
 # that will not happen even when the router and the builder have the same arch.
-PKG_BUILD_DEPENDS:=ruby/host RUBY_ENABLE_YJIT:rust/host RUBY_ENABLE_ZJIT:rust/host
+PKG_BUILD_DEPENDS:=ruby/host
 PKG_INSTALL:=1
 PKG_BUILD_PARALLEL:=1
 PKG_FIXUP:=autoreconf
@@ -162,6 +162,7 @@ define Package/ruby/config
 	bool "Enable YJIT"
 	depends on PACKAGE_ruby
 	depends on x86_64||aarch64
+	depends on USE_RUST_TOOLCHAIN
 	default y
 	depends on BROKEN
 	help
@@ -179,6 +180,7 @@ define Package/ruby/config
 	bool "Enable ZJIT"
 	depends on PACKAGE_ruby
 	depends on x86_64||aarch64
+	depends on USE_RUST_TOOLCHAIN
 	default n
 	depends on BROKEN
 	help
