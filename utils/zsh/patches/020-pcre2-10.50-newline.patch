@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: John Audia <therealgraysky@proton.me>
+Date: Wed, 16 Dec 2026 17:46:57 -0500
+Subject: [PATCH] pcre: fix build with pcre2 10.50
+
+The curses term.h defines a newline macro, and that macro breaks the
+pcre2.h prototypes in 10.50 and later. Undefine it before including
+pcre2.h.
+
+Upstream status: not yet submitted to zsh-workers.
+---
+ Src/Modules/pcre.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+--- a/Src/Modules/pcre.c
++++ b/Src/Modules/pcre.c
+@@ -36,6 +36,8 @@
+ /**/
+ #if defined(HAVE_PCRE2_COMPILE_8) && defined(HAVE_PCRE2_H)
+ #define PCRE2_CODE_UNIT_WIDTH 8
++/* term.h defines newline, which clashes with pcre2 >= 10.50 prototypes */
++#undef newline
+ #include <pcre2.h>
+ 
+ static pcre2_code *pcre_pattern;
