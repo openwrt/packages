@@ -36,8 +36,6 @@ include ../python3-package.mk
 include ../python3-host-build.mk
 include $(INCLUDE_DIR)/rust-values.mk
 
-HOST_BUILD_DEPENDS+=$(RUST_HOST_BUILD_DEPENDS)
-
 define Package/python3-setuptools-rust
   SUBMENU:=Python
   SECTION:=lang
@@ -49,7 +47,6 @@ define Package/python3-setuptools-rust
     +python3-logging \
     +python3-semantic-version \
     +python3-setuptools \
-    +!USE_RUST_TOOLCHAIN:rust \
     $(RUST_ARCH_DEPENDS)
   BUILDONLY:=1
 endef

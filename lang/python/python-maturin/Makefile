@@ -38,8 +38,6 @@ include ../python3-package.mk
 include ../python3-host-build.mk
 include $(INCLUDE_DIR)/rust-values.mk
 
-HOST_BUILD_DEPENDS+=$(RUST_HOST_BUILD_DEPENDS)
-
 define Package/python3-maturin
   SECTION:=lang
   CATEGORY:=Languages
