@@ -1,0 +1,31 @@
+From 719f3037032b2e952afe7fc49152cc4be38fa7a3 Mon Sep 17 00:00:00 2001
+From: Protobuf Team Bot <protobuf-github-bot@google.com>
+Date: Wed, 25 Jun 2025 10:56:33 -0700
+Subject: [PATCH] Change PROTOBUF_MUSTTAIL to affirmatively use the musttail
+ annotation only on our primary target platforms where we know it does what we
+ want.
+
+This should effectively be the same net result as the prior ifdef in
+practice, but leaves it disabled by default for the long tail of more
+exotic platforms where this may cause a build break.
+
+Fixes the build on MIPS with GCC 15, which fails with "cannot tail-call:
+target is not able to optimize the call into a sibling call".
+
+Upstream commit: 719f3037032b2e952afe7fc49152cc4be38fa7a3
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/src/google/protobuf/port_def.inc
++++ b/src/google/protobuf/port_def.inc
+@@ -226,9 +226,8 @@ static_assert(PROTOBUF_ABSL_MIN(20230125
+ #ifdef PROTOBUF_TAILCALL
+ #error PROTOBUF_TAILCALL was previously defined
+ #endif
+-#if ABSL_HAVE_CPP_ATTRIBUTE(clang::musttail) && !defined(__arm__) &&  \
+-    !defined(_ARCH_PPC) && !defined(__wasm__) &&                      \
+-    !(defined(_MSC_VER) && defined(_M_IX86)) && !defined(__i386__)
++#if ABSL_HAVE_CPP_ATTRIBUTE(clang::musttail) && (defined(__aarch64__) || \
++    defined(__x86_64__) || defined(_M_X64))
+ // Compilation fails on ARM32: b/195943306
+ // Compilation fails on powerpc64le: b/187985113
+ // Compilation fails on X86 Windows:
