@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=memtest86plus
-PKG_VERSION:=9.10
-PKG_RELEASE:=2
+PKG_VERSION:=9.20
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/memtest86plus/memtest86plus/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=27f1baf185112d3e8cd5c58cc7c6e9ab77aa9d55a664f19335ea809cc20c9a7c
+PKG_HASH:=64fa2664b38c5ad46bba8439100a0bd96bf05100428cdfded0857f970ce27eb7
 
 PKG_MAINTAINER:=John Audia <therealgraysky@proton.me>
 PKG_LICENSE:=GPL-2.0-only
