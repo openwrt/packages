@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roberto Andrei Bolda <rbolda@taladin.ro>
+Date: Wed, 16 Dec 2026 13:50:52 +0200
+Subject: [PATCH] cmake: drop setcap install code
+
+install(CODE) does not accept COMMAND_ECHO, which CMake 4.5 rejects at
+configure time. The code runs setcap on the build host path at install
+time, which is not wanted when cross-compiling, so drop it.
+
+Signed-off-by: Roberto Andrei Bolda <rbolda@taladin.ro>
+---
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -36,11 +36,6 @@ target_link_libraries(netnsjoin cap)
+ install(TARGETS netnsjoin
+     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ 
+-install(CODE 
+-		"execute_process(COMMAND setcap cap_sys_ptrace,cap_sys_admin+p ${CMAKE_INSTALL_FULL_BINDIR}/netnsjoin)"
+-		COMMAND_ECHO
+-		)
+-
+ add_subdirectory(symlinks)
+ add_subdirectory(man)
+ 
