@@ -11,9 +11,9 @@ PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/nccgroup/phantap
-PKG_MIRROR_HASH:=6835a7161c8719bcfecbc3e9680ba5d7d1c44ae2e52e43b91a6153bea9c7d440
-PKG_SOURCE_DATE:=2025.10.06
-PKG_SOURCE_VERSION:=e8d10eafd2142b179dcb4eb90a172137ab60d539
+PKG_MIRROR_HASH:=5ae75cb1724a1e8b7ad873bf9b4c29da2cf0610671163f9955a4ddf6bb994f0f
+PKG_SOURCE_DATE:=2026-12-16
+PKG_SOURCE_VERSION:=bf127fbdbbbe90c27fd1721000379e08cd6634c3
 
 PKG_MAINTAINER:=Diana Dragusin <diana.dragusin@nccgroup.com>, \
     Etienne Champetier <champetier.etienne@gmail.com>
