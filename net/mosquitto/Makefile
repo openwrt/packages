@@ -12,7 +12,11 @@ PKG_NAME:=mosquitto
 PKG_VERSION:=2.0.23
 PKG_RELEASE:=2
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+#hack: adjust to upstream rebuild and silent re-release of 2.0.23
+PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION)-rebuild1.tar.gz
+PKG_SOURCE_URL_FILE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+
+#PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://mosquitto.org/files/source/
 PKG_HASH:=dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660
 
