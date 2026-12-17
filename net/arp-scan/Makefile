@@ -54,7 +54,7 @@ endef
 
 define Package/arp-scan/postinst
 #!/bin/sh
-cat <<EOF
+[ -f "$${IPKG_INSTROOT}/usr/share/arp-scan/ieee-oui.txt" ] || cat <<EOF
 
 Please install the arp-scan-database package in order to let arp-scan
 display additional information about vendor/manufacturer for each
