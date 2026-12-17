@@ -9,14 +9,14 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=openvpn
 
-PKG_VERSION:=2.6.23
+PKG_VERSION:=2.6.24
 PKG_RELEASE:=1
 
 PKG_SOURCE_URL:=\
 	https://build.openvpn.net/downloads/releases/ \
 	https://swupdate.openvpn.net/community/releases/
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_HASH:=4041c709162bec1325abf5aa8cf27a255cc477c634b15ee310411c701fc40a96
+PKG_HASH:=159bd402bac1dfba4aafb021bf788be6a18b2238d1214d60fdc6713a72cf1f32
 
 PKG_MAINTAINER:=
 
