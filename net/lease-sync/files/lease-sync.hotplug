@@ -1,0 +1,92 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2025-2026 Pierre Gaufillet <pierre.gaufillet@bergamote.eu>
+#
+# DHCP Lease Event Handler for lease-sync
+# This hotplug script publishes DHCP events to ubus for the lease-sync daemon
+# Installed to: /etc/hotplug.d/dhcp/50-lease-sync
+
+# Only process DHCP lease events
+[ -n "$ACTION" ] || exit 0
+
+. /usr/share/libubox/jshn.sh
+
+# Configuration
+UBUS_EVENT="dhcp.lease"
+LOG_TAG="lease-sync-hotplug"
+
+# Logging function
+log() {
+    logger -t "$LOG_TAG" -p "daemon.$1" "$2"
+}
+
+# Build JSON payload for ubus event
+build_lease_json() {
+    json_init
+
+    # Map hotplug ACTION to lease-sync action
+    case "$ACTION" in
+        add) json_add_string action add ;;
+        remove) json_add_string action del ;;
+        update) json_add_string action old ;;
+        *) return 1 ;;
+    esac
+
+    # Required fields from hotplug environment
+    [ -n "$IPADDR" ] && json_add_string ip "$IPADDR"
+    [ -n "$MACADDR" ] && json_add_string mac "$MACADDR"
+    [ -n "$HOSTNAME" ] && json_add_string hostname "$HOSTNAME"
+
+    # Lease timing (from dnsmasq environment, validated as numeric)
+    case "$DNSMASQ_LEASE_EXPIRES" in
+        ''|*[!0-9]*) ;;
+        *) json_add_int expires "$DNSMASQ_LEASE_EXPIRES" ;;
+    esac
+    case "$DNSMASQ_LEASE_LENGTH" in
+        ''|*[!0-9]*) ;;
+        *) json_add_int lease_length "$DNSMASQ_LEASE_LENGTH" ;;
+    esac
+
+    # Client identification
+    [ -n "$DNSMASQ_CLIENT_ID" ] && json_add_string client_id "$DNSMASQ_CLIENT_ID"
+    [ -n "$DNSMASQ_INTERFACE" ] && json_add_string interface "$DNSMASQ_INTERFACE"
+
+    # IPv6 specific fields (IAID may have "T" prefix for temporary addresses)
+    if [ -n "$DNSMASQ_IAID" ]; then
+        local iaid_num
+        iaid_num=$(echo "$DNSMASQ_IAID" | sed 's/^T//')
+        case "$iaid_num" in
+            ''|*[!0-9]*) log err "Invalid DNSMASQ_IAID='$DNSMASQ_IAID', skipping" ;;
+            *)
+                # blobmsg has no unsigned type: send the signed 32-bit
+                # value, the daemon reads it back as unsigned
+                [ "$iaid_num" -lt 2147483648 ] ||
+                    iaid_num=$((iaid_num - 4294967296))
+                json_add_int iaid "$iaid_num"
+                if echo "$DNSMASQ_IAID" | grep -q "^T"; then
+                    json_add_int is_temporary 1
+                else
+                    json_add_int is_temporary 0
+                fi
+                ;;
+        esac
+    fi
+
+    json_dump
+}
+
+# Publish event to ubus
+case "$ACTION" in
+    add|remove|update)
+        [ -z "$IPADDR" ] && exit 0
+
+        payload=$(build_lease_json)
+        if ubus send "$UBUS_EVENT" "$payload" 2>/dev/null; then
+            log debug "$ACTION event for $IPADDR published"
+        else
+            log err "Failed to publish $ACTION event for $IPADDR"
+        fi
+        ;;
+esac
+
+exit 0
