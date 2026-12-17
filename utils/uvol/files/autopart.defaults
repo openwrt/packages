@@ -14,34 +14,14 @@ load_partitions() {
 	return 0
 }
 
-get_partition_by_name_gpt() {
-	local label part parts node name
-	json_get_vars label
-	[ "$label" = "gpt" ] || return
+get_partition_by_start() {
+	local part parts node start
 	json_select "partitions" || return
 	json_get_keys parts
 	for part in $parts; do
 		json_select "$part"
-		json_get_vars node name
-		if [ "$1" = "$name" ]; then
-			echo "$node"
-			break
-		fi
-		json_select ..
-	done
-	json_select ..
-}
-
-get_partition_by_type_mbr() {
-	local label part parts node type
-	json_get_vars label
-	[ "$label" = "dos" ] || return
-	json_select "partitions" || return
-	json_get_keys parts
-	for part in $parts; do
-		json_select "$part"
-		json_get_vars node type
-		if [ "$1" = "$type" ]; then
+		json_get_vars node start
+		if [ "$1" = "$start" ]; then
 			echo "$node"
 			break
 		fi
@@ -72,16 +52,10 @@ get_free_area() {
 
 create_lvm_part() {
 	local disk="$1"
-	local freepart
+	local freepart="$2"
 
-	freepart="$(get_free_area "$disk")"
-	if [ "$freepart" ]; then
-		echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -a "$disk" || return 1
-		partx -a "$disk" 1>/dev/null 2>/dev/null || true
-		return 0
-	else
-		return 1
-	fi
+	echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -a "$disk" || return 1
+	partx -a "$disk" 1>/dev/null 2>/dev/null || true
 }
 
 lvm_init() {
@@ -92,7 +66,7 @@ lvm_init() {
 
 autopart_init() {
 	local fitpart diskdev
-	local lvmpart
+	local freepart freestart lvmpart
 	local diskserial diskhash
 
 	if [ -e "/lib/upgrade/fit.sh" ]; then
@@ -115,10 +89,13 @@ autopart_init() {
 	diskhash="$(echo "$diskserial" | sha256sum | cut -d' ' -f1)"
 
 	part_fixup "/dev/$diskdev"
-	create_lvm_part "/dev/$diskdev" || return
+	freepart="$(get_free_area "/dev/$diskdev")"
+	[ "$freepart" ] || return
+	freestart="${freepart#start=}"
+	freestart="${freestart%%,*}"
+	create_lvm_part "/dev/$diskdev" "$freepart" || return
 	load_partitions "/dev/$diskdev" || return
-	lvmpart="$(get_partition_by_name_gpt "$OWRT_VOLUMES")"
-	[ "$lvmpart" ] || lvmpart="$(get_partition_by_type_mbr "8e")"
+	lvmpart="$(get_partition_by_start "$freestart")"
 	[ "$lvmpart" ] || return
 
 	lvm_init "$lvmpart" "${OWRT_VOLUMES}-${diskhash:0:16}"
