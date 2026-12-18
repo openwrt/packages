@@ -1,0 +1,266 @@
+#!/bin/sh /etc/rc.common
+# Mounts the volumes in /etc/config/veracrypt with auto_mount '1', also when
+# their disk appears; "start <name>" mounts one. stop never forces.
+
+START=45
+STOP=85
+
+VC=/usr/bin/veracrypt
+RUN=/var/run/veracrypt
+FAILED=$RUN/failed
+STOPPING=$RUN/stopping
+LOCK=/var/lock/veracrypt.init
+umask 077
+
+log() {
+	logger -t veracrypt -p "daemon.$1" -s "$2"
+}
+
+# A failed volume is retried on the next start or after a disk is removed,
+# not on every block event.
+fail() {
+	log err "volume '$cfg': $1"
+	FAILED_ANY=1
+	[ -n "$volume" ] && echo "$volume" >> "$FAILED"
+}
+
+# Mounted now: a later block event may retry it again.
+unfail() {
+	[ -f "$FAILED" ] || return 0
+	grep -vxF "$1" "$FAILED" > "$FAILED.new"
+	[ -e "$FAILED" ] && mv "$FAILED.new" "$FAILED" || rm -f "$FAILED.new"
+}
+
+# On a disk that is not there yet: the hotplug handler retries.
+missing() {
+	if [ -n "$requested" ]; then
+		log err "volume '$cfg': $1 is not available"
+		FAILED_ANY=1
+	elif [ -z "$hotplug" ]; then
+		log info "volume '$cfg': $1 is not present"
+	fi
+}
+
+valid_absolute_path() {
+	case "$1" in
+	/?*) return 0 ;;
+	esac
+	return 1
+}
+
+vc_mounted() {
+	"$VC" --text --non-interactive --list "$1" >/dev/null 2>&1
+}
+
+# A regular file owned by root and readable by root only; busybox has no stat.
+root_only() {
+	[ -f "$1" ] && [ ! -L "$1" ] || return 1
+	set -f
+	set -- $(ls -ln "$1")
+	set +f
+	[ "$3" = 0 ] || return 1
+	case "$1" in
+	-r--------|-rw-------) return 0 ;;
+	esac
+	return 1
+}
+
+mount_volume() {
+	local cfg=$1 requested=$2 hotplug=$3
+	local auto_mount volume= mountpoint keyfiles password_file empty_password
+	local pim slot hash filesystem mount_options read_only kf line msg rc
+
+	if [ -n "$requested" ]; then
+		[ "$cfg" = "$requested" ] || return 0
+		TARGET_FOUND=1
+	else
+		config_get_bool auto_mount "$cfg" auto_mount 0
+		[ "$auto_mount" = 1 ] || return 0
+		[ -e "$STOPPING" ] && return 0
+	fi
+
+	config_get volume "$cfg" volume
+	config_get mountpoint "$cfg" mountpoint
+	config_get keyfiles "$cfg" keyfiles
+	config_get password_file "$cfg" password_file
+	config_get_bool empty_password "$cfg" empty_password 0
+	config_get pim "$cfg" pim
+	config_get slot "$cfg" slot
+	config_get hash "$cfg" hash
+	config_get filesystem "$cfg" filesystem
+	config_get mount_options "$cfg" mount_options
+	config_get_bool read_only "$cfg" read_only 0
+
+	valid_absolute_path "$volume" && valid_absolute_path "$mountpoint" ||
+		{ fail "volume and mountpoint must be absolute paths"; return 0; }
+	[ -e "$volume" ] || { missing "'$volume'"; return 0; }
+	[ -n "$hotplug" ] && grep -qxF "$volume" "$FAILED" 2>/dev/null && return 0
+	vc_mounted "$volume" && return 0
+
+	if [ -n "$password_file" ]; then
+		[ -e "$password_file" ] ||
+			{ missing "password_file '$password_file'"; return 0; }
+		root_only "$password_file" ||
+			{ fail "password_file must be a root-only (0600) file"; return 0; }
+		IFS= read -r line < "$password_file"
+		[ -n "$line" ] || { fail "the first line of password_file is empty"; return 0; }
+		line=
+	elif [ "$empty_password" != 1 ]; then
+		# Keyfiles alone never imply an empty password.
+		fail "needs password_file or empty_password '1'"
+		return 0
+	fi
+	set -f
+	IFS=,
+	set -- $keyfiles
+	unset IFS
+	set +f
+	for kf in "$@"; do
+		case "$kf" in
+		token://*|emv://*) continue ;;
+		esac
+		[ -e "$kf" ] || { missing "keyfile '$kf'"; return 0; }
+	done
+
+	set -- --text --non-interactive --protect-hidden=no
+	[ -n "$pim" ] && set -- "$@" --pim="$pim"
+	[ -n "$slot" ] && set -- "$@" --slot="$slot"
+	[ -n "$hash" ] && set -- "$@" --hash="$hash"
+	[ -n "$keyfiles" ] && set -- "$@" --keyfiles="$keyfiles"
+	[ -n "$filesystem" ] && set -- "$@" --filesystem="$filesystem"
+	[ "$read_only" = 1 ] && mount_options="${mount_options:+$mount_options,}ro"
+	[ -n "$mount_options" ] && set -- "$@" --mount-options="$mount_options"
+
+	(umask 022 && mkdir -p "$mountpoint") || { fail "cannot create '$mountpoint'"; return 0; }
+	# A block remove deletes the list while the key is being derived.
+	: >> "$FAILED"
+	# The password goes on stdin, never on the command line.
+	if [ -n "$password_file" ]; then
+		msg=$("$VC" "$@" --stdin "$volume" "$mountpoint" 2>&1 < "$password_file")
+	else
+		msg=$("$VC" "$@" --password= "$volume" "$mountpoint" 2>&1 < /dev/null)
+	fi
+	rc=$?
+	if [ "$rc" != 0 ] || ! vc_mounted "$volume"; then
+		msg="mounting '$volume' failed${msg:+: $msg}"
+		# A disk was removed meanwhile: the next one added may be the right one.
+		[ -e "$FAILED" ] || volume=
+		fail "$msg"
+		return 0
+	fi
+	unfail "$volume"
+
+	# Stopped while the key was being derived: do not leave it mounted.
+	if [ -z "$requested" ] && [ -e "$STOPPING" ]; then
+		"$VC" --text --non-interactive --unmount "$volume" >/dev/null 2>&1
+		return 0
+	fi
+	log notice "volume '$cfg': mounted '$volume' on '$mountpoint'"
+}
+
+unmount_volume() {
+	local cfg=$1 requested=$2 volume msg
+
+	if [ -n "$requested" ]; then
+		[ "$cfg" = "$requested" ] || return 0
+		TARGET_FOUND=1
+	fi
+	config_get volume "$cfg" volume
+	valid_absolute_path "$volume" && vc_mounted "$volume" || return 0
+	if msg=$("$VC" --text --non-interactive --unmount "$volume" 2>&1) ||
+		! vc_mounted "$volume"; then
+		log notice "volume '$cfg': unmounted '$volume'"
+	else
+		log warn "volume '$cfg': '$volume' is in use, left mounted${msg:+: $msg}"
+		FAILED_ANY=1
+	fi
+}
+
+# The lock is released however the shell ends.
+take_lock() {
+	lock "$LOCK" || return 1
+	trap 'lock -u "$LOCK"' EXIT
+	trap 'exit 1' INT TERM HUP
+}
+
+release_lock() {
+	lock -u "$LOCK"
+	trap - EXIT INT TERM HUP
+}
+
+mount_all() {
+	local requested=$1 hotplug=$2
+
+	TARGET_FOUND=0
+	FAILED_ANY=0
+	config_load veracrypt
+	config_foreach mount_volume volume "$requested" "$hotplug"
+	if [ -n "$requested" ] && [ "$TARGET_FOUND" = 0 ]; then
+		log err "no volume section named '$requested'"
+		return 1
+	fi
+	return "$FAILED_ANY"
+}
+
+# Key derivation takes minutes on a router: mount in the background.
+mount_background() {
+	(
+		take_lock || exit 1
+		mount_all "" "$1"
+		release_lock
+	) </dev/null >/dev/null 2>&1 &
+}
+
+start() {
+	local requested=$1 rc
+
+	[ -x "$VC" ] || return 1
+	mkdir -p "$RUN" /var/lock
+	case "$requested" in
+	'')
+		rm -f "$STOPPING" "$FAILED"
+		mount_background
+		return 0
+		;;
+	--hotplug)
+		[ -e "$STOPPING" ] && return 0
+		mount_background 1
+		return 0
+		;;
+	esac
+	take_lock || return 1
+	mount_all "$requested"
+	rc=$?
+	release_lock
+	return "$rc"
+}
+
+# Leave mounted volumes alone.
+restart() {
+	start "$@"
+}
+
+stop() {
+	local requested=$1
+
+	[ -x "$VC" ] || return 0
+	if [ -n "$requested" ]; then
+		# Wait for a running mount, which could mount the volume afterwards.
+		mkdir -p /var/lock
+		take_lock || return 1
+	else
+		# A running background mount unmounts itself; shutdown does not wait.
+		mkdir -p "$RUN"
+		touch "$STOPPING"
+	fi
+	TARGET_FOUND=0
+	FAILED_ANY=0
+	config_load veracrypt
+	config_foreach unmount_volume volume "$requested"
+	[ -n "$requested" ] && release_lock
+	if [ -n "$requested" ] && [ "$TARGET_FOUND" = 0 ]; then
+		log err "no volume section named '$requested'"
+		return 1
+	fi
+	return "$FAILED_ANY"
+}
