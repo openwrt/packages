@@ -283,6 +283,7 @@ proto_modemmanager_init_config() {
 	proto_config_add_boolean allow_roaming
 	proto_config_add_boolean force_connection
 	proto_config_add_int timeout
+	proto_config_add_string multiplex
 	proto_config_add_string init_epsbearer
 	proto_config_add_string init_iptype
 	proto_config_add_string 'init_allowedauth:list(string)'
@@ -580,11 +581,11 @@ proto_modemmanager_setup() {
 	local device apn allowedauth username password pincode
 	local iptype plmn metric signalrate allow_roaming
 	local allowedmode preferredmode force_connection
-	local sourcefilter timeout
+	local sourcefilter timeout multiplex
 	json_get_vars device apn allowedauth username password pincode
 	json_get_vars iptype plmn metric signalrate allow_roaming
 	json_get_vars allowedmode preferredmode force_connection
-	json_get_vars sourcefilter timeout
+	json_get_vars sourcefilter timeout multiplex
 
 	local init_epsbearer
 	local init_iptype init_allowedauth
@@ -732,12 +733,25 @@ proto_modemmanager_setup() {
 	for auth in $allowedauth; do
 		cliauth="${cliauth}${cliauth:+|}$auth"
 	done
+	if [ -n "${multiplex}" ]; then
+		case "${multiplex}" in
+			none|requested|required)
+				echo "setting multiplex mode to '${multiplex}'"
+				;;
+			*)
+				echo "ignoring invalid multiplex value '${multiplex}' (expected: none, requested, required)"
+				multiplex=""
+				;;
+		esac
+	fi
+
 	# Append options to 'connectargs' variable
 	connectargs=""
 	append_param "apn=${apn}"
 	append_param "allow-roaming=${allow_roaming}"
 	append_param "${iptype:+ip-type=${iptype}}"
 	append_param "${plmn:+operator-id=${plmn}}"
+	append_param "${multiplex:+multiplex=${multiplex}}"
 	append_param "${cliauth:+allowed-auth=${cliauth}}"
 	append_param "${username:+user=${username}}"
 	append_param "${password:+password=${password}}"
