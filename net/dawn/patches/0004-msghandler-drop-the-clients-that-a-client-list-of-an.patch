@@ -1,0 +1,206 @@
+From 2c4dba9a81347c580ffc319d8b888fd130a452b8 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sat, 5 Dec 2026 23:37:15 +0000
+Subject: [PATCH 4/6] msghandler: drop the clients that a client list of an AP
+ no longer has
+
+A client entry is created and refreshed from the client lists of
+hostapd, and deleted when hostapd reports a deauthentication or when it
+was not refreshed for remove_client seconds. hostapd does not report a
+client that left with a fast BSS transition to another BSS, so the
+entry of the old BSS stays until it expires.
+
+Until then DAWN sends BEACON requests for that client to the old BSS,
+one for each AP, and hostapd rejects them:
+
+  hostapd: Beacon request: 86:fb:a8:d4:9b:2a is not connected
+  dawn: Client / BSSID = 86:FB:A8:D4:9B:2A / A8:5E:45:92:C4:C8: BEACON REQUEST failed
+
+With eight APs to measure this is logged 16 times for each roam, and
+2500 times a day on an AP where one phone changes between the two
+bands. The client is also evaluated for a kick from an AP that it has
+left.
+
+A client list is complete, so drop the entries of the AP that the list
+did not refresh. This also applies to the client lists that other
+DAWN instances send.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ src/include/datastorage.h   |  2 ++
+ src/storage/datastorage.c   | 19 +++++++++++++++++++
+ src/test/client_list.script | 29 +++++++++++++++++++++++++++++
+ src/test/run_tests.sh       |  2 +-
+ src/test/test_storage.c     | 33 +++++++++++++++++++++++++++++++++
+ src/utils/msghandler.c      | 11 +++++++++++
+ 6 files changed, 95 insertions(+), 1 deletion(-)
+ create mode 100644 src/test/client_list.script
+
+diff --git a/src/include/datastorage.h b/src/include/datastorage.h
+index 8f8c1ba..ea9812e 100644
+--- a/src/include/datastorage.h
++++ b/src/include/datastorage.h
+@@ -339,6 +339,8 @@ probe_entry* probe_array_update_rssi(struct dawn_mac client_addr, ap* this_ap, u
+ 
+ void remove_old_client_entries(time_t current_time, long long int threshold);
+ 
++void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time);
++
+ client* client_array_update_entry(client* entry, time_t expiry);
+ 
+ client *insert_client_to_array(client *entry, time_t expiry);
+diff --git a/src/storage/datastorage.c b/src/storage/datastorage.c
+index 6e493b9..cbc7a89 100644
+--- a/src/storage/datastorage.c
++++ b/src/storage/datastorage.c
+@@ -1438,6 +1438,25 @@ void remove_old_client_entries(time_t current_time, long long int threshold) {
+     }
+ }
+ 
++// A client list of an AP is complete: drop the clients of that AP which the
++// list did not refresh.  list_time is the time just before the list was applied.
++void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time) {
++    dawnlog_debug_func("Entering...");
++
++    dawn_mutex_require(&client_array_mutex);
++    client **i = &client_set_bc;
++    while (*i != NULL) {
++        if (mac_is_equal_bb((*i)->bssid_addr, bssid_mac) && (*i)->time < list_time) {
++            dawnlog_info("Client " MACSTR ": no longer in the client list of " MACSTR "\n",
++                MAC2STR((*i)->client_addr.u8), MAC2STR(bssid_mac.u8));
++            client_array_unlink_entry(i, false);
++        }
++        else {
++            i = &((*i)->next_entry_bc);
++        }
++    }
++}
++
+ void remove_old_probe_entries(time_t current_time, long long int threshold) {
+     dawnlog_debug_func("Entering...");
+ 
+diff --git a/src/test/client_list.script b/src/test/client_list.script
+new file mode 100644
+index 0000000..a8028cd
+--- /dev/null
++++ b/src/test/client_list.script
+@@ -0,0 +1,29 @@
++# A client list of an AP drops the clients of that AP which it does not have
++dawn default
++
++ap bssid=11:11:11:00:00:01 freq=5180 ssid=lst neighbors=111111000001
++ap bssid=11:11:11:00:00:02 freq=5500 ssid=lst neighbors=111111000002
++
++faketime set 1000
++client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
++client client=c1:00:00:00:00:02 bssid=11:11:11:00:00:01 freq=5180
++client client=c1:00:00:00:00:03 bssid=11:11:11:00:00:02 freq=5500
++
++# The next list of the first AP has only the first client
++faketime set 1010
++client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
++remove_stale_clients 11:11:11:00:00:01 1010
++expect_client c1:00:00:00:00:01 11:11:11:00:00:01
++expect_no_client c1:00:00:00:00:02
++
++# The client of the other AP is older than the list, but not on that AP
++expect_client c1:00:00:00:00:03 11:11:11:00:00:02
++
++# A list with the same time stamp as the entry keeps it
++remove_stale_clients 11:11:11:00:00:01 1010
++expect_client c1:00:00:00:00:01 11:11:11:00:00:01
++
++# An empty list drops the last client of the AP
++remove_stale_clients 11:11:11:00:00:01 1011
++expect_no_client c1:00:00:00:00:01
++expect_client c1:00:00:00:00:03 11:11:11:00:00:02
+diff --git a/src/test/run_tests.sh b/src/test/run_tests.sh
+index b366fb1..408cdaf 100755
+--- a/src/test/run_tests.sh
++++ b/src/test/run_tests.sh
+@@ -9,7 +9,7 @@ fail=0
+ 
+ mkdir -p "$LOGDIR" || exit 1
+ 
+-for s in ieee80211_freq kick_absolute_rssi kick_request_limit; do
++for s in ieee80211_freq kick_absolute_rssi kick_request_limit client_list; do
+ 	log="$LOGDIR/$s.log"
+ 	if "$TEST_STORAGE" -q --script "$DIR/$s.script" > "$log" 2>&1 && ! grep -q "FAIL" "$log"; then
+ 		echo "PASS $s ($(grep -c PASS "$log") checks)"
+diff --git a/src/test/test_storage.c b/src/test/test_storage.c
+index bc66359..62b1b26 100644
+--- a/src/test/test_storage.c
++++ b/src/test/test_storage.c
+@@ -601,6 +601,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                 remove_old_client_entries(faketime, atol(argv[1]));
+             }
+         }
++        else if (strcmp(*argv, "remove_stale_clients") == 0)
++        {
++            // remove_stale_clients <bssid> <list time>: as after a client list of the AP
++            args_required = 3;
++            if (curr_arg + args_required <= argc)
++            {
++                struct dawn_mac bssid_mac;
++
++                hwaddr_aton(argv[1], bssid_mac.u8);
++
++                dawn_mutex_lock(&client_array_mutex);
++                remove_stale_client_entries(bssid_mac, atol(argv[2]));
++                dawn_mutex_unlock(&client_array_mutex);
++            }
++        }
+         else if (strcmp(*argv, "remove_old_probe_entries") == 0)
+         {
+             args_required = 2;
+@@ -1081,6 +1096,24 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                     ret = -1;
+             }
+         }
++        else if (strcmp(*argv, "expect_no_client") == 0)
++        {
++            // expect_no_client <client>: client is not associated to any AP
++            args_required = 2;
++            if (curr_arg + args_required <= argc)
++            {
++                struct dawn_mac client_mac;
++
++                hwaddr_aton(argv[1], client_mac.u8);
++
++                client* c = client_array_get_client(client_mac);
++
++                printf("expect_no_client: %s on " MACSTR " %s\n", argv[1],
++                    MAC2STR(c ? c->bssid_addr.u8 : dawn_mac_null.u8), c ? "FAIL" : "PASS");
++                if (c)
++                    ret = -1;
++            }
++        }
+         else if (strcmp(*argv, "expect_client") == 0)
+         {
+             // expect_client <client> <bssid>: client is associated to bssid
+diff --git a/src/utils/msghandler.c b/src/utils/msghandler.c
+index c80838c..0d6c2a1 100644
+--- a/src/utils/msghandler.c
++++ b/src/utils/msghandler.c
+@@ -531,10 +531,21 @@ int parse_to_clients(struct blob_attr* msg) {
+     // Get clients
+     if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ]) {
+         int num_stations = 0;
++        time_t list_time = time(0);
++        struct dawn_mac list_bssid;
++
+         num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
+             blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
+             blobmsg_get_u8(tb[CLIENT_TABLE_HT]), blobmsg_get_u8(tb[CLIENT_TABLE_VHT]));
+ 
++        // The list is complete.  A client that left with an FT roam is not
++        // reported as deauthenticated, it is just no longer in the list.
++        if (!hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), list_bssid.u8)) {
++            dawn_mutex_lock(&client_array_mutex);
++            remove_stale_client_entries(list_bssid, list_time);
++            dawn_mutex_unlock(&client_array_mutex);
++        }
++
+         // Get AP
+         ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
+         hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), ap_entry->bssid_addr.u8);

@@ -1,0 +1,43 @@
+From 6d1c2d00af23bcd68718a0399482c2a3c72c26d0 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Wed, 9 Dec 2026 16:46:19 +0000
+Subject: [PATCH 5/6] msghandler: ignore the listed clients which are not
+ associated
+
+hostapd keeps a station which it has disassociated, for inactivity or
+for missing ACKs, in its client list with "assoc" false until it
+deauthenticates it. That can be 30 seconds later:
+
+  03:36:24 hostapd: phy0-ap0: STA a2:6d:86:12:fa:0b IEEE 802.11: disconnected due to excessive missing ACKs
+  03:36:45 hostapd: Beacon request: a2:6d:86:12:fa:0b is not connected
+  03:36:45 dawn: Client / BSSID = A2:6D:86:12:FA:0B / 20:05:B7:01:28:42: BEACON REQUEST failed
+  03:36:54 hostapd: phy0-ap0: STA a2:6d:86:12:fa:0b IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)
+
+DAWN reads the flag and does not use it, so it takes such a station
+for a client, counts it in the stations of the AP and sends BEACON
+requests to it.
+
+Skip those entries. The client entry is then dropped as one which the
+list no longer has.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ src/utils/msghandler.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/utils/msghandler.c b/src/utils/msghandler.c
+index 0d6c2a1..52c2792 100644
+--- a/src/utils/msghandler.c
++++ b/src/utils/msghandler.c
+@@ -503,6 +503,11 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
+         blobmsg_parse(client_policy, __CLIENT_MAX, tb, blobmsg_data(attr), blobmsg_len(attr));
+         //char* str = blobmsg_format_json_indent(attr, true, -1);
+ 
++        // hostapd keeps a station which it has disassociated in its list
++        // until it deauthenticates it, which can be half a minute later.
++        if (tb[CLIENT_ASSOC] && !blobmsg_get_u8(tb[CLIENT_ASSOC]))
++            continue;
++
+         dump_client(tb, str2mac((char*)hdr->name), bssid_addr, freq, ht_supported, vht_supported);
+         station_count++;
+     }

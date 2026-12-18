@@ -1,0 +1,702 @@
+From e25412d489ba45d2a3d5138c47069ff4997a3d5b Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sat, 5 Dec 2026 12:04:37 +0000
+Subject: [PATCH 1/6] datastorage: limit the BSS transition requests a client
+ leaves unanswered
+
+A client that does not act on a BSS transition request is asked again
+each time its AP is evaluated, for as long as the kick condition holds.
+Some clients never answer at all. On a network of four APs, two such
+clients with a signal below rssi_center, which no other AP could hear,
+were sent 95,000 requests in a week, one every ten seconds each.
+
+kick_clients() also stops at the first client it kicks, so a client at
+the head of the list that never moves keeps the clients after it from
+being evaluated.
+
+Add the option max_kick_requests. Count the requests a client leaves
+unanswered in a row, and stop asking once the limit is reached. The
+client is no longer counted as kicked then, so the evaluation continues
+with the next one.
+
+A BSS transition response starts the count again, whatever its status
+code. A client that rejects a request does listen, and its answer can
+be different the next time, when it sees another AP. hostapd reports
+the response to its ubus subscribers as "bss-transition-response".
+
+The count is also dropped when the client deauthenticates or
+(re)associates, or is missing from the client list of the AP in two
+evaluations in a row, so a client that left and came back, possibly
+with new firmware, is asked again.
+
+Nor is a client left alone for good that was asleep when it was asked,
+or could see no other AP then. Add the option remove_kick_request to
+the times section, 3600 seconds by default. The count is forgotten when
+the last request is older than that, and the client is asked again, up
+to the limit. A value of 0 keeps the count until the client answers or
+reconnects.
+
+The count is kept in a list of its own, as the 802.11v kick deletes the
+client entry and hostapd's next client list creates a new one if the
+client stayed.
+
+The default is 3. A value of 0 removes the limit, which is the
+behaviour until now.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ CONFIGURE.md                       |   2 +
+ src/include/datastorage.h          |   9 ++
+ src/include/msghandler.h           |   2 +
+ src/storage/datastorage.c          | 130 +++++++++++++++++++++++++++++
+ src/test/kick_request_limit.script | 124 +++++++++++++++++++++++++++
+ src/test/run_tests.sh              |   2 +-
+ src/test/test_storage.c            |  45 +++++++++-
+ src/utils/dawn_uci.c               |   6 ++
+ src/utils/msghandler.c             |  33 ++++++++
+ src/utils/ubus.c                   |  10 +++
+ 10 files changed, 360 insertions(+), 3 deletions(-)
+ create mode 100644 src/test/kick_request_limit.script
+
+diff --git a/CONFIGURE.md b/CONFIGURE.md
+index 4f8371b..e282c2f 100644
+--- a/CONFIGURE.md
++++ b/CONFIGURE.md
+@@ -160,6 +160,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
+ |eval_probe_req|Control whether PROBE frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
+ |kicking|Method to select clients to move to better AP|0 = Disabled; 1 = RSSI Comparison; 2 = Absolute RSSI; [3 = Both]. See note 1.|
+ |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
++|max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit|
+ |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
+ |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|
+ |min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.|
+@@ -278,6 +279,7 @@ grep 'CONFIG-T:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
+ |con_timeout|Timespan until a connection is seen as disconnected|[60]|
+ |remove_ap|Timer to remove expired AP entries from core data set|[460]|
+ |remove_client|Timer to remove expired client entries from core data set|[15]|
++|remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never|
+ |remove_probe|Timer to remove expired PROBE and BEACON entries from core data set|[30]|
+ |update_beacon_reports|Timer to ask all connected clients for a new BEACON REPORT|[20]|
+ |update_chan_util|Timer to get recent channel utilization figure for each local BSSID|[5]|
+diff --git a/src/include/datastorage.h b/src/include/datastorage.h
+index dabdeea..8f8c1ba 100644
+--- a/src/include/datastorage.h
++++ b/src/include/datastorage.h
+@@ -79,6 +79,7 @@ struct probe_metric_s {
+     int deny_auth_reason;
+     int deny_assoc_reason;
+     int min_number_to_kick; // kick_clients()
++    int max_kick_requests; // kick_clients()
+     int chan_util_avg_period;
+     int set_hostapd_nr;
+     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
+@@ -118,6 +119,7 @@ struct time_config_s {
+     time_t update_chan_util; // Refresh per radio / SSID channel util info
+     time_t update_beacon_reports; // Request BEACON from capable clients
+     time_t con_timeout; // Check for connection timeouts.
++    time_t remove_kick_request; // Forget the BSS transition requests a client left unanswered
+ };
+ 
+ struct local_config_s {
+@@ -345,6 +347,13 @@ int kick_clients(struct dawn_mac bssid, uint32_t id);
+ 
+ void update_iw_info(struct dawn_mac bssid);
+ 
++// BSS transition requests a client left unanswered: forget them on an answer,
++// and when the client leaves or (re)associates
++void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac);
++
++// ... and when the last of them is older than the threshold, unless that is 0
++void remove_old_kick_requests(time_t current_time, long long int threshold);
++
+ client** client_find_first_bc_entry(struct dawn_mac bssid_mac, struct dawn_mac client_mac, int do_client);
+ 
+ client *client_array_get_client(const struct dawn_mac client_addr);
+diff --git a/src/include/msghandler.h b/src/include/msghandler.h
+index c77f8be..137f689 100644
+--- a/src/include/msghandler.h
++++ b/src/include/msghandler.h
+@@ -43,4 +43,6 @@ int handle_network_msg(char* msg);
+ 
+ int handle_deauth_req(struct blob_attr* msg);
+ 
++int handle_bss_transition_response(struct blob_attr* msg);
++
+ #endif
+diff --git a/src/storage/datastorage.c b/src/storage/datastorage.c
+index b580b46..3ac3c73 100644
+--- a/src/storage/datastorage.c
++++ b/src/storage/datastorage.c
+@@ -575,6 +575,118 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
+     return better_ap_found;
+ }
+ 
++// Number of BSS transition requests each client of an AP of this DAWN instance
++// has left unanswered in a row.  A response of the client, also one that
++// rejects the request, starts the count again.  This is not kept in the client
++// entry, which is deleted by a kick and created again from the next client
++// list of hostapd if the client stayed.
++struct kick_request {
++    struct kick_request* next;
++    struct dawn_mac bssid_addr;
++    struct dawn_mac client_addr;
++    uint32_t count;
++    time_t time; // of the last request: remove_old_kick_requests()
++    bool missing; // not in the client list at the last evaluation
++};
++
++static struct kick_request* kick_request_set = NULL;
++
++static struct kick_request** kick_request_find(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
++    dawn_mutex_require(&client_array_mutex);
++
++    struct kick_request** i = &kick_request_set;
++    while (*i != NULL && !(mac_is_equal_bb((*i)->bssid_addr, bssid_mac) && mac_is_equal_bb((*i)->client_addr, client_mac)))
++        i = &((*i)->next);
++
++    return i;
++}
++
++static uint32_t kick_request_count(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
++    struct kick_request* i = *kick_request_find(bssid_mac, client_mac);
++
++    return i ? i->count : 0;
++}
++
++static uint32_t kick_request_add(struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t request_time) {
++    struct kick_request** i = kick_request_find(bssid_mac, client_mac);
++
++    if (*i == NULL) {
++        *i = dawn_calloc(1, sizeof(struct kick_request));
++        if (*i == NULL)
++            return 0;
++
++        (*i)->bssid_addr = bssid_mac;
++        (*i)->client_addr = client_mac;
++    }
++
++    (*i)->time = request_time;
++
++    return ++(*i)->count;
++}
++
++void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
++    struct kick_request** i = kick_request_find(bssid_mac, client_mac);
++
++    if (*i != NULL) {
++        struct kick_request* old = *i;
++        *i = old->next;
++        dawn_free(old);
++    }
++}
++
++// Forget the clients whose last request is older than the threshold, so a
++// client that did not answer is asked again after a while.  It may have been
++// asleep, or see another AP by now.
++void remove_old_kick_requests(time_t current_time, long long int threshold) {
++    dawnlog_debug_func("Entering...");
++
++    dawn_mutex_require(&client_array_mutex);
++
++    if (threshold <= 0)
++        return;
++
++    struct kick_request** i = &kick_request_set;
++    while (*i != NULL) {
++        if ((*i)->time < current_time - threshold) {
++            struct kick_request* old = *i;
++            *i = old->next;
++            dawn_free(old);
++        }
++        else {
++            i = &((*i)->next);
++        }
++    }
++}
++
++// Forget the clients that are no longer associated to the AP.  A kick deletes
++// the client entry, and the next client list of hostapd creates it again if
++// the client stayed, so only a client that is missing twice in a row is gone.
++static void kick_request_prune(struct dawn_mac bssid_mac) {
++    dawn_mutex_require(&client_array_mutex);
++
++    struct kick_request** i = &kick_request_set;
++    while (*i != NULL) {
++        if (mac_is_equal_bb((*i)->bssid_addr, bssid_mac)) {
++            client* c = *client_find_first_bc_entry(bssid_mac, (*i)->client_addr, true);
++
++            if (c != NULL && mac_is_equal_bb(c->bssid_addr, bssid_mac) && mac_is_equal_bb(c->client_addr, (*i)->client_addr)) {
++                (*i)->missing = false;
++            }
++            else if (!(*i)->missing) {
++                (*i)->missing = true;
++            }
++            else {
++                struct kick_request* old = *i;
++                *i = old->next;
++                dawn_free(old);
++                continue;
++            }
++        }
++
++        i = &((*i)->next);
++    }
++}
++
+ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+     dawnlog_debug_func("Entering...");
+ 
+@@ -592,6 +704,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+ 
+     dawnlog_info("AP BSSID " MACSTR ": Looking for candidates to kick\n", MAC2STR(kicking_ap->bssid_addr.u8));
+ 
++    kick_request_prune(kicking_ap->bssid_addr);
++
+     // Seach for BSSID
+     client *j = *client_find_first_bc_entry(kicking_ap->bssid_addr, dawn_mac_null, false);
+ 
+@@ -688,6 +802,12 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+                     if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0 && rx_rate > dawn_metric.bandwidth_threshold) {
+                         dawnlog_info("Client " MACSTR ": Don't kick due to active data transfer: RX rate %f exceeds %d limit\n", MAC2STR(j->client_addr.u8), rx_rate, dawn_metric.bandwidth_threshold);
+                     }
++                    else if (dawn_metric.max_kick_requests > 0 &&
++                             kick_request_count(j->bssid_addr, j->client_addr) >= (uint32_t)dawn_metric.max_kick_requests) {
++                        // The client does not answer.  It is not counted as kicked, so the
++                        // clients after it are evaluated.
++                        dawnlog_info("Client " MACSTR ": Don't kick as it left %d requests unanswered\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
++                    }
+                     else
+                     {
+                         if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0)
+@@ -704,6 +824,16 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+                                 dawnlog_info("Kicking NR entry: " NR_MACSTR ", score=%d\n", NR_MAC2STR(n->nr_ap->neighbor_report), n->score);
+                         }
+ 
++                        // j is deleted by a successful 802.11v kick, so count the request first.
++                        // The time of the client entry is that of the last client list.
++                        if (dawn_metric.max_kick_requests > 0 &&
++                            kick_request_add(j->bssid_addr, j->client_addr, j->time) == (uint32_t)dawn_metric.max_kick_requests) {
++                            if (timeout_config.remove_kick_request > 0)
++                                dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one for %lld seconds unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests, (long long)timeout_config.remove_kick_request);
++                            else
++                                dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
++                        }
++
+                         // here we should send a messsage to set the probe.count for all aps to the min that there is no delay between switching
+                         // the hearing map is full...
+                         send_set_probe(j->client_addr);
+diff --git a/src/test/kick_request_limit.script b/src/test/kick_request_limit.script
+new file mode 100644
+index 0000000..1e601e9
+--- /dev/null
++++ b/src/test/kick_request_limit.script
+@@ -0,0 +1,124 @@
++# Limit of unanswered BSS transition requests to a client (max_kick_requests)
++dawn default
++dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70 btm_ignore=1 max_kick_requests=0
++
++ap bssid=11:11:11:00:00:01 freq=5180 ssid=lim neighbors=111111000001
++ap bssid=11:11:11:00:00:02 freq=5500 ssid=lim neighbors=111111000002
++
++# No limit: a client that stays is asked on every evaluation.  "kick" repeats
++# kick_clients() until no client was kicked, at most 1001 times.
++client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
++probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-80 freq=5180
++kick 11:11:11:00:00:01 0
++expect_btm 1001
++expect_client c1:00:00:00:00:01 11:11:11:00:00:01
++
++# The default limit of 3: three requests without an answer, then the client is
++# left alone
++dawn max_kick_requests=3
++kick 11:11:11:00:00:01 0
++expect_btm 3
++kick 11:11:11:00:00:01 0
++expect_btm 0
++
++# A second client with a low signal is still asked, and also three times
++client client=c1:00:00:00:00:02 bssid=11:11:11:00:00:01 freq=5180
++probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:02 signal=-80 freq=5180
++kick 11:11:11:00:00:01 0
++expect_btm 3
++kick 11:11:11:00:00:01 0
++expect_btm 0
++
++# The first client reconnects: it is asked again
++kick_request_forget 11:11:11:00:00:01 c1:00:00:00:00:01
++kick 11:11:11:00:00:01 0
++expect_btm 3
++
++# A client that answers, here by staying as it rejects the request, is not
++# limited
++dawn btm_answer=1
++client client=c1:00:00:00:00:04 bssid=11:11:11:00:00:01 freq=5180
++probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:04 signal=-80 freq=5180
++kick 11:11:11:00:00:01 0
++expect_btm 1001
++dawn btm_answer=0
++probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:04 signal=-60 freq=5180
++
++# A client that follows the request is not limited on the next AP
++dawn btm_ignore=0
++client client=c1:00:00:00:00:03 bssid=11:11:11:00:00:01 freq=5180
++probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:03 signal=-80 freq=5180
++kick 11:11:11:00:00:01 0
++expect_btm 1
++expect_client c1:00:00:00:00:03 11:11:11:00:00:02
++
++# The same with the 802.11v kick of the RSSI comparison (kicking=1), where
++# the client entry is deleted by the kick and comes back from hostapd
++dawn kicking=1 btm_ignore=1 max_kick_requests=2
++ap bssid=22:22:22:00:00:01 freq=5180 ssid=cmp neighbors=222222000001
++ap bssid=22:22:22:00:00:02 freq=5500 ssid=cmp neighbors=222222000002
++client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
++probe bssid=22:22:22:00:00:01 client=c2:00:00:00:00:01 signal=-85 freq=5180
++probe bssid=22:22:22:00:00:02 client=c2:00:00:00:00:01 signal=-50 freq=5500
++kick 22:22:22:00:00:01 0
++expect_btm 1
++client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
++kick 22:22:22:00:00:01 0
++expect_btm 1
++client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
++kick 22:22:22:00:00:01 0
++expect_btm 0
++expect_client c2:00:00:00:00:01 22:22:22:00:00:01
++
++# The client leaves without a deauth and is missing for two evaluations:
++# it is forgotten, and asked again when it is back
++faketime add 1000
++remove_old_client_entries 10
++kick 22:22:22:00:00:01 0
++kick 22:22:22:00:00:01 0
++client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
++kick 22:22:22:00:00:01 0
++expect_btm 1
++
++# The count expires: a client that was left alone is asked again when its
++# last request is older than remove_kick_request, here 3600 s.  The client
++# list of hostapd refreshes the client entry in the meantime.
++dawn kicking=2 min_number_to_kick=1 max_kick_requests=3 btm_ignore=1 btm_answer=0
++ap bssid=44:44:44:00:00:01 freq=5180 ssid=exp neighbors=444444000001
++ap bssid=44:44:44:00:00:02 freq=5500 ssid=exp neighbors=444444000002
++faketime set 100000
++client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
++probe bssid=44:44:44:00:00:01 client=c4:00:00:00:00:01 signal=-80 freq=5180
++kick 44:44:44:00:00:01 0
++expect_btm 3
++faketime add 3600
++client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
++remove_old_kick_requests 3600
++kick 44:44:44:00:00:01 0
++expect_btm 0
++faketime add 1
++client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
++remove_old_kick_requests 3600
++kick 44:44:44:00:00:01 0
++expect_btm 3
++kick 44:44:44:00:00:01 0
++expect_btm 0
++
++# The time starts again with those requests
++faketime add 3600
++client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
++remove_old_kick_requests 3600
++kick 44:44:44:00:00:01 0
++expect_btm 0
++faketime add 2
++remove_old_kick_requests 3600
++kick 44:44:44:00:00:01 0
++expect_btm 3
++
++# With remove_kick_request 0 the count is kept until the client answers or
++# reconnects
++faketime add 1000000
++client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
++remove_old_kick_requests 0
++kick 44:44:44:00:00:01 0
++expect_btm 0
+diff --git a/src/test/run_tests.sh b/src/test/run_tests.sh
+index 7754a92..b366fb1 100755
+--- a/src/test/run_tests.sh
++++ b/src/test/run_tests.sh
+@@ -9,7 +9,7 @@ fail=0
+ 
+ mkdir -p "$LOGDIR" || exit 1
+ 
+-for s in ieee80211_freq kick_absolute_rssi; do
++for s in ieee80211_freq kick_absolute_rssi kick_request_limit; do
+ 	log="$LOGDIR/$s.log"
+ 	if "$TEST_STORAGE" -q --script "$DIR/$s.script" > "$log" 2>&1 && ! grep -q "FAIL" "$log"; then
+ 		echo "PASS $s ($(grep -c PASS "$log") checks)"
+diff --git a/src/test/test_storage.c b/src/test/test_storage.c
+index f34cad8..a23ac19 100644
+--- a/src/test/test_storage.c
++++ b/src/test/test_storage.c
+@@ -27,6 +27,8 @@ void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
+ 
+ // Calls of the stubs below, checked and reset by expect_btm / expect_beacon_requests
+ static int btm_requests = 0;
++static int btm_ignore = 0; // clients stay on their AP after a BSS transition request
++static int btm_answer = 0; // ... but answer it
+ static int beacon_requests = 0;
+ 
+ int ubus_send_beacon_request(client *c, ap *a, int d, int id)
+@@ -50,7 +52,10 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
+     printf("bss_transition_request() was called...\n");
+     btm_requests++;
+ 
+-    if (neighbor_list != NULL)
++    if (btm_answer)
++        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
++
++    if (neighbor_list != NULL && !btm_ignore)
+     {
+         // Fake a client being disassociated and then rejoining on the recommended neighbor
+         client* mc = client_array_get_client(client_addr);
+@@ -77,8 +82,12 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
+ int ret = 0;
+ 
+     printf("wnm_disassoc_imminent() was called...\n");
++    btm_requests++;
++
++    if (btm_answer)
++        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+ 
+-    if (neighbor_list != NULL)
++    if (neighbor_list != NULL && !btm_ignore)
+     {
+         // Fake a client being disassociated and then rejoining on the recommended neighbor
+         client *mc = client_array_get_client(client_addr);
+@@ -658,6 +667,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                     dawn_metric.deny_auth_reason = 1;
+                     dawn_metric.deny_assoc_reason = 17;
+                     dawn_metric.min_number_to_kick = 3;
++                    dawn_metric.max_kick_requests = 3;
+                     dawn_metric.chan_util_avg_period = 3;
+                     dawn_metric.set_hostapd_nr = 1;
+                     dawn_metric.disassoc_nr_length = 6;
+@@ -696,6 +706,9 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                 else if (!strncmp(fn, "deny_auth_reason=", 17)) load_int(&dawn_metric.deny_auth_reason, fn + 17);
+                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
+                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
++                else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
++                else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
++                else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
+                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
+                 else if (!strncmp(fn, "set_hostapd_nr=", 15)) load_int(&dawn_metric.set_hostapd_nr, fn + 15);
+                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
+@@ -952,6 +965,34 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                 while ((kick_clients(kick_mac, kick_id) != 0) && safety_count--);
+             }
+         }
++        else if (strcmp(*argv, "remove_old_kick_requests") == 0)
++        {
++            // remove_old_kick_requests <threshold>: as the daemon does with remove_kick_request
++            args_required = 2;
++            if (curr_arg + args_required <= argc)
++            {
++                dawn_mutex_lock(&client_array_mutex);
++                remove_old_kick_requests(faketime, atol(argv[1]));
++                dawn_mutex_unlock(&client_array_mutex);
++            }
++        }
++        else if (strcmp(*argv, "kick_request_forget") == 0)
++        {
++            // kick_request_forget <bssid> <client>: as on an answer, deauth or (re)association of the client
++            args_required = 3;
++            if (curr_arg + args_required <= argc)
++            {
++                struct dawn_mac bssid_mac;
++                struct dawn_mac client_mac;
++
++                hwaddr_aton(argv[1], bssid_mac.u8);
++                hwaddr_aton(argv[2], client_mac.u8);
++
++                dawn_mutex_lock(&client_array_mutex);
++                kick_request_forget(bssid_mac, client_mac);
++                dawn_mutex_unlock(&client_array_mutex);
++            }
++        }
+         else if (strcmp(*argv, "better_ap_available") == 0)
+         {
+             args_required = 5;
+diff --git a/src/utils/dawn_uci.c b/src/utils/dawn_uci.c
+index 353f655..bd6b826 100644
+--- a/src/utils/dawn_uci.c
++++ b/src/utils/dawn_uci.c
+@@ -80,6 +80,7 @@ struct time_config_s uci_get_time_config() {
+         .update_chan_util = 5,
+         .update_beacon_reports = 20,
+         .con_timeout = 60,
++        .remove_kick_request = 3600,
+     };
+ 
+     dawnlog_debug_func("Entering...");
+@@ -108,6 +109,8 @@ struct time_config_s uci_get_time_config() {
+             DAWN_SET_CONFIG_TIME(ret, s, update_beacon_reports);
+             //CONFIG-T: con_timeout|Timespan to check if a connection timed out|[60]
+             DAWN_SET_CONFIG_TIME(ret, s, con_timeout);
++            //CONFIG-T: remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never
++            DAWN_SET_CONFIG_TIME(ret, s, remove_kick_request);
+             return ret;
+         }
+     }
+@@ -261,6 +264,8 @@ struct probe_metric_s uci_get_dawn_metric() {
+         .eval_probe_req = 0,
+         // CONFIG-G: min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]
+         .min_number_to_kick = 3,
++        // CONFIG-G: max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit
++        .max_kick_requests = 3,
+         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
+         .set_hostapd_nr = 0,
+         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)
+@@ -341,6 +346,7 @@ struct probe_metric_s uci_get_dawn_metric() {
+         DAWN_SET_CONFIG_INT(ret, global_s, deny_assoc_reason);
+         DAWN_SET_CONFIG_INT(ret, global_s, eval_probe_req);
+         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
++        DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
+         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
+         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);
+         DAWN_SET_CONFIG_INT(ret, global_s, max_station_diff);
+diff --git a/src/utils/msghandler.c b/src/utils/msghandler.c
+index 14bc64e..c80838c 100644
+--- a/src/utils/msghandler.c
++++ b/src/utils/msghandler.c
+@@ -248,6 +248,7 @@ int handle_deauth_req(struct blob_attr* msg) {
+     dawn_mutex_lock(&client_array_mutex);
+ 
+     client_array_delete_bc(notify_req.bssid_addr, notify_req.client_addr);
++    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
+ 
+     dawn_mutex_unlock(&client_array_mutex);
+ 
+@@ -256,6 +257,25 @@ int handle_deauth_req(struct blob_attr* msg) {
+     return 0;
+ }
+ 
++// The client answered a BSS transition request.  Whatever the answer is, it
++// does listen to the requests.
++int handle_bss_transition_response(struct blob_attr* msg) {
++
++    dawnlog_debug_func("Entering...");
++
++    hostapd_notify_entry notify_req;
++    if (parse_to_hostapd_notify(msg, &notify_req))
++        return 0;
++
++    dawn_mutex_lock(&client_array_mutex);
++
++    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
++
++    dawn_mutex_unlock(&client_array_mutex);
++
++    return 0;
++}
++
+ static int handle_set_probe(struct blob_attr* msg) {
+ 
+     dawnlog_debug_func("Entering...");
+@@ -628,6 +648,7 @@ enum {
+     UCI_DENY_ASSOC_REASON,
+     UCI_USE_DRIVER_RECOG,
+     UCI_MIN_NUMBER_TO_KICK,
++    UCI_MAX_KICK_REQUESTS,
+     UCI_CHAN_UTIL_AVG_PERIOD,
+     UCI_SET_HOSTAPD_NR,
+     UCI_DURATION,
+@@ -668,6 +689,7 @@ enum {
+     UCI_UPDATE_CHAN_UTIL,
+     UCI_UPDATE_BEACON_REPORTS,
+     UCI_CON_TIMEOUT,
++    UCI_REMOVE_KICK_REQUEST,
+     __UCI_TIMES_MAX,
+ };
+ 
+@@ -690,6 +712,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
+         [UCI_DENY_AUTH_REASON] = {.name = "deny_auth_reason", .type = BLOBMSG_TYPE_INT32},
+         [UCI_DENY_ASSOC_REASON] = {.name = "deny_assoc_reason", .type = BLOBMSG_TYPE_INT32},
+         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
++        [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
+         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
+         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
+         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
+@@ -726,6 +749,7 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
+         [UCI_UPDATE_CHAN_UTIL] = {.name = "update_chan_util", .type = BLOBMSG_TYPE_INT32},
+         [UCI_UPDATE_BEACON_REPORTS] = {.name = "update_beacon_reports", .type = BLOBMSG_TYPE_INT32},
+         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
++        [UCI_REMOVE_KICK_REQUEST] = {.name = "remove_kick_request", .type = BLOBMSG_TYPE_INT32},
+ };
+ 
+ static void set_uci_item(char* m, struct blob_attr* a)
+@@ -803,6 +827,12 @@ static int handle_uci_config(struct blob_attr* msg) {
+     sprintf(cmd_buffer, "dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
+     uci_set_network(cmd_buffer);
+ 
++    // An older DAWN instance does not send this
++    if (tb_metric[UCI_MAX_KICK_REQUESTS]) {
++        sprintf(cmd_buffer, "dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
++        uci_set_network(cmd_buffer);
++    }
++
+     sprintf(cmd_buffer, "dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
+     uci_set_network(cmd_buffer);
+ 
+@@ -910,6 +940,9 @@ static int handle_uci_config(struct blob_attr* msg) {
+ 
+     set_uci_item("dawn.@times[0].con_timeout=%d", tb_times[UCI_CON_TIMEOUT]);
+ 
++    // An older DAWN instance does not send this
++    set_uci_item("dawn.@times[0].remove_kick_request=%d", tb_times[UCI_REMOVE_KICK_REQUEST]);
++
+     uci_reset();
+     dawn_metric = uci_get_dawn_metric();
+     timeout_config = uci_get_time_config();
+diff --git a/src/utils/ubus.c b/src/utils/ubus.c
+index c99b94f..26b609d 100644
+--- a/src/utils/ubus.c
++++ b/src/utils/ubus.c
+@@ -433,6 +433,11 @@ static int handle_assoc_req(struct blob_attr *msg) {
+         dawnlog_debug("Association entry: ");
+         print_client_req_entry(DAWNLOG_DEBUG, assoc_req);
+ 
++        // A client that (re)associates may be asked to move again
++        dawn_mutex_lock(&client_array_mutex);
++        kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
++        dawn_mutex_unlock(&client_array_mutex);
++
+         if (dawn_metric.eval_assoc_req <= 0) {
+             dawnlog_trace(MACSTR " Allow association due to not evaluating requests", MAC2STR(assoc_req->client_addr.u8));
+         }
+@@ -725,6 +730,8 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
+         ret = handle_deauth_req(b.head);
+     } else if (strncmp(method, "beacon-report", 12) == 0) {
+         ret = handle_beacon_rep(b.head);
++    } else if (strcmp(method, "bss-transition-response") == 0) {
++        ret = handle_bss_transition_response(b.head);
+     }
+ 
+     blob_buf_free(&b);
+@@ -1898,6 +1905,7 @@ int uci_send_via_network()
+     blobmsg_add_u32(&b, "deny_auth_reason", dawn_metric.deny_auth_reason);
+     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
+     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
++    blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
+     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
+     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
+     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);
+@@ -1939,6 +1947,7 @@ int uci_send_via_network()
+     blobmsg_add_u32(&b, "update_chan_util", timeout_config.update_chan_util);
+     blobmsg_add_u32(&b, "update_beacon_reports", timeout_config.update_beacon_reports);
+     blobmsg_add_u32(&b, "con_timeout", timeout_config.con_timeout);
++    blobmsg_add_u32(&b, "remove_kick_request", timeout_config.remove_kick_request);
+     blobmsg_close_table(&b, times);
+ 
+     send_blob_attr_via_network(b.head, "uci");
+@@ -2367,6 +2376,7 @@ void remove_client_array_cb(struct uloop_timeout* t) {
+ 
+     dawn_mutex_lock(&client_array_mutex);
+     remove_old_client_entries(time(0), timeout_config.remove_client);
++    remove_old_kick_requests(time(0), timeout_config.remove_kick_request);
+     dawn_mutex_unlock(&client_array_mutex);
+ 
+     uloop_timeout_set(&client_timeout, timeout_config.remove_client * 1000);
