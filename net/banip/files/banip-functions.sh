@@ -323,21 +323,146 @@ f_log() {
 	fi
 }
 
+# validate a single value
+#
+f_chkval() {
+	local type="${1}" value="${2}"
+
+	case "${type}" in
+	"dev")
+		case "${value}" in
+		"" | -* | *[!A-Za-z0-9._@-]*)
+			return 1
+			;;
+		esac
+		;;
+	"feed")
+		case "${value}" in
+		"" | *[!a-z0-9_]*)
+			return 1
+			;;
+		esac
+		;;
+	"country")
+		case "${value}" in
+		[a-z][a-z]) ;;
+
+		*)
+			return 1
+			;;
+		esac
+		;;
+	"asn" | "uint")
+		case "${value}" in
+		"" | 0?* | *[!0-9]*)
+			return 1
+			;;
+		esac
+		[ "${#value}" -le "10" ] || return 1
+		;;
+	"sint")
+		case "${value#-}" in
+		"" | 0?* | *[!0-9]*)
+			return 1
+			;;
+		esac
+		[ "${#value}" -le "6" ] || return 1
+		;;
+	"loglevel")
+		case "${value}" in
+		"emerg" | "alert" | "crit" | "err" | "warn" | "notice" | "info" | "debug") ;;
+
+		*)
+			return 1
+			;;
+		esac
+		;;
+	"setpolicy")
+		case "${value}" in
+		"memory" | "performance") ;;
+
+		*)
+			return 1
+			;;
+		esac
+		;;
+	"blockpolicy")
+		case "${value}" in
+		"drop" | "reject") ;;
+
+		*)
+			return 1
+			;;
+		esac
+		;;
+	*)
+		return 1
+		;;
+	esac
+	return 0
+}
+
+# validate options, invalid values are removed (lists) or reset to the default (single values),
+# logged only by the main service run, not by the init script and the log monitor instance
+#
+f_chkopt() {
+	local option value values result log="0" default="${1}" type="${2}"
+
+	shift 2
+	[ -n "${ban_action}" ] && [ "${ban_action}" != "monitor" ] && log="1"
+	for option in "${@}"; do
+		eval "values=\"\${${option}}\""
+		if [ "${default}" = "list" ]; then
+			result=""
+			set -f
+			for value in ${values}; do
+				if f_chkval "${type}" "${value}"; then
+					result="${result}${value} "
+				else
+					[ "${log}" = "1" ] && f_log "info" "invalid value '${value}' in option '${option}' removed"
+				fi
+			done
+			set +f
+		else
+			result="${values}"
+			if ! f_chkval "${type}" "${values}"; then
+				[ "${log}" = "1" ] && f_log "info" "invalid value '${values}' in option '${option}' reset to '${default}'"
+				result="${default}"
+			fi
+		fi
+		eval "${option}=\"\${result}\""
+	done
+}
+
 # load config
 #
 f_conf() {
-	local rir ccode region country option value
+	local rir ccode region country option value ban_options
 
 	[ "${ban_confload}" = "1" ] && return 0
+
+	# documented UCI options, all other option names are ignored
+	#
+	ban_options=" ban_allowflag ban_allowlistonly ban_allowurl ban_asn ban_asnsplit ban_authkey ban_autoallowlist
+		ban_autoallowuplink ban_autoblocklist ban_autoblocksubnet ban_autodetect ban_backupdir ban_basedir ban_bcp38
+		ban_blockpolicy ban_cores ban_country ban_countrysplit ban_debug ban_deduplicate ban_dev ban_enabled
+		ban_errordir ban_feed ban_feedin ban_feedinout ban_feedout ban_feedreset ban_fetchcmd ban_fetchinsecure
+		ban_fetchretry ban_icmpburstlimit ban_icmplimit ban_ifv4 ban_ifv6 ban_logburstlimit
+		ban_logcount ban_loginbound ban_loglimit ban_logoutbound ban_logprerouting ban_logratelimit ban_logreadfile
+		ban_logterm ban_mailnotification ban_mailprofile ban_mailreceiver ban_mailsender ban_mailtopic ban_map
+		ban_monitorallowed ban_nftcount ban_nftexpiry ban_nftloglevel ban_nftpolicy ban_nftpriority ban_nftretry
+		ban_protov4 ban_protov6 ban_region ban_remotelog ban_remotetoken ban_reportdir ban_resolver ban_splitsize
+		ban_synburstlimit ban_synlimit ban_trigger ban_triggerdelay ban_udpburstlimit ban_udplimit ban_vlanallow
+		ban_vlanblock "
+	set -- ${ban_options}
+	ban_options="${*}"
 
 	config_cb() {
 		option_cb() {
 			local option="${1}"
 
-			case "${option}" in
-			*[!a-zA-Z0-9_]*) ;;
-
-			*)
+			case " ${ban_options} " in
+			*" ${option} "*)
 				[ -n "${2}" ] && eval "${option}=\"\${2}\""
 				;;
 			esac
@@ -345,9 +470,15 @@ f_conf() {
 		list_cb() {
 			local anchor pat option="${1}"
 
-			case "${option}" in
-			*[!a-zA-Z0-9_]*) ;;
+			case " ${ban_options} " in
+			*" ${option} "*) ;;
 
+			*)
+				return 0
+				;;
+			esac
+
+			case "${option}" in
 			"ban_logterm")
 				case "${2}" in
 				first:*)
@@ -385,6 +516,22 @@ f_conf() {
 			;;
 		esac
 	done
+
+	# validate options that are used in the nft ruleset
+	#
+	f_chkopt "list" "dev" ban_dev ban_vlanallow ban_vlanblock
+	f_chkopt "list" "feed" ban_feed ban_feedin ban_feedout ban_feedinout ban_feedreset
+	f_chkopt "list" "country" ban_country
+	f_chkopt "list" "asn" ban_asn
+	f_chkopt "-100" "sint" ban_nftpriority
+	f_chkopt "warn" "loglevel" ban_nftloglevel
+	f_chkopt "memory" "setpolicy" ban_nftpolicy
+	f_chkopt "drop" "blockpolicy" ban_blockpolicy
+	f_chkopt "10" "uint" ban_logratelimit
+	f_chkopt "5" "uint" ban_logburstlimit
+	f_chkopt "25" "uint" ban_icmplimit
+	f_chkopt "10" "uint" ban_synlimit
+	f_chkopt "100" "uint" ban_udplimit
 
 	# set default log daemon
 	#
@@ -668,7 +815,15 @@ f_getdl() {
 	# check if the configured fetch utility is available and has SSL support,
 	# if not try to find an alternative with SSL support or log an error if not found
 	#
-	ban_fetchcmd="$(command -v "${ban_fetchcmd}" 2>/dev/null)"
+	case "${ban_fetchcmd}" in
+	"" | "curl" | "wget" | "uclient-fetch") ;;
+
+	*)
+		f_log "info" "unsupported download utility '${ban_fetchcmd}', falling back to auto-detection"
+		ban_fetchcmd=""
+		;;
+	esac
+	[ -n "${ban_fetchcmd}" ] && ban_fetchcmd="$(command -v "${ban_fetchcmd}" 2>/dev/null)"
 	if [ -z "${ban_fetchcmd}" ]; then
 		fetch_list="curl wget-ssl libustream-openssl libustream-wolfssl libustream-mbedtls"
 		for fetch in ${fetch_list}; do
@@ -708,21 +863,21 @@ f_getdl() {
 	case "${ban_fetchcmd##*/}" in
 	"curl")
 		[ "${ban_fetchinsecure}" = "1" ] && insecure="--insecure"
-		ban_fetchparm="${ban_fetchparm:-"${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((ban_fetchretry - 1)) --retry-all-errors --fail --silent --globoff --show-error --location -o"}"
+		ban_fetchparm="${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((ban_fetchretry - 1)) --retry-all-errors --fail --silent --globoff --show-error --location -o"
 		ban_rdapparm="${insecure} --connect-timeout 5 --max-time 20 --fail --silent --globoff --show-error --location -o"
 		ban_etagparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --location --head"
 		ban_geoparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --show-error --location --data"
 		;;
 	"wget")
 		[ "${ban_fetchinsecure}" = "1" ] && insecure="--no-check-certificate"
-		ban_fetchparm="${ban_fetchparm:-"${insecure} --no-cache --no-cookies --timeout=20 --waitretry=10 --tries=${ban_fetchretry} --retry-connrefused -O"}"
+		ban_fetchparm="${insecure} --no-cache --no-cookies --timeout=20 --waitretry=10 --tries=${ban_fetchretry} --retry-connrefused -O"
 		ban_rdapparm="${insecure} --tries=1 --timeout=5 --no-verbose -O"
 		ban_etagparm="${insecure} --tries=1 --timeout=5 --spider --server-response"
 		ban_geoparm="${insecure} --tries=1 --timeout=5 --quiet -O- --post-data"
 		;;
 	"uclient-fetch")
 		[ "${ban_fetchinsecure}" = "1" ] && insecure="--no-check-certificate"
-		ban_fetchparm="${ban_fetchparm:-"${insecure} --timeout=20 -O"}"
+		ban_fetchparm="${insecure} --timeout=20 -O"
 		ban_rdapparm="${insecure} --timeout=5 -O"
 		ban_geoparm="${insecure} --timeout=5 --quiet -O- --post-data"
 		;;
@@ -1144,12 +1299,35 @@ f_feedurl() {
 	esac
 }
 
+# remember hosts with network-level download failures (per run, shared between the parallel download jobs)
+# and check whether a host has already failed, so that further downloads from that host are skipped
+#
+f_hoststat() {
+	local action="${1}" host="${2#*://}" fetch_rc="${3}"
+
+	host="${host%%/*}"
+	case "${action}" in
+	"check")
+		[ -s "${ban_tmpdir}/banIP.hostfail" ] && "${ban_grepcmd}" -qxF "${host}" "${ban_tmpdir}/banIP.hostfail" 2>/dev/null
+		;;
+	"fail")
+		case "${ban_fetchcmd##*/}:${fetch_rc}" in
+		"curl:6" | "curl:7" | "curl:28" | "wget:4" | "uclient-fetch:4")
+			printf '%s\n' "${host}" >>"${ban_tmpdir}/banIP.hostfail"
+			f_log "info" "host '${host}' is not reachable, skip further downloads from this host"
+			;;
+		esac
+		return 0
+		;;
+	esac
+}
+
 # handle etag http header
 #
 f_etag() {
 	local http_head http_code etag_id etag_cnt etag_match result out_rc="4" feed="${1}" feed_url="${2}" feed_suffix="${3}" feed_cnt="${4:-"1"}"
 
-	if [ -n "${ban_etagparm}" ]; then
+	if [ -n "${ban_etagparm}" ] && ! f_hoststat "check" "${feed_url}"; then
 
 		# ensure etag file exists
 		#
@@ -1451,7 +1629,7 @@ f_nftinit() {
 f_down() {
 	local log_inbound log_outbound start_ts end_ts tmp_raw tmp_load tmp_file split_file chain_json handles handle etag_rc etag_cnt nft_cnt nft_setcnt tmp_allow feed_name
 	local expr cnt_set cnt_dl restore_rc remote_rc allow_url feed_direction feed_policy feed_rc feed_comp feed_target feed_dport chain flag tmp_flush tmp_nft dedup_key dedup_file
-	local tmp_split tmp_proto tmp_port asn country feed="${1}" feed_ipv="${2}" feed_url="${3}" feed_rule="${4}" feed_chain="${5}" feed_flag="${6}"
+	local tmp_split tmp_proto tmp_port asn country url fetch_rc feed="${1}" feed_ipv="${2}" feed_url="${3}" feed_rule="${4}" feed_chain="${5}" feed_flag="${6}"
 
 	# get feed start timestamp and prepare temporary file names based on feed name and type
 	#
@@ -1822,23 +2000,36 @@ f_down() {
 		if [ "${feed%%.*}" = "country" ]; then
 			if [ "${ban_countrysplit}" = "0" ]; then
 				for country in ${ban_country}; do
-					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "$(f_feedurl "${feed_url}" "country" "${country}")" 2>>"${ban_errorlog}"; then
+					url="$(f_feedurl "${feed_url}" "country" "${country}")"
+					fetch_rc=""
+					if ! f_hoststat "check" "${url}"; then
+						"${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "${url}" 2>>"${ban_errorlog}"
+						fetch_rc="${?}"
+					fi
+					if [ "${fetch_rc}" = "0" ]; then
 						if [ -s "${tmp_raw}" ]; then
 							"${ban_catcmd}" "${tmp_raw}" 2>>"${ban_errorlog}" >>"${tmp_load}"
 							feed_rc="${?}"
 						fi
 					else
-						f_log "info" "download for feed '${feed}/${country}' failed"
+						f_hoststat "fail" "${url}" "${fetch_rc}"
+						f_log "info" "download for feed '${feed}/${country}' failed, skip the remaining downloads of this feed"
+						feed_rc="4"
+						break
 					fi
 				done
 				: >"${tmp_raw}"
 			else
 				country="${feed%.*}"
 				country="${country#*.}"
-				if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "$(f_feedurl "${feed_url}" "country" "${country}")" 2>>"${ban_errorlog}"; then
-					feed_rc="${?}"
-				else
-					feed_rc="4"
+				url="$(f_feedurl "${feed_url}" "country" "${country}")"
+				feed_rc="4"
+				if ! f_hoststat "check" "${url}"; then
+					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${url}" 2>>"${ban_errorlog}"; then
+						feed_rc="0"
+					else
+						f_hoststat "fail" "${url}" "${?}"
+					fi
 				fi
 			fi
 
@@ -1847,23 +2038,36 @@ f_down() {
 		elif [ "${feed%%.*}" = "asn" ]; then
 			if [ "${ban_asnsplit}" = "0" ]; then
 				for asn in ${ban_asn}; do
-					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "$(f_feedurl "${feed_url}" "asn" "${asn}")" 2>>"${ban_errorlog}"; then
+					url="$(f_feedurl "${feed_url}" "asn" "${asn}")"
+					fetch_rc=""
+					if ! f_hoststat "check" "${url}"; then
+						"${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "${url}" 2>>"${ban_errorlog}"
+						fetch_rc="${?}"
+					fi
+					if [ "${fetch_rc}" = "0" ]; then
 						if [ -s "${tmp_raw}" ]; then
 							"${ban_catcmd}" "${tmp_raw}" 2>>"${ban_errorlog}" >>"${tmp_load}"
 							feed_rc="${?}"
 						fi
 					else
-						f_log "info" "download for feed '${feed}/${asn}' failed"
+						f_hoststat "fail" "${url}" "${fetch_rc}"
+						f_log "info" "download for feed '${feed}/${asn}' failed, skip the remaining downloads of this feed"
+						feed_rc="4"
+						break
 					fi
 				done
 				: >"${tmp_raw}"
 			else
 				asn="${feed%.*}"
 				asn="${asn#*.}"
-				if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "$(f_feedurl "${feed_url}" "asn" "${asn}")" 2>>"${ban_errorlog}"; then
-					feed_rc="${?}"
-				else
-					feed_rc="4"
+				url="$(f_feedurl "${feed_url}" "asn" "${asn}")"
+				feed_rc="4"
+				if ! f_hoststat "check" "${url}"; then
+					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${url}" 2>>"${ban_errorlog}"; then
+						feed_rc="0"
+					else
+						f_hoststat "fail" "${url}" "${?}"
+					fi
 				fi
 			fi
 
@@ -2999,7 +3203,10 @@ f_mail() {
 	# send mail
 	#
 	ban_mailhead="From: ${ban_mailsender}\nTo: ${ban_mailreceiver}\nSubject: ${ban_mailtopic}\nReply-to: ${ban_mailsender}\nMime-Version: 1.0\nContent-Type: text/html;charset=utf-8\nContent-Disposition: inline\n\n"
-	printf '%b' "${ban_mailhead}${mail_text}" | "${ban_mailcmd}" --timeout=10 ${msmtp_debug} -a "${ban_mailprofile}" "${ban_mailreceiver}" >/dev/null 2>&1
+	{
+		printf '%b' "${ban_mailhead}"
+		printf '%s\n' "${mail_text}"
+	} | "${ban_mailcmd}" --timeout=10 ${msmtp_debug} -a "${ban_mailprofile}" -- "${ban_mailreceiver}" >/dev/null 2>&1
 
 	f_log "debug" "f_mail    ::: notification: ${ban_mailnotification}, template: ${ban_mailtemplate}, profile: ${ban_mailprofile}, receiver: ${ban_mailreceiver}, rc: ${?}"
 }

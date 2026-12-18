@@ -9,7 +9,7 @@ export LC_ALL=C
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 
 config="banip"
-old_options="ban_loginput ban_logforwardwan ban_logforwardlan ban_blockinput ban_blockforwardwan ban_blockforwardlan ban_blocktype ban_blockpolicy"
+old_options="ban_loginput ban_logforwardwan ban_logforwardlan ban_blockinput ban_blockforwardwan ban_blockforwardlan ban_blocktype ban_blockpolicy ban_feedcomplete ban_feedelement ban_logremote ban_nftelement"
 
 for option in ${old_options}; do
 	old_values="$(uci -q get "${config}.global.${option}" 2>/dev/null)"

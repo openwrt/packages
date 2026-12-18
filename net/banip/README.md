@@ -250,7 +250,6 @@ The `report` sub-command accepts an output mode: `text` (default, human-readable
 | ban_feedinout           | list   | -                             | set the selected feeds to the inbound and outbound chain (lan-forward)                                            |
 | ban_feedreset           | list   | -                             | override the default feed configuration and remove existing port/protocol limitations                             |
 | ban_fetchcmd            | option | - / autodetect                | `uclient-fetch`, `wget` or `curl`                                                                                 |
-| ban_fetchparm           | option | - / autodetect                | set the config options for the selected download utility                                                          |
 | ban_fetchretry          | option | 5                             | number of download attempts in case of an error (not supported by uclient-fetch)                                  |
 | ban_fetchinsecure       | option | 0                             | don't check SSL server certificates during download                                                               |
 | ban_mailreceiver        | option | -                             | receiver address for banIP related notification E-Mails                                                           |
@@ -595,7 +594,7 @@ By default banIP uses the following pre-configured download options:
     * uclient-fetch: --timeout=20 -O
 ```
 
-The retry-related values shown above are derived from `ban_fetchretry` (default `5`): for curl `--retry` is `ban_fetchretry - 1`, for wget `--tries` equals `ban_fetchretry`. To override the defaults set `ban_fetchretry`, `ban_fetchinsecure` or globally `ban_fetchparm` to your needs.
+The retry-related values shown above are derived from `ban_fetchretry` (default `5`): for curl `--retry` is `ban_fetchretry - 1`, for wget `--tries` equals `ban_fetchretry`. To adjust the defaults set `ban_fetchretry` or `ban_fetchinsecure` to your needs, the download parameters themselves are not configurable.
 
 **Configure E-Mail notifications via `msmtp`**  
 To use the email notification you must install and configure the package `msmtp`.
