@@ -3,6 +3,9 @@ From: Jernej Skrabec <jernej.skrabec@siol.net>
 Date: Tue, 3 Dec 2019 21:01:18 +0100
 Subject: [PATCH] Add V4L2 m2m deinterlace filter
 
+[OpenWrt: add the configure deps, so the filter is not built without
+libdrm and V4L2 M2M support]
+
 Signed-off-by: Alex Bee <knaerzche@gmail.com>
 ---
  libavfilter/Makefile                 |    1 +
@@ -1076,3 +1079,13 @@ Signed-off-by: Alex Bee <knaerzche@gmail.com>
 +    FILTER_INPUTS(deint_v4l2m2m_inputs),
 +    FILTER_OUTPUTS(deint_v4l2m2m_outputs),
 +};
+--- a/configure
++++ b/configure
+@@ -4175,6 +4175,7 @@ cropdetect_filter_deps="gpl"
+ deinterlace_qsv_filter_deps="libmfx"
+ deinterlace_qsv_filter_select="qsvvpp"
+ deinterlace_vaapi_filter_deps="vaapi"
++deinterlace_v4l2m2m_filter_deps="libdrm v4l2_m2m"
+ delogo_filter_deps="gpl"
+ denoise_vaapi_filter_deps="vaapi"
+ derain_filter_select="dnn"
