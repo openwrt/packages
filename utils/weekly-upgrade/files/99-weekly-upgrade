@@ -1,0 +1,6 @@
+#!/bin/sh
+mkdir -p /etc/crontabs || exit 1
+line='* * * * * /usr/sbin/weekly-upgrade scheduled 2>&1 | logger -t weekly-upgrade'
+grep -Fqx "$line" /etc/crontabs/root 2>/dev/null || echo "$line" >> /etc/crontabs/root || exit 1
+/etc/init.d/cron reload
+exit 0
