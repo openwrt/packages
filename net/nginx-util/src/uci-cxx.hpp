@@ -274,7 +274,7 @@ class item : public element<item> {
 
     inline explicit operator bool() const
     {
-        const auto x = std::string_view{name()};
+        const auto x = name();
 
         if (x == "0" || x == "off" || x == "false" || x == "no" || x == "disabled") {
             return false;
