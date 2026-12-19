@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
-PKG_VERSION:=5.12.1
+PKG_VERSION:=5.12.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
-PKG_HASH:=d4b70449d0baeebecbe7c1f77c834d575a10faf112bceb36cee2753032d04b5e
+PKG_HASH:=cabb38ade4ee21436a944c706234f73cc534d98e1228a5ce693de701b43bac78
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
@@ -272,9 +272,7 @@ CONFIGURE_VARS+= \
 
 ifneq ($(CONFIG_PACKAGE_COLLECTD_ENCRYPTED_NETWORK),)
 CONFIGURE_ARGS+= \
-	--with-libgcrypt=$(STAGING_DIR)/usr
-CONFIGURE_VARS+= \
-	GCRYPT_LIBS="-lgcrypt"
+	--with-libgcrypt
 else
 CONFIGURE_ARGS+= \
 	--without-libgcrypt
