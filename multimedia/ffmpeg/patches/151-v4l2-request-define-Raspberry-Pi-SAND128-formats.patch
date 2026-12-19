@@ -1,4 +1,4 @@
-From e22ff2a19e49219d60395d6033dc5962e30091f1 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 8 Nov 2026 22:26:27 +0000
 Subject: [PATCH] v4l2-request: define the Raspberry Pi SAND128 pixelformats
@@ -12,6 +12,10 @@ format it supports on rpi-hevc-dec, and HEVC falls back to software
 decoding. Define them when absent, with the values of the Raspberry Pi
 kernel UAPI.
 
+Not submitted upstream: it changes the out-of-tree V4L2 Request hwaccel
+series this package carries, and the fourccs it defines are not in the
+mainline kernel UAPI.
+
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
  libavutil/hwcontext_v4l2request.c | 8 ++++++++
@@ -19,7 +23,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/libavutil/hwcontext_v4l2request.c
 +++ b/libavutil/hwcontext_v4l2request.c
-@@ -46,6 +46,14 @@
+@@ -47,6 +47,14 @@
  #define V4L2_PIX_FMT_YUV420_10_AFBC_16X16_SPLIT v4l2_fourcc('A', 'S', '0', '1')
  #endif
  
