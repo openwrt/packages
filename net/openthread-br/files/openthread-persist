@@ -1,0 +1,143 @@
+#!/usr/bin/ucode
+//
+// SPDX-FileCopyrightText: 2026 Christian Glombek <c.glombek@cosa.systems>
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// Keeps an openthread interface section in /etc/config/network in step with
+// the network the node runs. OpenThread's own settings are on tmpfs, so a
+// dataset set through ubus, the REST API or ot-ctl, or switched to by a
+// scheduled migration, would otherwise be lost at reboot. The protocol
+// handler applies the section's dataset, extaddr and ba_id at every start.
+//
+// The section's dataset is only written when it has none yet, or when the
+// running dataset changes while this runs, so a dataset edited by hand is not
+// overwritten before the interface is reloaded with it. It is removed when a
+// dataset seen here goes away, e.g. after a factory reset of the node.
+//
+// It checks on otbr's active_dataset_changed notification, and every 30
+// seconds for an otbr-agent that does not send one.
+//
+// Usage: openthread-persist <interface> <device>
+
+'use strict';
+
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+import * as uloop from 'uloop';
+import { popen } from 'fs';
+
+const iface = ARGV[0];
+const device = ARGV[1];
+const POLL_MS = 30000;
+const RETRY_MS = 5000;
+
+function log(msg) {
+	system([ 'logger', '-t', 'openthread-persist', `${iface}: ${msg}` ]);
+}
+
+function shell_quote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+// Returns the value of a one-line ot-ctl answer, false when the item does
+// not exist, and null when ot-ctl gave no clear answer.
+function otctl(...args) {
+	const p = popen(join(' ', [ '/usr/sbin/ot-ctl', '-I', shell_quote(device), ...args ]));
+	if (!p)
+		return null;
+	const lines = split(trim(replace(p.read('all') ?? '', '\r', '')), '\n');
+	p.close();
+	if (index(lines[0], 'Error 23: NotFound') == 0)
+		return false;
+	if (length(lines) < 2 || lines[-1] != 'Done' || lines[0] == '')
+		return null;
+	return lines[0];
+}
+
+function uci_get(option) {
+	return cursor().get('network', iface, option);
+}
+
+// Writes or, given no value, removes an option of the section. Logs the
+// option only: the dataset contains the network key.
+function uci_save(option, value) {
+	const c = cursor();
+	if ((c.get('network', iface, option) ?? '') == (value ?? ''))
+		return;
+	if (value)
+		c.set('network', iface, option, value);
+	else
+		c.delete('network', iface, option);
+	c.commit('network');
+	log(value ? `saved ${option}` : `removed ${option}`);
+}
+
+let seen = null;
+
+function start() {
+	// Pin the identity the node came up with, unless the section sets one.
+	for (let option in [ 'extaddr', 'ba_id' ]) {
+		if (uci_get(option))
+			continue;
+		const value = (option == 'extaddr') ? otctl('extaddr') : otctl('ba', 'id');
+		if (value)
+			uci_save(option, value);
+	}
+
+	const dataset = otctl('dataset', 'active', '-x');
+	if (dataset) {
+		seen = dataset;
+		if (!uci_get('dataset'))
+			uci_save('dataset', dataset);
+	}
+}
+
+function check() {
+	const dataset = otctl('dataset', 'active', '-x');
+	if (dataset) {
+		if (dataset == seen)
+			return;
+		seen = dataset;
+		uci_save('dataset', dataset);
+	}
+	else if (dataset === false && seen) {
+		seen = null;
+		uci_save('dataset', null);
+	}
+}
+
+if (uci_get('proto') != 'openthread')
+	exit(0);
+
+uloop.init();
+
+const conn = connect();
+if (!conn)
+	exit(1);
+
+let started = false;
+let sub, retry, poll;
+
+function subscribe() {
+	if (!sub.subscribe('otbr')) {
+		retry.set(RETRY_MS);
+		return;
+	}
+	if (!started) {
+		started = true;
+		start();
+	}
+}
+
+retry = uloop.timer(-1, subscribe);
+sub = conn.subscriber(
+	(req) => {
+		if (req.type == 'active_dataset_changed')
+			check();
+	},
+	() => retry.set(RETRY_MS)
+);
+
+subscribe();
+poll = uloop.interval(POLL_MS, () => started && check());
+uloop.run();
