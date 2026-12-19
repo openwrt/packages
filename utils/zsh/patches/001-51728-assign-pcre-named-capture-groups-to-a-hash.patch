@@ -54,7 +54,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  byte var(offset) position in var(string).  If the tt(-b) option is given,
 --- a/Src/Modules/pcre.c
 +++ b/Src/Modules/pcre.c
-@@ -129,14 +129,17 @@ bin_pcre_study(char *nam, UNUSED(char **
+@@ -132,14 +132,17 @@ bin_pcre_study(char *nam, UNUSED(char **
  }
  
  static int
@@ -75,7 +75,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  
      if (matchedinarr) {
  	/* bash-style ovec[0] entire-matched string in the array */
-@@ -174,7 +177,7 @@ zpcre_get_substrings(char *arg, pcre2_ma
+@@ -177,7 +180,7 @@ zpcre_get_substrings(char *arg, pcre2_ma
  	if (substravar &&
  	    (!want_begin_end || nelem)) {
  	    char **x;
@@ -84,7 +84,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  	    matches = x = (char **) zalloc(sizeof(char *) * (captured_count+1-capture_start));
  	    for (i = capture_start; i < captured_count; i++) {
  		vec_off = 2*i;
-@@ -184,6 +187,23 @@ zpcre_get_substrings(char *arg, pcre2_ma
+@@ -187,6 +190,23 @@ zpcre_get_substrings(char *arg, pcre2_ma
  	    setaparam(substravar, matches);
  	}
  
@@ -108,7 +108,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  	if (want_begin_end) {
  	    /*
  	     * cond-infix rather than builtin; also not bash; so we set a bunch
-@@ -286,6 +306,7 @@ bin_pcre_match(char *nam, char **args, O
+@@ -289,6 +309,7 @@ bin_pcre_match(char *nam, char **args, O
      char *matched_portion = NULL;
      char *plaintext = NULL;
      char *receptacle = NULL;
@@ -116,7 +116,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
      int return_value = 1;
      /* The subject length and offset start are both int values in pcre_exec */
      int subject_len;
-@@ -305,6 +326,9 @@ bin_pcre_match(char *nam, char **args, O
+@@ -308,6 +329,9 @@ bin_pcre_match(char *nam, char **args, O
      if(OPT_HASARG(ops,c='v')) {
  	matched_portion = OPT_ARG(ops,c);
      }
@@ -126,7 +126,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
      if(OPT_HASARG(ops,c='n')) { /* The offset position to start the search, in bytes. */
  	if ((offset_start = getposint(OPT_ARG(ops,c), nam)) < 0)
  	    return 1;
-@@ -326,8 +350,8 @@ bin_pcre_match(char *nam, char **args, O
+@@ -329,8 +353,8 @@ bin_pcre_match(char *nam, char **args, O
      if (ret==0) return_value = 0;
      else if (ret == PCRE2_ERROR_NOMATCH) /* no match */;
      else if (ret>0) {
@@ -137,7 +137,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  	return_value = 0;
      }
      else {
-@@ -405,9 +429,8 @@ cond_pcre_match(char **a, int id)
+@@ -408,9 +432,8 @@ cond_pcre_match(char **a, int id)
  		    break;
  		}
                  else if (r>0) {
@@ -149,7 +149,7 @@ Subject: [PATCH] 51728: assign pcre named capture groups to a hash
  		    return_value = 1;
  		    break;
  		}
-@@ -443,7 +466,7 @@ static struct conddef cotab[] = {
+@@ -446,7 +469,7 @@ static struct conddef cotab[] = {
  
  static struct builtin bintab[] = {
      BUILTIN("pcre_compile", 0, bin_pcre_compile, 1, 1, 0, "aimxs",  NULL),
