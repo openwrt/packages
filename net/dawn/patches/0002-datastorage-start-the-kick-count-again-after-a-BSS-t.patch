@@ -1,0 +1,66 @@
+From fcc2e3a03841e77cd4996231b73dd341f487f711 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sat, 5 Dec 2026 13:08:29 +0000
+Subject: [PATCH 2/6] datastorage: start the kick count again after a BSS
+ transition request
+
+A client is asked to move once it was found to be better off on
+another AP in min_number_to_kick evaluations in a row. The 802.11v kick
+of the RSSI comparison deletes the client entry, so a client that stays
+gets a new entry and has to be found that many times again before the
+next request.
+
+The BSS transition request of the absolute RSSI kick keeps the entry
+and its count. A client that stays, for example because it rejected
+the request, is then asked again in every evaluation, every ten seconds
+by default, and not after min_number_to_kick more of them.
+
+Start the count again after that request as well.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ src/storage/datastorage.c          |  4 ++++
+ src/test/kick_request_limit.script | 18 ++++++++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/src/storage/datastorage.c b/src/storage/datastorage.c
+index 3ac3c73..ca62120 100644
+--- a/src/storage/datastorage.c
++++ b/src/storage/datastorage.c
+@@ -858,6 +858,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+                         else if (kick_type == 2)
+                         {
+                             bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration);
++
++                            // As after the 802.11v kick, which deletes the entry: a client
++                            // that stays has to be found again min_number_to_kick times
++                            j->kick_count = 0;
+                         }
+ 
+                         kicked_clients++;
+diff --git a/src/test/kick_request_limit.script b/src/test/kick_request_limit.script
+index 1e601e9..cc714c9 100644
+--- a/src/test/kick_request_limit.script
++++ b/src/test/kick_request_limit.script
+@@ -122,3 +122,21 @@ client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+ remove_old_kick_requests 0
+ kick 44:44:44:00:00:01 0
+ expect_btm 0
++
++# A client that stays after a request of the absolute RSSI kick has to be
++# found min_number_to_kick times again before the next request
++dawn kicking=2 min_number_to_kick=3 max_kick_requests=0 btm_ignore=1
++ap bssid=33:33:33:00:00:01 freq=5180 ssid=cnt neighbors=333333000001
++ap bssid=33:33:33:00:00:02 freq=5500 ssid=cnt neighbors=333333000002
++client client=c3:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
++probe bssid=33:33:33:00:00:01 client=c3:00:00:00:00:01 signal=-80 freq=5180
++kick 33:33:33:00:00:01 0
++kick 33:33:33:00:00:01 0
++expect_btm 0
++kick 33:33:33:00:00:01 0
++expect_btm 1
++# "kick" has evaluated once more after the request, so this is the second time
++kick 33:33:33:00:00:01 0
++expect_btm 0
++kick 33:33:33:00:00:01 0
++expect_btm 1

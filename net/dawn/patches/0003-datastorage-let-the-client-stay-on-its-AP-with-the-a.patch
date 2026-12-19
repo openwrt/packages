@@ -1,0 +1,125 @@
+From 1a69ebeb2b22377312f47337a94ef72faef3ea7a Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sat, 5 Dec 2026 15:19:22 +0000
+Subject: [PATCH 3/6] datastorage: let the client stay on its AP with the
+ absolute RSSI kick
+
+The absolute RSSI kick asks a client with a signal below rssi_center
+to move, and proposes every other AP with the same SSID. It does not
+know if any of them is better for the client, or can hear it at all.
+The current AP is left out, and as the request is abridged, the client
+has to take it as the least preferred one.
+
+A client that follows such a request moves to an AP that can be worse.
+When its signal is below rssi_center there as well, that AP sends it
+on in the same way, and the client keeps moving between APs. One client
+that was at about -70 dBm on two APs changed between them 566 times in
+a week.
+
+Put the current AP at the head of the proposed list. The request then
+asks the client to look at the other APs, and it can stay if the
+current one is the best it can get.
+
+Three clients that follow BSS transition requests were tested with such
+a list: an ESP32 with ESP-IDF, an Amazon device and a Siemens
+dishwasher. Each one accepted the request with its current AP as the
+target and stayed when that AP had clearly the best signal. The
+dishwasher moved once, to an AP with about the same signal. For the
+Amazon device it made no difference if the current AP was the first or
+the last in the list. wpa_supplicant handles this case as well ("WNM:
+Already associated with the preferred candidate").
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ src/storage/datastorage.c          | 15 ++++++++++++++-
+ src/test/kick_absolute_rssi.script |  2 ++
+ src/test/test_storage.c            | 22 ++++++++++++++++++++++
+ 3 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/src/storage/datastorage.c b/src/storage/datastorage.c
+index ca62120..6e493b9 100644
+--- a/src/storage/datastorage.c
++++ b/src/storage/datastorage.c
+@@ -768,8 +768,21 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
+                     }
+ 
+                     // A BSS transition request without candidates gives the client nowhere to go
+-                    if (kick_nr_list)
++                    if (kick_nr_list) {
++                        // We don't know if one of the other APs is better for the client.
++                        // Propose the current AP as well, ahead of them, so that the client
++                        // can stay if it finds none.
++                        struct kicking_nr* own_entry = dawn_malloc(sizeof(struct kicking_nr));
++
++                        if (own_entry) {
++                            own_entry->nr_ap = kicking_ap;
++                            own_entry->score = 0;
++                            own_entry->next = kick_nr_list;
++                            kick_nr_list = own_entry;
++                        }
++
+                         kick_type = 2;
++                    }
+                     else
+                         dawnlog_info("Client " MACSTR ": No other AP to propose\n", MAC2STR(j->client_addr.u8));
+                 }
+diff --git a/src/test/kick_absolute_rssi.script b/src/test/kick_absolute_rssi.script
+index 5edb5eb..41569d0 100644
+--- a/src/test/kick_absolute_rssi.script
++++ b/src/test/kick_absolute_rssi.script
+@@ -28,6 +28,8 @@ probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:03 signal=-80 freq=5180
+ kick 11:11:11:00:00:01 0
+ expect_btm 1
+ expect_client c1:00:00:00:00:03 11:11:11:00:00:02
++# The current AP is proposed as well, ahead of the others, so the client can stay
++expect_btm_first 11:11:11:00:00:01
+ 
+ # No other AP with the SSID: no BSS transition request without candidates
+ ap bssid=22:22:22:00:00:01 freq=5180 ssid=lonely neighbors=222222000001
+diff --git a/src/test/test_storage.c b/src/test/test_storage.c
+index a23ac19..bc66359 100644
+--- a/src/test/test_storage.c
++++ b/src/test/test_storage.c
+@@ -29,6 +29,7 @@ void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
+ static int btm_requests = 0;
+ static int btm_ignore = 0; // clients stay on their AP after a BSS transition request
+ static int btm_answer = 0; // ... but answer it
++static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BSS transition request
+ static int beacon_requests = 0;
+ 
+ int ubus_send_beacon_request(client *c, ap *a, int d, int id)
+@@ -52,6 +53,8 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
+     printf("bss_transition_request() was called...\n");
+     btm_requests++;
+ 
++    snprintf(btm_first, sizeof(btm_first), "%.12s", neighbor_list ? neighbor_list->nr_ap->neighbor_report : "");
++
+     if (btm_answer)
+         kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+ 
+@@ -1059,6 +1062,25 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
+                 *count = 0;
+             }
+         }
++        else if (strcmp(*argv, "expect_btm_first") == 0)
++        {
++            // expect_btm_first <bssid>: first AP proposed by the last BSS transition request
++            args_required = 2;
++            if (curr_arg + args_required <= argc)
++            {
++                struct dawn_mac bssid_mac;
++                char expected[13];
++
++                hwaddr_aton(argv[1], bssid_mac.u8);
++                snprintf(expected, sizeof(expected), "%02x%02x%02x%02x%02x%02x", bssid_mac.u8[0], bssid_mac.u8[1],
++                    bssid_mac.u8[2], bssid_mac.u8[3], bssid_mac.u8[4], bssid_mac.u8[5]);
++
++                int ok = strcasecmp(btm_first, expected) == 0;
++                printf("expect_btm_first: %s (expected %s) %s\n", btm_first, expected, ok ? "PASS" : "FAIL");
++                if (!ok)
++                    ret = -1;
++            }
++        }
+         else if (strcmp(*argv, "expect_client") == 0)
+         {
+             // expect_client <client> <bssid>: client is associated to bssid

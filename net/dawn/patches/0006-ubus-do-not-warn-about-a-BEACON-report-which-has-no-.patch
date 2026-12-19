@@ -1,0 +1,74 @@
+From 0bd2a8b1d6c369a29ed73c27ea79f9e1e00772db Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Wed, 9 Dec 2026 22:34:46 +0000
+Subject: [PATCH 6/6] ubus: do not warn about a BEACON report which has no
+ measurement
+
+Since OpenWrt commit 897296cd31 ("hostapd: pass a Beacon Report without
+a Measurement Report field to ubus") hostapd notifies its subscribers of
+a report in which the client refused the measurement or did not hear
+the BSS. It has the address of the client and no bssid, rcpi or rsni,
+and DAWN logs each one:
+
+  dawn: Parse of BEACON failed!
+
+That is one line for each BSS which a client was asked about and cannot
+hear, 590 in 25 minutes on an AP with three clients.
+
+Nothing is wrong with such a report and there is nothing to store from
+it. Log at debug level what it says: the measurement was refused, the
+client is incapable of it, the request was late, or with none of those
+bits in the Measurement Report Mode the client did not hear the BSS.
+
+Signed-off-by: David Woodhouse <dwmw2@infradead.org>
+---
+ src/utils/ubus.c | 21 ++++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/src/utils/ubus.c b/src/utils/ubus.c
+index 26b609d..a21b125 100644
+--- a/src/utils/ubus.c
++++ b/src/utils/ubus.c
+@@ -144,6 +144,7 @@ enum {
+     BEACON_REP_ANTENNA_ID,
+     BEACON_REP_PARENT_TSF,
+     BEACON_REP_SSID,
++    BEACON_REP_REP_MODE,
+     __BEACON_REP_MAX,
+ };
+ 
+@@ -160,6 +161,7 @@ static const struct blobmsg_policy beacon_rep_policy[__BEACON_REP_MAX] = {
+         [BEACON_REP_ANTENNA_ID] = {.name = "antenna-id", .type = BLOBMSG_TYPE_INT16},
+         [BEACON_REP_PARENT_TSF] = {.name = "parent-tsf", .type = BLOBMSG_TYPE_INT16},
+         [BEACON_REP_SSID] = {.name = "ssid", .type = BLOBMSG_TYPE_STRING},
++        [BEACON_REP_REP_MODE] = {.name = "rep-mode", .type = BLOBMSG_TYPE_INT16},
+ };
+ 
+ enum {
+@@ -282,10 +284,23 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
+ 
+     blobmsg_parse(beacon_rep_policy, __BEACON_REP_MAX, tb, blob_data(msg), blob_len(msg));
+ 
+-    if (!tb[BEACON_REP_BSSID] ||
++    if (tb[BEACON_REP_ADDR] && !tb[BEACON_REP_RCPI] && !tb[BEACON_REP_RSNI] && !tb[BEACON_REP_CHANNEL])
++    {
++        /* hostapd passes on a report which has no Measurement Report
++         * field. The Measurement Report Mode says why there is none.
++         * The bssid is no test for it: hostapd_notify() adds that of
++         * the BSS which received the report. */
++        int mode = tb[BEACON_REP_REP_MODE] ? blobmsg_get_u16(tb[BEACON_REP_REP_MODE]) : 0;
++
++        dawnlog_debug("BEACON report from %s: %s\n", (char *) blobmsg_data(tb[BEACON_REP_ADDR]),
++                      (mode & 0x04) ? "measurement refused" :
++                      (mode & 0x02) ? "client incapable of the measurement" :
++                      (mode & 0x01) ? "request arrived too late" :
++                      "BSS not heard");
++    }
++    else if (!tb[BEACON_REP_BSSID] ||
+         !tb[BEACON_REP_ADDR] ||
+-        /* Refused/incapable measurements may have no measurement body.
+-         * Validate every field below before using blobmsg_get_u16(). */
++        /* Validate every field below before using blobmsg_get_u16(). */
+         !tb[BEACON_REP_RCPI] ||
+         !tb[BEACON_REP_RSNI] ||
+         !tb[BEACON_REP_CHANNEL] ||
