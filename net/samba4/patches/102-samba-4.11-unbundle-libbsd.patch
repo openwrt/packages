@@ -9,7 +9,7 @@ Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
 ---
 --- a/lib/replace/wscript
 +++ b/lib/replace/wscript
-@@ -441,33 +441,13 @@ def configure(conf):
+@@ -462,33 +462,13 @@ def configure(conf):
  
      conf.CHECK_FUNCS('dirname basename')
  
@@ -49,7 +49,7 @@ Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
  
      conf.CHECK_CODE('''
                  struct ucred cred;
-@@ -850,9 +830,6 @@ syscall(SYS_copy_file_range,0,NULL,0,NUL
+@@ -871,9 +851,6 @@ syscall(SYS_copy_file_range,0,NULL,0,NUL
  
      # look for a method of finding the list of network interfaces
      for method in ['HAVE_IFACE_GETIFADDRS', 'HAVE_IFACE_AIX', 'HAVE_IFACE_IFCONF', 'HAVE_IFACE_IFREQ']:
@@ -59,7 +59,7 @@ Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
          if conf.CHECK_CODE('''
                             #define %s 1
                             #define NO_CONFIG_H 1
-@@ -865,7 +842,7 @@ syscall(SYS_copy_file_range,0,NULL,0,NUL
+@@ -886,7 +863,7 @@ syscall(SYS_copy_file_range,0,NULL,0,NUL
                             #include "tests/getifaddrs.c"
                             ''' % method,
                             method,
@@ -68,7 +68,7 @@ Signed-off-by: Andy Walsh <andy.walsh44+github@gmail.com>
                             addmain=False,
                             execute=True):
              break
-@@ -913,7 +890,6 @@ def build(bld):
+@@ -934,7 +911,6 @@ def build(bld):
                  break
  
      extra_libs = ''
