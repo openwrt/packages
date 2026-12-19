@@ -14,37 +14,15 @@ load_partitions() {
 	return 0
 }
 
-get_partition_by_name_gpt() {
-	local label part parts node name
-	json_get_vars label
-	[ "$label" = "gpt" ] || return
+get_partitions_by() {
+	local part parts node val
 	json_select "partitions" || return
 	json_get_keys parts
 	for part in $parts; do
 		json_select "$part"
-		json_get_vars node name
-		if [ "$1" = "$name" ]; then
-			echo "$node"
-			break
-		fi
-		json_select ..
-	done
-	json_select ..
-}
-
-get_partition_by_type_mbr() {
-	local label part parts node type
-	json_get_vars label
-	[ "$label" = "dos" ] || return
-	json_select "partitions" || return
-	json_get_keys parts
-	for part in $parts; do
-		json_select "$part"
-		json_get_vars node type
-		if [ "$1" = "$type" ]; then
-			echo "$node"
-			break
-		fi
+		json_get_var node node
+		json_get_var val "$1"
+		[ "$2" = "$val" ] && echo "$node"
 		json_select ..
 	done
 	json_select ..
@@ -72,27 +50,27 @@ get_free_area() {
 
 create_lvm_part() {
 	local disk="$1"
-	local freepart
+	local freepart="$2"
 
-	freepart="$(get_free_area "$disk")"
-	if [ "$freepart" ]; then
-		echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -a "$disk" || return 1
-		partx -a "$disk" 1>/dev/null 2>/dev/null || true
-		return 0
-	else
-		return 1
-	fi
+	echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -W always -a "$disk" || return 1
+	partx -a "$disk" 1>/dev/null 2>/dev/null || true
 }
 
 lvm_init() {
-	lvm pvcreate -f "$1"
-	lvm vgcreate "$2" "$1"
+	local vg
+
+	if ! vg="$(lvm pvs --noheadings -o vg_name "$1" 2>/dev/null)"; then
+		[ "$3" ] && return 0
+		lvm pvcreate -f "$1" || return 1
+	fi
+	[ "${vg// /}" ] && return 0
+	lvm vgcreate "$2" "$1" || return 1
 	lvm vgs
 }
 
 autopart_init() {
 	local fitpart diskdev
-	local lvmpart
+	local label freepart freestart lvmpart orphan_only
 	local diskserial diskhash
 
 	if [ -e "/lib/upgrade/fit.sh" ]; then
@@ -107,7 +85,7 @@ autopart_init() {
 		fi
 	fi
 	[ "$diskdev" ] || export_bootdevice && export_partdevice diskdev 0
-	[ "$diskdev" ] || return
+	[ "$diskdev" ] || return 0
 
 	[ -e "/sys/class/block/$diskdev/device/serial" ] && diskserial="$(cat "/sys/class/block/$diskdev/device/serial")"
 	[ -e "/sys/class/block/$diskdev/device/cid" ] && diskserial="$diskserial$(cat "/sys/class/block/$diskdev/device/cid")"
@@ -115,14 +93,24 @@ autopart_init() {
 	diskhash="$(echo "$diskserial" | sha256sum | cut -d' ' -f1)"
 
 	part_fixup "/dev/$diskdev"
-	create_lvm_part "/dev/$diskdev" || return
-	load_partitions "/dev/$diskdev" || return
-	lvmpart="$(get_partition_by_name_gpt "$OWRT_VOLUMES")"
-	[ "$lvmpart" ] || lvmpart="$(get_partition_by_type_mbr "8e")"
-	[ "$lvmpart" ] || return
+	load_partitions "/dev/$diskdev" || return 1
+	json_get_var label label
+	[ "$label" = "gpt" ] && lvmpart="$(get_partitions_by name "$OWRT_VOLUMES")"
+	[ "$lvmpart" ] || freepart="$(get_free_area "/dev/$diskdev")"
+	if [ "$freepart" ]; then
+		freestart="${freepart#start=}"
+		freestart="${freestart%%,*}"
+		create_lvm_part "/dev/$diskdev" "$freepart" || return 1
+		load_partitions "/dev/$diskdev" || return 1
+		lvmpart="$(get_partitions_by start "$freestart")"
+		[ "$lvmpart" ] || return 1
+	elif [ "$label" = "dos" ]; then
+		lvmpart="$(get_partitions_by type 8e)"
+		orphan_only=1
+	fi
+	[ "$(echo "$lvmpart" | grep -c .)" = 1 ] || return 0
 
-	lvm_init "$lvmpart" "${OWRT_VOLUMES}-${diskhash:0:16}"
+	lvm_init "$lvmpart" "${OWRT_VOLUMES}-${diskhash:0:16}" "$orphan_only"
 }
 
 autopart_init
-exit 0
