@@ -24,6 +24,7 @@ define Package/libdav1d
   CATEGORY:=Libraries
   TITLE:=AV1 decoder library
   URL:=https://code.videolan.org/videolan/dav1d
+  CONFLICTS:=librav1d
 endef
 
 define Package/libdav1d/description
