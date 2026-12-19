@@ -1,0 +1,143 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2025-2026 Pierre Gaufillet <pierre.gaufillet@bergamote.eu>
+# lease-sync daemon init script for OpenWrt (procd)
+
+START=99
+STOP=10
+
+USE_PROCD=1
+
+PROG=/usr/sbin/lease-sync
+CONF=/var/etc/lease-sync.conf
+
+add_peer() {
+    echo "peer=$1" >> "$CONF"
+}
+
+# A newline ($N, from functions.sh) in a value would add a line to the
+# generated config
+# Usage: check_line <value> <option>
+check_line() {
+    case "$1" in
+    *"$N"*)
+        logger -t lease-sync -p daemon.err "Invalid $2: contains a newline"
+        invalid=1
+        ;;
+    esac
+}
+
+# Usage: check_range <value> <option> <min> <max> [<unit>]
+check_range() {
+    case "$1" in
+    ''|*[!0-9]*) ;;
+    *) [ "$1" -ge "$3" ] 2>/dev/null && [ "$1" -le "$4" ] 2>/dev/null && return 0 ;;
+    esac
+    logger -t lease-sync -p daemon.err "Invalid $2: must be a number${5:+ of $5} from $3 to $4"
+    invalid=1
+}
+
+start_service() {
+    # Also on the early returns: procd then drops the running instance
+    rm -f "$CONF"
+
+    [ -d /var/lib/lease-sync ] || mkdir -p /var/lib/lease-sync
+
+    # Generate configuration from UCI
+    . /lib/functions.sh
+    config_load lease-sync
+
+    local enabled sync_port sync_interval peer_timeout log_level
+    local bind_address security_mode psk_key plain_mode_acknowledged
+    config_get_bool enabled config enabled 0
+
+    # Only this service: ha-cluster runs its own instance regardless
+    [ "$enabled" -eq 0 ] && {
+        logger -t lease-sync -p daemon.info "Standalone service disabled in /etc/config/lease-sync"
+        return 0
+    }
+
+    config_get sync_port config sync_port "5378"
+    config_get sync_interval config sync_interval "30"
+    config_get peer_timeout config peer_timeout "120"
+    config_get log_level config log_level "2"
+    config_get bind_address config bind_address ""
+    config_get security_mode config security_mode ""
+    config_get psk_key config psk_key ""
+    config_get_bool plain_mode_acknowledged config plain_mode_acknowledged 0
+
+    local invalid=""
+    check_range "$sync_port" sync_port 1 65535
+    # Seconds; the daemon arms its timer in milliseconds, in an int
+    check_range "$sync_interval" sync_interval 1 2147483 seconds
+    check_range "$peer_timeout" peer_timeout 1 2147483647 seconds
+    check_range "$log_level" log_level 0 3
+    check_line "$bind_address" bind_address
+    check_line "$security_mode" security_mode
+    check_line "$psk_key" psk_key
+    config_list_foreach config peer check_line peer
+    [ -z "$invalid" ] || {
+        logger -t lease-sync -p daemon.err "Not starting: invalid values in /etc/config/lease-sync"
+        return 1
+    }
+
+    # Generate flat configuration file
+    logger -t lease-sync -p daemon.info "Generating configuration from UCI"
+
+    [ -d /var/etc ] || mkdir -p /var/etc
+
+    # May hold the PSK: readable by root only from its creation
+    (umask 077; : > "$CONF")
+
+    cat > "$CONF" <<EOF
+# Auto-generated from /etc/config/lease-sync
+# Do not edit - changes will be overwritten
+# Edit /etc/config/lease-sync instead
+
+sync_port=$sync_port
+sync_interval=$sync_interval
+peer_timeout=$peer_timeout
+log_level=$log_level
+EOF
+
+    [ -n "$bind_address" ] && echo "bind_address=$bind_address" >> "$CONF"
+
+    [ -n "$security_mode" ] && echo "security_mode=$security_mode" >> "$CONF"
+    [ -n "$psk_key" ] && echo "psk_key=$psk_key" >> "$CONF"
+    [ "$plain_mode_acknowledged" -eq 1 ] && echo "plain_mode_acknowledged=1" >> "$CONF"
+
+    # Add peers from UCI (list option)
+    config_list_foreach config peer add_peer
+
+    local peers
+    peers=$(grep -c '^peer=' "$CONF") || peers=0
+    logger -t lease-sync -p daemon.info "Configuration generated with $peers peers"
+
+    procd_open_instance lease-sync
+    procd_set_param command "$PROG" -c "$CONF"
+    # Restart on a new config or binary (package upgrade)
+    procd_set_param file "$CONF" "$PROG"
+
+    # Respawn settings
+    procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-5}
+
+    # File descriptor limits
+    procd_set_param limits nofile="1024 1024"
+
+    # Standard streams
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+
+    procd_close_instance
+
+    logger -t lease-sync -p daemon.info "Starting lease-sync daemon"
+}
+
+stop_service() {
+    logger -t lease-sync -p daemon.info "Stopping lease-sync daemon"
+    rm -f "$CONF"
+}
+
+service_triggers() {
+    procd_add_reload_trigger "lease-sync"
+}
