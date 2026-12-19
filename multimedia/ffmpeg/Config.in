@@ -111,17 +111,14 @@ endchoice
 
 comment "External libraries"
 
-# libdav1d support is prepared but disabled until a dav1d package exists
-# in the feeds; uncomment (and the DEPENDS line in the Makefile) once it
-# does. Until then AV1 is only decodable by hardware, see the help text.
-#config FFMPEG_LIBDAV1D
-#	bool "AV1 decoding via libdav1d"
-#	default y
-#	help
-#	  FFmpeg has no native software AV1 decoder; its built-in av1
-#	  decoder only drives hardware acceleration (V4L2 Request API,
-#	  VA-API). Without libdav1d, AV1 can only be decoded by hardware
-#	  with an AV1 decoder.
+config FFMPEG_LIBDAV1D
+	bool "AV1 decoding via libdav1d"
+	default y
+	help
+	  FFmpeg has no native software AV1 decoder; its built-in av1
+	  decoder only drives hardware acceleration (V4L2 Request API,
+	  VA-API). Without libdav1d, AV1 can only be decoded by hardware
+	  with an AV1 decoder.
 
 config FFMPEG_LIBOPUS
 	bool "Opus encoding via libopus"
