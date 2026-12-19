@@ -1,6 +1,6 @@
 --- a/Src/Modules/pcre.c
 +++ b/Src/Modules/pcre.c
-@@ -152,7 +152,7 @@ zpcre_get_substrings(pcre2_code *pat, ch
+@@ -155,7 +155,7 @@ zpcre_get_substrings(pcre2_code *pat, ch
  	int nelem = captured_count - 1;
  	/* Set to the offsets of the complete match */
  	if (want_offset_pair) {
