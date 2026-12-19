@@ -50,7 +50,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
        clients and calculating rates and other aggregates out of these values.
 --- a/configure.ac
 +++ b/configure.ac
-@@ -7162,6 +7162,7 @@ AC_PLUGIN([slurm],               [$with_
+@@ -7269,6 +7269,7 @@ AC_PLUGIN([slurm],               [$with_
  AC_PLUGIN([smart],               [$plugin_smart],             [SMART statistics])
  AC_PLUGIN([snmp],                [$with_libnetsnmp],          [SNMP querying plugin])
  AC_PLUGIN([snmp_agent],          [$with_libnetsnmpagent],     [SNMP agent plugin])
@@ -58,7 +58,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_PLUGIN([statsd],              [yes],                       [StatsD plugin])
  AC_PLUGIN([swap],                [$plugin_swap],              [Swap usage statistics])
  AC_PLUGIN([synproxy],            [$plugin_synproxy],          [Synproxy stats plugin])
-@@ -7611,6 +7612,7 @@ AC_MSG_RESULT([    slurm . . . . . . . .
+@@ -7718,6 +7719,7 @@ AC_MSG_RESULT([    slurm . . . . . . . .
  AC_MSG_RESULT([    smart . . . . . . . . $enable_smart])
  AC_MSG_RESULT([    snmp  . . . . . . . . $enable_snmp])
  AC_MSG_RESULT([    snmp_agent  . . . . . $enable_snmp_agent])
