@@ -52,7 +52,7 @@ create_lvm_part() {
 	local disk="$1"
 	local freepart="$2"
 
-	echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -a "$disk" || return 1
+	echo "$freepart, type=lvm, name=$OWRT_VOLUMES" | sfdisk --force -w never -W always -a "$disk" || return 1
 	partx -a "$disk" 1>/dev/null 2>/dev/null || true
 }
 
