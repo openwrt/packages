@@ -1,7 +1,7 @@
-From 2d449074298d8f25df4e46de60a7a5c54582c8f6 Mon Sep 17 00:00:00 2001
+From 8a7c2bd72d577b9efb72631978cc89d464f8f692 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 00:51:38 +0100
-Subject: [PATCH 02/15] fix: emit CGI status headers for SOAP faults
+Subject: [PATCH 02/20] fix: emit CGI status headers for SOAP faults
 
 CGI servers consume Status headers rather than HTTP response lines.
 Return the intended failure status through the CGI interface so uhttpd
@@ -20,10 +20,10 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/Makefile
 +++ b/Makefile
-@@ -56,8 +56,14 @@ wsd_simple_server: $(OBJECTS_W)
- 
+@@ -57,8 +57,14 @@ wsd_simple_server: $(OBJECTS_W)
  # Build and run unit tests using the native host compiler.
  # Uses stub mbedTLS headers from test/ so no crypto library is required.
+ # The analytics description file tests need json-c.
 -test: test/test_utils
 +test: test/test_utils test/test_faults
  	./test/test_utils
@@ -34,9 +34,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +		test/test_faults.c test/stubs.c fault.c utils.c log.c \
 +		-lz -lpthread -lrt -o test/test_faults
  
- test/test_utils: test/test_utils.c test/stubs.c utils.c log.c
+ test/test_utils: test/test_utils.c test/stubs.c utils.c log.c analytics_desc.c
  	cc -I. -Itest -DHAVE_MBEDTLS -D_GNU_SOURCE -std=c99 \
-@@ -69,6 +75,7 @@ clean:
+@@ -70,6 +76,7 @@ clean:
  	rm -f onvif_notify_server
  	rm -f wsd_simple_server
  	rm -f test/test_utils

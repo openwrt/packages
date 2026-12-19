@@ -1,7 +1,7 @@
-From e645356997a6fb327522cb4f47708ef94bd04bda Mon Sep 17 00:00:00 2001
+From af4f9e82c65fa2a4ee37268ea9e0d93e5d01cd46 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 11:53:13 +0100
-Subject: [PATCH 13/15] fix: validate generated media responses and missing
+Subject: [PATCH 13/20] fix: validate generated media responses and missing
  URIs
 
 Preserve audio configuration ordering and backchannel entries while generating profiles. Format integral SOAP values without scientific notation and reject URI requests without a configured endpoint.
@@ -18,18 +18,18 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/conf.c
 +++ b/conf.c
-@@ -1366,9 +1366,10 @@ int process_json_conf_file(char *file)
+@@ -1782,9 +1782,10 @@ oom:
  
  void free_conf_file()
  {
-+    int i;
-+
-     free(service_ctx.encoder_helper);
-     free(service_ctx.imaging_helper);
--    int i;
+-    free(service_ctx.encoder_helper);
+     int i;
  
++    free(service_ctx.encoder_helper);
++
      if (service_ctx.events_enable == 1) {
-         for (i = service_ctx.events_num - 1; i >= 0; i--) {
+         for (i = service_ctx.events_num - 1; i >= 0; i--)
+             free_event(&service_ctx.events[i]);
 --- a/media_profiles.c
 +++ b/media_profiles.c
 @@ -160,11 +160,6 @@ static void profile_add(ezxml_t node, in
@@ -132,7 +132,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
 --- a/test/test_cgi.py
 +++ b/test/test_cgi.py
-@@ -206,6 +206,35 @@ class CGITests(unittest.TestCase):
+@@ -155,6 +155,35 @@ class CGITests(unittest.TestCase):
              path.write_text(original)
              self.assertEqual(request('media2', 'SetVideoEncoderConfiguration',
                                       '<Configuration token="missing"/>', config)[0], 500)
@@ -182,6 +182,6 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +        for service in ['media', 'media2']:
 +            self.validate(service, 'GetProfiles', '<Type>All</Type>', config)
 +
-     def test_imaging_helper(self):
-         with helper_configuration() as (config, path):
-             config['imaging_helper'] = config.pop('encoder_helper')
+     def test_imaging(self):
+         config = configuration(4)
+         config['adv_enable_imaging'] = True

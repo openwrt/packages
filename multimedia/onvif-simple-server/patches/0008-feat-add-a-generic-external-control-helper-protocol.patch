@@ -1,7 +1,7 @@
-From e374d53671c85ec96e6c6f06d053cb99fad4447c Mon Sep 17 00:00:00 2001
+From 41dec8d6a65c828446a516b8f3048b43fc5b6d83 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
-Date: Sun, 18 Oct 2026 10:50:28 +0100
-Subject: [PATCH 08/15] feat: add a generic external control helper protocol
+Date: Thu, 17 Dec 2026 02:12:29 +0000
+Subject: [PATCH 08/20] feat: add a generic external control helper protocol
 
 Exchange versioned JSON with configured executables over stdin/stdout
 without a shell. Drain both directions concurrently, validate replies,
@@ -17,13 +17,13 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  Makefile              |  11 +-
  Makefile.static       |   2 +-
  README.md             |   3 +
- conf.c                |  21 ++++
+ conf.c                |  14 +++
  control_helper.c      | 249 ++++++++++++++++++++++++++++++++++++++++++
  control_helper.h      |  20 ++++
- onvif_simple_server.h |   3 +
+ onvif_simple_server.h |   2 +
  test/test_helper.c    |  27 +++++
  test/test_helper.py   |  40 +++++++
- 10 files changed, 401 insertions(+), 3 deletions(-)
+ 10 files changed, 393 insertions(+), 3 deletions(-)
  create mode 100644 CONTROL_HELPERS.md
  create mode 100644 control_helper.c
  create mode 100644 control_helper.h
@@ -35,8 +35,8 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 @@ -0,0 +1,28 @@
 +# External control helpers
 +
-+Optional global `encoder_helper` and `imaging_helper` settings select absolute
-+executable paths. They are independent of the operating system's camera
++The optional global `encoder_helper` setting selects an absolute
++executable path. It is independent of the operating system's camera
 +framework. The server invokes the executable directly, with one operation
 +argument, a JSON request on stdin and a JSON response on stdout. It does not
 +interpret command strings. Helpers may be compiled programs or executable
@@ -67,15 +67,15 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
-@@ -59,10 +59,16 @@ test-cgi: onvif_simple_server
- 
+@@ -60,10 +60,16 @@ test-cgi: onvif_simple_server
  # Build and run unit tests using the native host compiler.
  # Uses stub mbedTLS headers from test/ so no crypto library is required.
+ # The analytics description file tests need json-c.
 -test: test/test_utils test/test_faults test/test_xml
 +test: test/test_utils test/test_faults test/test_xml test/test_helper
  	./test/test_utils
@@ -90,7 +90,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  test/test_xml: test/test_xml.c test/stubs.c ezxml_wrapper.c ezxml/ezxml.c utils.c log.c
  	cc -I. -Itest -DHAVE_MBEDTLS -D_GNU_SOURCE -std=c99 \
-@@ -86,6 +92,7 @@ clean:
+@@ -87,6 +93,7 @@ clean:
  	rm -f test/test_utils
  	rm -f test/test_faults
  	rm -f test/test_xml
@@ -104,14 +104,14 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  # Set HAVE_WOLFSSL or HAVE_MBEDTLS variable if you want to use WOLFSSL or
  # MBEDTLS instead of LIBTOMCRYPT
  
--OBJECTS_O = media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
-+OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
+-OBJECTS_O = media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
++OBJECTS_O = control_helper.o media_options.o soap.o media_profiles.o onvif_simple_server.o device_service.o media_service.o media2_service.o ptz_service.o events_service.o deviceio_service.o imaging_service.o analytics_service.o analytics_desc.o fault.o conf.o utils_zlib.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_N = onvif_notify_server.o conf.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  OBJECTS_W = wsd_simple_server.o utils.o log.o ezxml_wrapper.o ezxml/ezxml.o
  ifdef HAVE_WOLFSSL
 --- a/README.md
 +++ b/README.md
-@@ -68,6 +68,9 @@ diff -Naur busybox-1.36.1.ori/networking
+@@ -69,6 +69,9 @@ diff -Naur busybox-1.36.1.ori/networking
  ## Configuration
  ### Video parameters
  
@@ -123,66 +123,59 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  and `encoding_profile` (for example `Baseline`, `Main` or `High`). Text and
 --- a/conf.c
 +++ b/conf.c
-@@ -56,6 +56,10 @@ static int profiles_validate(void)
+@@ -143,6 +143,9 @@ static int profiles_validate(void)
      int i;
      int j;
  
 +    if (service_ctx.helper_timeout_ms < 0 ||
-+        (service_ctx.encoder_helper && service_ctx.encoder_helper[0] != '/') ||
-+        (service_ctx.imaging_helper && service_ctx.imaging_helper[0] != '/'))
++        (service_ctx.encoder_helper && service_ctx.encoder_helper[0] != '/'))
 +        return -2;
      if (service_ctx.source_width < 0 || service_ctx.source_height < 0 ||
          service_ctx.source_framerate < 0 || service_ctx.source_framerate_den <= 0 ||
          (!!service_ctx.source_width != !!service_ctx.source_height))
-@@ -118,6 +122,9 @@ int process_conf_file(char *file)
+@@ -210,6 +213,8 @@ int process_conf_file(char *file)
      service_ctx.source_height = 0;
      service_ctx.source_framerate = 0;
      service_ctx.source_framerate_den = 1;
 +    service_ctx.helper_timeout_ms = 0;
 +    service_ctx.encoder_helper = NULL;
-+    service_ctx.imaging_helper = NULL;
      service_ctx.scopes = NULL;
      service_ctx.scopes_num = 0;
      service_ctx.ptz_node.enable = 0;
-@@ -255,6 +262,12 @@ int process_conf_file(char *file)
-             service_ctx.factory_default_command = (char *) malloc(strlen(value) + 1);
-             snprintf(service_ctx.factory_default_command, strlen(value) + 1, "%s", value);
+@@ -377,6 +382,10 @@ int process_conf_file(char *file)
+             if (dup_str(&service_ctx.sync_point_command, value) != 0)
+                 return -2;
  
 +        } else if (strcasecmp(param, "encoder_helper") == 0) {
 +            service_ctx.encoder_helper = strdup(value);
-+        } else if (strcasecmp(param, "imaging_helper") == 0) {
-+            service_ctx.imaging_helper = strdup(value);
 +        } else if (strcasecmp(param, "helper_timeout_ms") == 0) {
 +            service_ctx.helper_timeout_ms = atoi(value);
          } else if (strcasecmp(param, "source_width") == 0) {
              service_ctx.source_width = atoi(value);
          } else if (strcasecmp(param, "source_height") == 0) {
-@@ -886,6 +899,9 @@ int process_json_conf_file(char *file)
+@@ -1156,6 +1165,8 @@ int process_json_conf_file(char *file)
      service_ctx.source_height = 0;
      service_ctx.source_framerate = 0;
      service_ctx.source_framerate_den = 1;
 +    service_ctx.helper_timeout_ms = 0;
 +    service_ctx.encoder_helper = NULL;
-+    service_ctx.imaging_helper = NULL;
      service_ctx.scopes = NULL;
      service_ctx.scopes_num = 0;
      service_ctx.ptz_node.enable = 0;
-@@ -949,6 +965,9 @@ int process_json_conf_file(char *file)
+@@ -1254,6 +1265,8 @@ int process_json_conf_file(char *file)
      get_bool_from_json(&(service_ctx.adv_empty_if_unknown), json_file, "adv_empty_if_unknown");
      get_bool_from_json(&(service_ctx.adv_fault_if_unknown), json_file, "adv_fault_if_unknown");
      get_bool_from_json(&(service_ctx.adv_fault_if_set), json_file, "adv_fault_if_set");
 +    get_string_from_json(&service_ctx.encoder_helper, json_file, "encoder_helper");
-+    get_string_from_json(&service_ctx.imaging_helper, json_file, "imaging_helper");
 +    get_int_from_json(&service_ctx.helper_timeout_ms, json_file, "helper_timeout_ms");
      get_int_from_json(&service_ctx.source_width, json_file, "source_width");
      get_int_from_json(&service_ctx.source_height, json_file, "source_height");
      get_int_from_json(&service_ctx.source_framerate, json_file, "source_framerate");
-@@ -1347,6 +1366,8 @@ int process_json_conf_file(char *file)
+@@ -1769,6 +1782,7 @@ oom:
  
  void free_conf_file()
  {
 +    free(service_ctx.encoder_helper);
-+    free(service_ctx.imaging_helper);
      int i;
  
      if (service_ctx.events_enable == 1) {
@@ -463,13 +456,12 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 +#endif
 --- a/onvif_simple_server.h
 +++ b/onvif_simple_server.h
-@@ -144,6 +144,9 @@ typedef struct {
+@@ -175,6 +175,8 @@ typedef struct {
      int source_height;
      int source_framerate;
      int source_framerate_den;
 +    int helper_timeout_ms;
 +    char *encoder_helper;
-+    char *imaging_helper;
  
      char **scopes;
      int scopes_num;

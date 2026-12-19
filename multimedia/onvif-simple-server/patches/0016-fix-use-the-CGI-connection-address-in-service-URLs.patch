@@ -1,7 +1,7 @@
-From 06d96723d0a5aaf8a36daa4576670e347d94e4f5 Mon Sep 17 00:00:00 2001
+From aedbcea1615e5beae680ef275919ce8131626cea Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 17:02:50 +0100
-Subject: [PATCH 16/19] fix: use the CGI connection address in service URLs
+Subject: [PATCH 16/20] fix: use the CGI connection address in service URLs
 
 Address selection from a configured interface or a route to the client
 can advertise a different local endpoint on a multihomed device. Prefer
@@ -18,7 +18,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 
 --- a/conf.c
 +++ b/conf.c
-@@ -26,6 +26,7 @@
+@@ -27,6 +27,7 @@
  #include <net/if.h>
  #include <math.h>
  #include <float.h>
@@ -26,7 +26,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
  #include <json-c/json.h>
  #include "conf.h"
-@@ -92,6 +93,51 @@ static int profiles_validate(void)
+@@ -178,6 +179,51 @@ static int profiles_validate(void)
      return 0;
  }
  
@@ -78,9 +78,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  int process_conf_file(char *file)
  {
      FILE *fF;
-@@ -739,38 +785,8 @@ int process_conf_file(char *file)
-         service_ctx.hardware_id = (char *) malloc(strlen(DEFAULT_HW_ID) + 1);
-         snprintf(service_ctx.hardware_id, strlen(DEFAULT_HW_ID) + 1, "%s", DEFAULT_HW_ID);
+@@ -934,38 +980,8 @@ int process_conf_file(char *file)
+         if (dup_str(&service_ctx.hardware_id, DEFAULT_HW_ID) != 0)
+             return -2;
      }
 -    /* Address and interface resolution */
 -    if (service_ctx.ifs != NULL) {
@@ -100,11 +100,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        }
 -        char auto_ifs[IFNAMSIZ];
 -        if (get_ifname_by_addr(service_ctx.address, auto_ifs, sizeof(auto_ifs)) == 0) {
--            service_ctx.ifs = (char *) malloc(strlen(auto_ifs) + 1);
--            snprintf(service_ctx.ifs, strlen(auto_ifs) + 1, "%s", auto_ifs);
+-            if (dup_str(&service_ctx.ifs, auto_ifs) != 0)
+-                return -2;
 -        } else {
--            service_ctx.ifs = (char *) malloc(strlen(DEFAULT_IFS) + 1);
--            snprintf(service_ctx.ifs, strlen(DEFAULT_IFS) + 1, "%s", DEFAULT_IFS);
+-            if (dup_str(&service_ctx.ifs, DEFAULT_IFS) != 0)
+-                return -2;
 -        }
 -    }
 -    if (strchr(service_ctx.address, ':'))
@@ -119,9 +119,9 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
  
      /* Stable device UUID from MAC */
      {
-@@ -1006,38 +1022,8 @@ int process_json_conf_file(char *file)
-         if (service_ctx.hardware_id)
-             snprintf(service_ctx.hardware_id, strlen(DEFAULT_HW_ID) + 1, "%s", DEFAULT_HW_ID);
+@@ -1300,38 +1316,8 @@ int process_json_conf_file(char *file)
+         if (dup_str(&service_ctx.hardware_id, DEFAULT_HW_ID) != 0)
+             goto oom;
      }
 -    /* Address and interface resolution */
 -    if (service_ctx.ifs != NULL) {
@@ -141,11 +141,11 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 -        }
 -        char auto_ifs[IFNAMSIZ];
 -        if (get_ifname_by_addr(service_ctx.address, auto_ifs, sizeof(auto_ifs)) == 0) {
--            service_ctx.ifs = (char*) malloc(strlen(auto_ifs) + 1);
--            if (service_ctx.ifs) snprintf(service_ctx.ifs, strlen(auto_ifs) + 1, "%s", auto_ifs);
+-            if (dup_str(&service_ctx.ifs, auto_ifs) != 0)
+-                goto oom;
 -        } else {
--            service_ctx.ifs = (char*) malloc(strlen(DEFAULT_IFS) + 1);
--            if (service_ctx.ifs) snprintf(service_ctx.ifs, strlen(DEFAULT_IFS) + 1, "%s", DEFAULT_IFS);
+-            if (dup_str(&service_ctx.ifs, DEFAULT_IFS) != 0)
+-                goto oom;
 -        }
 -    }
 -    if (strchr(service_ctx.address, ':'))

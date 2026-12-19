@@ -1,7 +1,7 @@
-From 629527e5ff80139230b0909f48da9a0a0417f2ee Mon Sep 17 00:00:00 2001
+From 24e5c9c77fe9cb05598c136c71961828561fe988 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Sun, 18 Oct 2026 23:38:45 +0100
-Subject: [PATCH] fix: escape device information as XML text
+Subject: [PATCH 20/20] fix: escape device information as XML text
 
 Identity values containing XML metacharacters produce malformed device
 information responses. Render identity templates through the shared XML
@@ -12,92 +12,51 @@ and literal placeholder strings in identity values.
 Fixes: e1c34ca6dd91 ("First commit")
 Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 ---
- device_advertisement.c  | 26 ++------------------------
- device_service.c        | 33 ++++++++++++++++++---------------
- soap.c                  | 24 ++++++++++++++++++++++++
+ device_service.c        | 42 ++++++++++++++++++-----------------------
+ soap.c                  | 24 +++++++++++++++++++++++
  soap.h                  |  6 ++++++
- test/test_cgi.py        | 24 ++++++++++++++++++++++++
+ test/test_cgi.py        | 24 +++++++++++++++++++++++
  test/test_compressed.py | 12 +++++++++---
- 6 files changed, 83 insertions(+), 42 deletions(-)
+ 5 files changed, 81 insertions(+), 27 deletions(-)
 
---- a/device_advertisement.c
-+++ b/device_advertisement.c
-@@ -12,28 +12,6 @@
- 
- extern service_context_t service_ctx;
- 
--struct template_value {
--    const char *key;
--    const char *value;
--};
--
--static void template_fill(ezxml_t node, const struct template_value *values)
--{
--    ezxml_t child;
--    int i;
--    int j;
--
--    for (i = 0; values[i].key; i++) {
--        if (!strcmp(node->txt, values[i].key))
--            ezxml_set_txt_d(node, values[i].value);
--        for (j = 0; node->attr[j]; j += 2)
--            if (!strcmp(node->attr[j + 1], values[i].key))
--                ezxml_set_attr_d(node, node->attr[j], values[i].value);
--    }
--    for (child = node->child; child; child = child->ordered)
--        template_fill(child, values);
--}
--
- static void imaging_service_add(ezxml_t response, const char *address, int include)
- {
-     ezxml_t service;
-@@ -80,7 +58,7 @@ int device_advertisement_send(int servic
-     int audio_output;
-     int include;
-     int i;
--    struct template_value values[] = {
-+    struct soap_template_value values[] = {
-         { "%DEVICE_SERVICE_ADDRESS%", device },
-         { "%MEDIA_SERVICE_ADDRESS%", media },
-         { "%MEDIA2_SERVICE_ADDRESS%", media2 },
-@@ -161,7 +139,7 @@ int device_advertisement_send(int servic
-         ezxml_free(envelope);
-         return send_action_failed_fault("device_service", -1);
-     }
--    template_fill(envelope, values);
-+    soap_template_fill(envelope, values);
-     media_capabilities_update(envelope);
-     response = envelope->child->child;
-     if (service_ctx.imaging_helper) {
 --- a/device_service.c
 +++ b/device_service.c
 @@ -24,6 +24,7 @@
  
- #include "device_service.h"
  #include "device_advertisement.h"
+ #include "device_service.h"
 +#include "soap.h"
  #include "fault.h"
  #include "utils.h"
  #include "log.h"
-@@ -48,21 +49,23 @@ int device_get_service_capabilities()
+@@ -137,30 +138,23 @@ int device_get_capabilities()
  
  int device_get_device_information()
  {
+-    char manufacturer[MAX_LEN], model[MAX_LEN], firmware_ver[MAX_LEN];
+-    char serial_num[MAX_LEN], hardware_id[MAX_LEN];
+-
+-    xml_text(manufacturer, sizeof(manufacturer), service_ctx.manufacturer);
+-    xml_text(model, sizeof(model), service_ctx.model);
+-    xml_text(firmware_ver, sizeof(firmware_ver), service_ctx.firmware_ver);
+-    xml_text(serial_num, sizeof(serial_num), service_ctx.serial_num);
+-    xml_text(hardware_id, sizeof(hardware_id), service_ctx.hardware_id);
+-
 -    long size = cat(NULL, "device_service_files/GetDeviceInformation.xml", 10,
--            "%MANUFACTURER%", service_ctx.manufacturer,
--            "%MODEL%", service_ctx.model,
--            "%FIRMWARE_VERSION%", service_ctx.firmware_ver,
--            "%SERIAL_NUMBER%", service_ctx.serial_num,
--            "%HARDWARE_ID%", service_ctx.hardware_id);
+-            "%MANUFACTURER%", manufacturer,
+-            "%MODEL%", model,
+-            "%FIRMWARE_VERSION%", firmware_ver,
+-            "%SERIAL_NUMBER%", serial_num,
+-            "%HARDWARE_ID%", hardware_id);
 -
 -    output_http_headers(size);
 -
 -    return cat("stdout", "device_service_files/GetDeviceInformation.xml", 10,
--            "%MANUFACTURER%", service_ctx.manufacturer,
--            "%MODEL%", service_ctx.model,
--            "%FIRMWARE_VERSION%", service_ctx.firmware_ver,
--            "%SERIAL_NUMBER%", service_ctx.serial_num,
--            "%HARDWARE_ID%", service_ctx.hardware_id);
+-            "%MANUFACTURER%", manufacturer,
+-            "%MODEL%", model,
+-            "%FIRMWARE_VERSION%", firmware_ver,
+-            "%SERIAL_NUMBER%", serial_num,
+-            "%HARDWARE_ID%", hardware_id);
 +    struct soap_template_value values[] = {
 +        { "%MANUFACTURER%", service_ctx.manufacturer },
 +        { "%MODEL%", service_ctx.model },
