@@ -17,7 +17,7 @@ Subject: [PATCH] Fix host build with LibreSSL
  
  struct py_ssl_error_code {
      const char *mnemonic;
-@@ -4991,7 +4994,11 @@ _ssl__SSLContext_cert_store_stats_impl(P
+@@ -4993,7 +4996,11 @@ _ssl__SSLContext_cert_store_stats_impl(P
      int x509 = 0, crl = 0, ca = 0, i;
  
      store = SSL_CTX_get_cert_store(self->ctx);
@@ -29,7 +29,7 @@ Subject: [PATCH] Fix host build with LibreSSL
      if (objs == NULL) {
          PyErr_SetString(PyExc_MemoryError, "failed to query cert store");
          return NULL;
-@@ -5047,7 +5054,11 @@ _ssl__SSLContext_get_ca_certs_impl(PySSL
+@@ -5049,7 +5056,11 @@ _ssl__SSLContext_get_ca_certs_impl(PySSL
      }
  
      store = SSL_CTX_get_cert_store(self->ctx);
