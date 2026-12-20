@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=igmpproxy
-PKG_VERSION:=0.4
-PKG_RELEASE:=6
+PKG_VERSION:=0.5
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://github.com/pali/igmpproxy/releases/download/${PKG_VERSION}/
-PKG_HASH:=afa4b75a823b82f71ce99f33eae4e8136b906ae8a5ede5caaad93bac38cdae24
+PKG_SOURCE_URL:=https://github.com/igmpproxy/igmpproxy/releases/download/${PKG_VERSION}/
+PKG_HASH:=5f1bc65e51227e96b7bb37695adc50864a7d9ba72063e611dada9b478183f822
 PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
 
 include $(INCLUDE_DIR)/package.mk
@@ -27,7 +27,7 @@ define Package/igmpproxy
   SUBMENU:=Routing and Redirection
   DEPENDS:=+USE_GLIBC:librt
   TITLE:=Multicast Routing Daemon
-  URL:=https://github.com/pali/igmpproxy
+  URL:=https://github.com/igmpproxy/igmpproxy
 endef
 
 define Package/igmpproxy/description
