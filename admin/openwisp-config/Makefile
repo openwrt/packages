@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=openwisp-config
 PKG_VERSION:=1.3.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=Federico Capoano <f.capoano@openwisp.io>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -27,7 +27,7 @@ define Package/openwisp-config
     +libuci-lua \
     +luafilesystem \
     +luci-lib-nixio \
-    +ca-certificates
+    +ca-bundle
   PKGARCH:=all
   URL:=https://openwisp.org
 endef
