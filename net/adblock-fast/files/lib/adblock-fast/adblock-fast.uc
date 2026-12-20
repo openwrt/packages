@@ -1282,8 +1282,9 @@ env.load = function(param, validation_result) {
 function _dnsmasq_instance_get_confdir(inst) {
 	// Get the UCI section name for this instance
 	let uci_name = uci('dhcp').get('dhcp', inst, '.name') || inst;
-	// Cache dnsmasq service info via ubus
-	if (!env.dnsmasq_ubus) {
+	// Cache dnsmasq service info via ubus; only once dnsmasq has registered
+	// instances, so an early (boot-time) empty result is retried next call
+	if (!env.dnsmasq_ubus?.dnsmasq?.instances) {
 		let ub = connect();
 		if (ub) {
 			env.dnsmasq_ubus = ub.call('service', 'list', { name: 'dnsmasq' });
@@ -1297,15 +1298,17 @@ function _dnsmasq_instance_get_confdir(inst) {
 		for (let i = 0; i < length(cmd_arr); i++)
 			if (cmd_arr[i] == '-C' && i + 1 < length(cmd_arr)) { cfg_file = cmd_arr[i + 1]; break; }
 	}
-	if (!cfg_file) return null;
-	// Parse conf-dir from the dnsmasq config file
-	let content = readfile(cfg_file) || '';
-	if (!content) return null;
+	// Parse conf-dir from the running dnsmasq config file
+	let content = cfg_file ? (readfile(cfg_file) || '') : '';
 	for (let line in split(content, '\n')) {
-		let m = match(line, /^conf-dir=(.+)$/);
+		let m = match(line, /^conf-dir=([^,]+)/);
 		if (m) return m[1];
 	}
-	return null;
+	// dnsmasq not running/registered yet (e.g. at boot): use dnsmasq.init's
+	// own convention, which it will pick up (and mkdir -p) when it starts
+	let confdir = uci('dhcp').get('dhcp', inst, 'confdir') || '/tmp/dnsmasq.' + uci_name + '.d';
+	confdir = split(confdir, ',')[0];
+	return (substr(confdir, 0, 1) == '/') ? confdir : null;
 }
 
 function _dnsmasq_instance_config(inst, param) {
@@ -1342,11 +1345,13 @@ function _dnsmasq_instance_config(inst, param) {
 			dhcp.delete('dhcp', inst, 'serversfile');
 		uci_list_add_if_new('dhcp', inst, 'addnmount', confFile);
 		confdir = _dnsmasq_instance_get_confdir(inst);
-		if (!confdir) { dhcp.save('dhcp'); return; }
-		unlink(confdir + '/' + pkg.name);
-		symlink(confFile, confdir + '/' + pkg.name);
-		chmod(confdir + '/' + pkg.name, 0660);
-		chown(confdir + '/' + pkg.name, 'root', 'dnsmasq');
+		if (!confdir) { dhcp.save('dhcp'); return false; }
+		let link = confdir + '/' + pkg.name;
+		unlink(link);
+		if (!stat(confdir)?.type) mkdir_p(confdir);
+		if (!symlink(confFile, link)) { dhcp.save('dhcp'); return false; }
+		chmod(link, 0660);
+		chown(link, 'root', 'dnsmasq');
 		break;
 	case 'dnsmasq.servers':
 		dhcp.list_remove('dhcp', inst, 'addnhosts', addnhostsFile);
@@ -1358,6 +1363,7 @@ function _dnsmasq_instance_config(inst, param) {
 		break;
 	}
 	dhcp.save('dhcp');
+	return true;
 }
 
 function _dnsmasq_instance_append_force_dns_port(inst) {
@@ -1593,11 +1599,19 @@ function resolver(action) {
 		output.dns('Updating ' + resolver_name + ' configuration ');
 		switch (split(cfg.dns, '.')[0]) {
 		case 'dnsmasq':
+			let confdir_fail = [];
 			for (let name in _get_dnsmasq_instances()) {
-				_dnsmasq_instance_config(name, cfg.dns);
+				if (_dnsmasq_instance_config(name, cfg.dns) === false)
+					push(confdir_fail, name);
 				_dnsmasq_instance_append_force_dns_port(name);
 			}
 			if (uci_has_changes('dhcp')) uci('dhcp').commit('dhcp');
+			if (length(confdir_fail)) {
+				status_data.status = 'statusFail';
+				push(status_data.errors, { code: 'errorOutputFileCreate', info: 'dnsmasq conf-dir link (' + join(', ', confdir_fail) + ')' });
+				output.fail();
+				return false;
+			}
 			if (adb_file('test')) {
 				chmod(dns_output.file, 0660);
 				chown(dns_output.file, 'root', 'dnsmasq');
