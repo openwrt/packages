@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=clamav
 PKG_VERSION:=1.4.3
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.clamav.net/downloads/production/
@@ -76,7 +76,6 @@ CMAKE_OPTIONS += \
 	-DRUST_COMPILER_TARGET=$(RUSTC_TARGET_ARCH) \
 	-Dcargo_EXECUTABLE=$(CARGO) \
 	-Drustc_EXECUTABLE=$(RUSTC) \
-	-DRUSTFLAGS="$(CARGO_RUSTFLAGS)" \
 	-DHAVE_SYSTEM_LFS_FTS=O$(if $(CONFIG_USE_GLIBC),N,FF)
 
 TARGET_CXXFLAGS += -fno-rtti
