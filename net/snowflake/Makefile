@@ -1,13 +1,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=snowflake
-PKG_VERSION:=2.15.4
+PKG_VERSION:=2.15.5
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake.git
 PKG_SOURCE_VERSION:=v$(PKG_VERSION)
-PKG_MIRROR_HASH:=32821317f0e3d5cffdef5ff248b9e1cc55cc14edb81f4384248b75b97b827449
+PKG_MIRROR_HASH:=ec884bccc88a0026a0a0ff404ec3a52563e5b1b70c712da0001520d23ac75094
 
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
