@@ -54,11 +54,16 @@ export function create(entry_ttl, limit) {
 		return n;
 	}
 
-	// A write is due when it moves the expiry by at least half of the
-	// lifetime it carries, in either direction: an answer with a long TTL
-	// extends an element that has aged past half, a short one cuts an
-	// element that poll or an earlier answer left long. Anything closer is
-	// a rewrite the kernel would not notice. A due write reports whether
+	// A write is due when it extends the expiry by at least half of the
+	// lifetime it carries: an answer with a long TTL extends an element
+	// that has aged past half. It never moves an expiry earlier. An answer
+	// from a resolver's cache carries only the time left there, and a
+	// client keeps using the address past that - from its own cache, and
+	// over connections it opens again from its pool. Cut down to it, the
+	// element lapsed while the client still sent there, and those new
+	// connections took the normal uplink: measured with a CDN that hands
+	// out four addresses of eight per answer. Anything closer is a rewrite
+	// the kernel would not notice. A due write reports whether
 	// the pair is unknown or already past its expiry ('new' - prune runs
 	// only once per poll cycle, so a lapsed pair can still be on record) or
 	// only moves an expiry that is still running ('move'); the caller
@@ -71,7 +76,11 @@ export function create(entry_ttl, limit) {
 		let t = ttl ?? entry_ttl;
 		let e = now + t;
 		let cur = exp[k];
-		let d = (cur == null) ? t : (e > cur) ? e - cur : cur - e;
+
+		if (cur != null && e <= cur)
+			return false;
+
+		let d = (cur == null) ? t : e - cur;
 
 		if (d * 2 < t)
 			return false;

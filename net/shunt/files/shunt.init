@@ -13,7 +13,14 @@ shunt_learned="/var/run/shunt.learned"
 if [ -z "${IPKG_INSTROOT}" ]; then
 	case "${action}" in
 	"stop")
-		"${shunt_init}" running || exit 0
+		# A running daemon tears down on its way out, from the state it
+		# applied. One that is gone - crashed, or given up by procd after
+		# the respawn limit - left its table and rules in the kernel, and
+		# that is the one case the init has to clean up after.
+		if ! "${shunt_init}" running; then
+			/usr/sbin/shunt flush 2>/dev/null
+			exit 0
+		fi
 		;;
 	"restart" | "reload")
 		if ! "${shunt_init}" running; then
@@ -34,13 +41,32 @@ start_service() {
 	procd_open_instance "shunt"
 	procd_set_param command /usr/sbin/shunt run
 	procd_set_param respawn 300 5 3
+	procd_set_param term_timeout 15
 	procd_set_param stdout 0
 	procd_set_param stderr 1
 	procd_close_instance
 }
 
+# procd_kill only asks procd to send SIGTERM and returns at once, while the
+# daemon tears down on its own way out. Note its pid here, and wait for it in
+# service_stopped(), so stop - and restart - return with the teardown done.
 stop_service() {
-	/usr/sbin/shunt flush 2>/dev/null
+	shunt_pid="$(ubus call service list '{"name":"shunt"}' 2>/dev/null | jsonfilter -q -e '@.shunt.instances.shunt.pid')"
+}
+
+service_stopped() {
+	local cnt=0
+
+	# at most as long as procd waits before SIGKILL (term_timeout)
+	while [ -n "${shunt_pid}" ] && [ -d "/proc/${shunt_pid}" ] && [ "${cnt}" -lt 16 ]; do
+		sleep 1
+		cnt="$((cnt + 1))"
+	done
+
+	# killed before its teardown was done
+	if nft list tables inet 2>/dev/null | grep -qx "table inet shunt"; then
+		/usr/sbin/shunt flush 2>/dev/null
+	fi
 }
 
 service_triggers() {

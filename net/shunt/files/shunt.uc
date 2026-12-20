@@ -8,10 +8,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Dirk Brenken <dev@brenken.org>
 
-import { popen, writefile, readfile, unlink, mkdir, error as fs_error } from 'fs';
+import { popen, writefile, readfile, mkdir, error as fs_error } from 'fs';
 import { openlog, syslog, LOG_PID, LOG_DAEMON, LOG_ERR, LOG_WARNING,
 	LOG_NOTICE, LOG_INFO, LOG_DEBUG } from 'log';
-import { load as cfg_load, parse as cfg_parse, MIN as cfg_min } from 'shunt.config';
+import { load as cfg_load, parse as cfg_parse } from 'shunt.config';
 import { compile as match_compile } from 'shunt.match';
 import { load as files_load, DIR as FILES_DIR } from 'shunt.list_file';
 import { PATH as LEARNED, fingerprints as learned_fps, save as learned_save,
@@ -33,7 +33,6 @@ import { create as dedupe_create } from 'shunt.dedupe';
 import { TRACK, echo as track_echo, reply as track_reply, step as track_step,
 	targets as track_targets, open as track_open } from 'shunt.track';
 
-const RT_TABLES = '/etc/iproute2/rt_tables.d/shunt.conf';
 const TAG = 'shunt';
 
 let verbose = false;
@@ -182,11 +181,16 @@ function table_present() {
 
 // A write from snoop carries the TTL of the answer it was learned from; one
 // from poll carries none. Either way the element lives no longer than
-// entry_ttl and no shorter than its floor, so a zero TTL still gets a few
-// seconds of coverage and a week-long one does not pin a stale address.
+// entry_ttl and no shorter than LEARN_FLOOR, so a week-long TTL does not pin
+// a stale address and a short one - or the few seconds a resolver's cache
+// has left - does not drop an address a client still uses: browsers keep a
+// resolved address for a minute and more, whatever the TTL said, and open
+// new connections to it from their pool. An entry_ttl below the floor wins.
+const LEARN_FLOOR = 300;
+
 function queue_writes(st, writes, now) {
 	let max = st.state.cfg.global.entry_ttl;
-	let min = cfg_min.entry_ttl;
+	let min = (LEARN_FLOOR < max) ? LEARN_FLOOR : max;
 	let fresh = 0;
 
 	for (let w in writes) {
@@ -220,12 +224,47 @@ function queue_writes(st, writes, now) {
 			continue;
 		}
 
-		st.pending[`${w.set}/${w.addr}`] = w;
+		// An address snoop sees for the first time: the client that asked
+		// has likely opened its connection before the element is written,
+		// and that connection would keep the normal uplink for as long as
+		// it runs - see ct_flush(). Poll and the kept elements of a restart
+		// are left out: their addresses are not racing a client, and
+		// flushing them on every start would cut every running connection.
+		let key = `${w.set}/${w.addr}`;
+
+		if ((d == 'new' && w.snoop) || st.pending[key]?.flush)
+			w.flush = true;
+
+		st.pending[key] = w;
 		if (d == 'new')
 			fresh++;
 	}
 
 	return fresh;
+}
+
+// A client connects within milliseconds of the answer snoop learns from,
+// before the element is in its set, so that first connection gets no mark -
+// and a flow keeps the decision of its first packet for as long as it runs,
+// a video stream minutes on end. Once the element is written, the conntrack
+// entries of the address are deleted: OpenWrt's kernel takes an address
+// written to /proc/net/nf_conntrack for that (the patch banIP uses after a
+// ban). The next packet of the flow starts a new entry, which now takes the
+// policy; the uplink and the source address change under the connection, so
+// the server resets it and the client connects again, through the policy.
+// Connections of other clients to the same address are cut once as well and
+// come back on their own way. Without the patch the write fails quietly and
+// the first connection keeps the old path, as before.
+const CT_FLUSH = '/proc/net/nf_conntrack';
+
+function ct_flush(addrs) {
+	let n = 0;
+
+	for (let a in addrs)
+		if (writefile(CT_FLUSH, `${a}\n`) != null)
+			n++;
+
+	return n;
 }
 
 // Re-creates the table if it went away
@@ -277,14 +316,6 @@ function ensure_table(st) {
 function apply(state) {
 	if (!nft_pipe(state.nft.setup, 'setup'))
 		return false;
-
-	// Releases up to 0.4.2 kept a name for every table in this file, for
-	// `ip route show table <name>` with iproute2 installed. Nothing of shunt
-	// ever read it, BusyBox ip cannot, and it cost flash writes on every
-	// start and stop - so it is gone, and what an earlier release left
-	// behind is removed once.
-	if (readfile(RT_TABLES) != null)
-		unlink(RT_TABLES);
 
 	rt_quiet(state.route.del);
 
@@ -520,10 +551,19 @@ function drain_writes(st) {
 	let cost = mono() - t0;
 
 	if (ok) {
-		for (let w in due)
+		let flush = {};
+
+		for (let w in due) {
 			st.cache.written(w.set, w.addr, slack);
+			if (w.flush)
+				flush[w.addr] = true;
+		}
 
 		debug(sprintf('%d element(s) written in %ds', length(due), cost));
+
+		if (length(flush))
+			debug(sprintf('conntrack flushed for %d of %d new address(es)',
+				ct_flush(keys(flush)), length(flush)));
 	}
 	else
 		switch (ensure_table(st)) {
@@ -566,19 +606,25 @@ function drain_writes(st) {
 	}
 }
 
-// Writes the queue now when it holds an address the sets have not seen. Only
-// at the floor interval - where it is above, a write costs seconds and the
-// timer is the throttle - and at most once per second, so a burst of new
-// answers on a busy segment is one nft run, not one per answer. A new
-// address that hits the limit goes out with one deferred run a second
-// later instead of waiting for the next tick.
+// Writes the queue now when it holds an address the sets have not seen,
+// whatever the interval: a new address is what a client is about to connect
+// to, and on a box where nft takes seconds the timer would let it wait for
+// up to a minute. These writes are spaced by what the last one cost, at
+// least a second, so a burst of new answers on a busy segment is one nft run,
+// not one per answer, and nft gets at most about half of the machine. A new
+// address that arrives inside the gap goes out with one deferred run at its
+// end instead of waiting for the next tick.
 function drain_fresh(st, fresh) {
-	if (!fresh || st.interval > WRITE_MIN)
+	if (!fresh)
 		return;
 
 	let now = mono();
+	let gap = int(st.interval / WRITE_FACTOR);
 
-	if (st.fresh_at != now) {
+	if (gap < 1)
+		gap = 1;
+
+	if (now - st.fresh_at >= gap) {
 		st.fresh_at = now;
 		drain_writes(st);
 		return;
@@ -588,7 +634,7 @@ function drain_fresh(st, fresh) {
 		return;
 
 	st.fresh_wait = true;
-	st.later(1000);
+	st.later((st.fresh_at + gap - now) * 1000);
 }
 
 // The route renderer needs the probe tables the nft renderer numbered.
@@ -1134,9 +1180,9 @@ function run() {
 					let writes = [];
 					for (let policy in v.policies) {
 						for (let a in v.a)
-							push(writes, { set: `d4_${policy}`, addr: a, ttl: v.ttl });
+							push(writes, { set: `d4_${policy}`, addr: a, ttl: v.ttl, snoop: true });
 						for (let a in v.aaaa)
-							push(writes, { set: `d6_${policy}`, addr: a, ttl: v.ttl });
+							push(writes, { set: `d6_${policy}`, addr: a, ttl: v.ttl, snoop: true });
 					}
 
 					debug(sprintf('snoop: %s%s -> %s (%d addr)',

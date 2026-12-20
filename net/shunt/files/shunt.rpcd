@@ -7,7 +7,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Dirk Brenken <dev@brenken.org>
 
-import { popen, readfile, stat } from 'fs';
+import { popen, readfile, stat, open } from 'fs';
 
 const ubus = require('ubus');
 const rtnl = require('rtnl');
@@ -20,7 +20,7 @@ import { load as config_load, parse as config_parse } from 'shunt.config';
 import { resolve as netifd_resolve } from 'shunt.netifd';
 import { compile as match_compile } from 'shunt.match';
 import { load as files_load, resolve as file_resolve } from 'shunt.list_file';
-import { action_name, compile as nft_compile } from 'shunt.nft';
+import { action_name, compile as nft_compile, DEFAULTS as nft_defaults } from 'shunt.nft';
 import { compile as route_compile, conf_dev } from 'shunt.route';
 import { names as poll_names } from 'shunt.poll';
 import { tproxy as tproxy_available, br_netfilter, ipv6 } from 'shunt.probe';
@@ -28,15 +28,72 @@ import { tproxy as tproxy_available, br_netfilter, ipv6 } from 'shunt.probe';
 const TABLE_FAMILY = 'inet';
 const TABLE_NAME = 'shunt';
 
-function daemon_status() {
-	let conn = ubus.connect();
+// How long a status request waits for the daemon. The daemon answers from its
+// own loop, which is held up while it waits for an nft run - seconds on a box
+// with large foreign sets. The request is deferred meanwhile, so rpcd itself
+// is never held up: this only bounds how late the details may come.
+const DAEMON_TIMEOUT = 10;
 
-	if (!conn)
-		return null;
+// One connection for the lifetime of the script, opened on first use.
+let bus = null;
 
-	let r = conn.call('shunt', 'status');
+function bus_get() {
+	if (!bus)
+		bus = ubus.connect(null, DAEMON_TIMEOUT);
 
-	return r ?? null;
+	return bus;
+}
+
+// Whether procd runs the daemon - answered by procd at once, whatever state
+// the daemon itself is in.
+function daemon_running(conn) {
+	let r = conn ? conn.call('service', 'list', { name: 'shunt' }) : null;
+
+	return r?.shunt?.instances?.shunt?.running === true;
+}
+
+// Connections per mark, counted from the conntrack table: what the policy
+// carries right now, running flows included - the set counters see only the
+// packets that open a connection. Only the policy part of the mark counts,
+// and flows that are closing are left out. The table holds tens of
+// thousands of lines on a busy box and the overview asks every two seconds,
+// so a count is reused for CONN_MAX_AGE seconds. null when the table cannot
+// be read.
+const CONNTRACK = '/proc/net/nf_conntrack';
+const CONN_MAX_AGE = 10;
+
+let conn_cache = null;
+
+function conn_counts(mask) {
+	let now = time();
+
+	if (conn_cache && now - conn_cache.at < CONN_MAX_AGE)
+		return conn_cache.counts;
+
+	let fh = open(CONNTRACK, 'r');
+	let counts = null;
+
+	if (fh) {
+		counts = {};
+
+		for (let l = fh.read('line'); length(l); l = fh.read('line')) {
+			let m = match(l, /mark=([0-9]+)/);
+
+			if (!m || index(l, ' TIME_WAIT ') >= 0 || index(l, ' CLOSE ') >= 0)
+				continue;
+
+			let k = int(m[1]) & mask;
+
+			if (k)
+				counts[k] = (counts[k] ?? 0) + 1;
+		}
+
+		fh.close();
+	}
+
+	conn_cache = { at: now, counts };
+
+	return counts;
 }
 
 // What tells whether a list file has to be read again: the file itself is
@@ -69,7 +126,7 @@ let rendered = null;
 // something it is made from has changed: the configuration, what netifd
 // says about the interfaces, the kernel probes, or a list file. And only
 // what the status reports is kept - the counts, not the lists.
-function render() {
+function render(conn) {
 	let sections = config_load();
 
 	if (sections == null)
@@ -80,11 +137,7 @@ function render() {
 	if (!cfg)
 		return null;
 
-	let dump = null;
-	let conn = ubus.connect();
-
-	if (conn)
-		dump = conn.call('network.interface', 'dump');
+	let dump = conn ? conn.call('network.interface', 'dump') : null;
 
 	cfg.policies = netifd_resolve(cfg.policies, dump);
 
@@ -167,18 +220,6 @@ function rp_filter_blocked(policies) {
 	return blocked;
 }
 
-// Same check the daemon logs, surfaced for the UI: which of all/default carry
-// strict reverse path filtering, which drops shunt's asymmetric traffic.
-function rp_filter_strict() {
-	let strict = [];
-
-	for (let key in [ 'all', 'default' ])
-		if (trim(readfile(`/proc/sys/net/ipv4/conf/${key}/rp_filter`) ?? '') == '1')
-			push(strict, key);
-
-	return strict;
-}
-
 // Whether the table is in the kernel, and nothing more: `list tables` names
 // the tables without a single set or element, and exits 0 either way - no
 // error to hide, so no shell.
@@ -208,8 +249,10 @@ const REPORT_MAX = 250;
 
 const RE_SET = /^[a-z][46]?_[A-Za-z0-9_]{1,24}$/;
 
+// Started from an argument array, as in the daemon: no /bin/sh between
+// rpcd and nft. stderr stays rpcd's, which procd discards.
 function nft_json(args) {
-	let fh = popen(sprintf('nft -j %s 2>/dev/null', args), 'r');
+	let fh = popen([ 'nft', '-j', ...args ], 'r');
 
 	if (!fh)
 		return null;
@@ -226,7 +269,7 @@ function nft_json(args) {
 
 // The names of the sets in the table, without a single element: terse.
 function nft_set_names() {
-	let items = nft_json(sprintf('-t list table %s %s', TABLE_FAMILY, TABLE_NAME));
+	let items = nft_json([ '-t', 'list', 'table', TABLE_FAMILY, TABLE_NAME ]);
 
 	if (items == null)
 		return null;
@@ -357,12 +400,14 @@ return {
 		status: {
 			args: {},
 			call: function(req) {
-				let st = render();
+				let conn = bus_get();
+				let st = render(conn);
 
 				if (!st)
 					return { error: 'cannot read /etc/config/shunt' };
 
-				let svc = daemon_status();
+				let running = daemon_running(conn);
+				let ct = conn_counts(nft_defaults.mask);
 				let rules = kernel_rules(st.marks);
 				let routes = kernel_routes(st.marks);
 				let policies = [];
@@ -393,21 +438,47 @@ return {
 						file_dst: p?.file_dst ?? 0,
 						rules: (m.action != 'bypass' && rules)
 							? length(rules[sprintf('%d', m.mark)] ?? []) : null,
-						routes: (m.action != 'bypass') ? routes[sprintf('%d', m.mark)] : null
+						routes: (m.action != 'bypass') ? routes[sprintf('%d', m.mark)] : null,
+						connections: (m.action != 'bypass' && ct)
+							? (ct[sprintf('%d', m.mark)] ?? 0) : null
 					});
 				}
 
-				return {
-					running: (svc != null),
-					applied: nft_applied(),
-					service: svc,
-					global: st.global,
-					policies,
-					poll_names: st.poll_names,
-					rp_filter_blocked: rp_filter_blocked(st.policies),
-					rp_filter_strict: rp_filter_strict(),
-					issues: st.issues
+				let applied = nft_applied();
+				let blocked = rp_filter_blocked(st.policies);
+				let reply = function(svc) {
+					return {
+						running,
+						applied,
+						service: svc,
+						global: st.global,
+						policies,
+						poll_names: st.poll_names,
+						rp_filter_blocked: blocked,
+						issues: st.issues
+					};
 				};
+
+				if (!running || !conn)
+					return reply(null);
+
+				// Deferred: rpcd goes on serving other requests until the
+				// daemon answers or DAEMON_TIMEOUT runs out, and replies
+				// then. A daemon that is slow or does not answer leaves
+				// `service` null, while `running` stays what procd says.
+				let replied = false;
+				let d = conn.defer('shunt', 'status', {}, function(ret, svc) {
+					replied = true;
+					req.reply(reply((ret == 0) ? (svc ?? null) : null));
+				});
+
+				// defer() fails without a callback when the daemon has not
+				// published its object yet, and calls the callback at once
+				// when the request cannot be sent - reply exactly once.
+				if (d)
+					return d;
+
+				return replied ? null : reply(null);
 			}
 		},
 
@@ -436,8 +507,8 @@ return {
 				// its sets one by one, so that it does not pay for the sets
 				// of all the others.
 				if (!length(want ?? '')) {
-					for (let item in (nft_json(sprintf('list table %s %s',
-							TABLE_FAMILY, TABLE_NAME)) ?? []))
+					for (let item in (nft_json([ 'list', 'table',
+							TABLE_FAMILY, TABLE_NAME ]) ?? []))
 						if (type(item?.set?.name) == 'string')
 							report(item.set);
 				}
@@ -449,8 +520,8 @@ return {
 						if (substr(name, at) != want)
 							continue;
 
-						for (let item in (nft_json(sprintf('list set %s %s %s',
-								TABLE_FAMILY, TABLE_NAME, name)) ?? []))
+						for (let item in (nft_json([ 'list', 'set',
+								TABLE_FAMILY, TABLE_NAME, name ]) ?? []))
 							if (item?.set?.name == name)
 								report(item.set);
 					}
