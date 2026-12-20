@@ -5,11 +5,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pycurl
-PKG_VERSION:=7.45.7
+PKG_VERSION:=7.49.1
 PKG_RELEASE:=1
 
 PYPI_NAME:=$(PKG_NAME)
-PKG_HASH:=9d43013002eab2fd6d0dcc671cd1e9149e2fc1c56d5e796fad94d076d6cb69ef
+PKG_HASH:=585a18be40347ac9129efa41dec37e7250fb3f204d88be91cee77284e327a899
 
 PKG_MAINTAINER:=Waldemar Konik <informatyk74@interia.pl>
 PKG_LICENSE:=LGPL-2.1
@@ -17,7 +17,8 @@ PKG_LICENSE_FILES:=COPYING-LGPL
 
 PKG_BUILD_DEPENDS:= \
 	python3/host \
-	python-setuptools/host
+	python-setuptools/host \
+	python-wheel/host
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
