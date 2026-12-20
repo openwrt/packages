@@ -29,23 +29,14 @@
 -fi
 --- a/nginx-mod-njs/nginx/config.make
 +++ b/nginx-mod-njs/nginx/config.make
-@@ -3,15 +3,15 @@ cat << END
- $ngx_addon_dir/../build/libnjs.a: $NGX_MAKEFILE
+@@ -16,8 +16,8 @@ njs_build: $NJS_BUILD_DIR/Makefile
+ $NJS_BUILD_DIR/Makefile: $NGX_MAKEFILE \\
+     $ngx_addon_dir/../configure `echo $ngx_addon_dir/../auto/*`
  	cd $ngx_addon_dir/.. \\
- 	&& if [ -f build/Makefile ]; then \$(MAKE) clean; fi \\
 -	&& CFLAGS="\$(CFLAGS)" CC="\$(CC)" ./configure --no-openssl \\
--		--no-libxml2 --no-zlib --no-pcre --no-quickjs \\
+-		--no-libxml2 --no-zlib --no-pcre --no-root-makefile \\
 +	&& CFLAGS="\$(CFLAGS)" CC="\$(CC)" CONFIG_BIG_ENDIAN=\$(CONFIG_BIG_ENDIAN) \\
-+		./configure --no-openssl --no-libxml2 --no-zlib --no-pcre --no-quickjs \\
- 	&& \$(MAKE) libnjs
++		./configure --no-openssl --no-libxml2 --no-zlib --no-pcre --no-root-makefile \\
+ 		--build-dir="$NJS_BUILD_DIR" --ld-opt="$NGX_LD_OPT" \\
+ 		$NJS_QUICKJS_OPT
  
- $ngx_addon_dir/../build/libqjs.a: $NGX_MAKEFILE
- 	cd $ngx_addon_dir/.. \\
- 	&& if [ -f build/Makefile ]; then \$(MAKE) clean; fi \\
--	&& CFLAGS="\$(CFLAGS)" CC="\$(CC)" ./configure --no-openssl \\
--		--no-libxml2 --no-zlib --no-pcre \\
-+	&& CFLAGS="\$(CFLAGS)" CC="\$(CC)" CONFIG_BIG_ENDIAN=\$(CONFIG_BIG_ENDIAN) \\
-+		./configure --no-openssl --no-libxml2 --no-zlib --no-pcre \\
- 	&& \$(MAKE) libnjs libqjs
- 
- END
