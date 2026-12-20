@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# shellcheck disable=SC3043 # ash supports local
+# shellcheck shell=busybox
 
 # matches dnsmasq
 START=19
@@ -30,10 +30,10 @@ start_service() {
 	local gc maxprocs memlimit
 
 	uci_validate_section 'adguardhome' 'adguardhome' "$config_name" \
-		'gc:uinteger:0' \
-		'group:string:adguardhome' \
 		'config:string' \
 		'config_file:string:/etc/adguardhome/adguardhome.yaml' \
+		'gc:uinteger:0' \
+		'group:string:adguardhome' \
 		'jail_mount:list(string)' \
 		'jail_mount_rw:list(string)' \
 		'maxprocs:uinteger:0' \
@@ -81,18 +81,20 @@ start_service() {
 	procd_set_param no_new_privs 1
 	procd_set_param respawn
 
-	# log is needed for logging to syslog instead of stdout
-	# procfs is needed to readlink /proc/self/exe
-	procd_add_jail adguardhome log procfs
+	if [ -x '/sbin/ujail' ]; then
+		# log is needed for logging to syslog instead of stdout
+		# procfs is needed to readlink /proc/self/exe
+		procd_add_jail adguardhome log procfs
 
-	# config directory must be writable to write new config files
-	procd_add_jail_mount_rw "$config_dir"
-	procd_add_jail_mount_rw "$work_dir"
+		# config directory must be writable to write new config files
+		procd_add_jail_mount_rw "$config_dir"
+		procd_add_jail_mount_rw "$work_dir"
 
-	procd_add_jail_mount '/etc/hosts'
-	procd_add_jail_mount '/etc/ssl/certs'
-	config_list_foreach "$config_name" jail_mount procd_add_jail_mount
-	config_list_foreach "$config_name" jail_mount_rw procd_add_jail_mount_rw
+		procd_add_jail_mount '/etc/hosts'
+		procd_add_jail_mount '/etc/ssl/certs'
+		config_list_foreach "$config_name" jail_mount procd_add_jail_mount
+		config_list_foreach "$config_name" jail_mount_rw procd_add_jail_mount_rw
+	fi
 
 	procd_close_instance
 }
