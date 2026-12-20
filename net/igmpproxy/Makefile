@@ -14,7 +14,8 @@ PKG_RELEASE:=1
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/igmpproxy/igmpproxy/releases/download/${PKG_VERSION}/
 PKG_HASH:=5f1bc65e51227e96b7bb37695adc50864a7d9ba72063e611dada9b478183f822
-PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
+PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>, \
+	Alexandru Ardelean <ardeleanalex@gmail.com>
 
 include $(INCLUDE_DIR)/package.mk
 
