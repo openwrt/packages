@@ -12,7 +12,8 @@ PKG_VERSION:=1.3.6
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
-PKG_SOURCE_URL:=https://downloads.xiph.org/releases/ogg/
+PKG_SOURCE_URL:=https://downloads.xiph.org/releases/ogg/ \
+		https://github.com/xiph/ogg/releases/download/v$(PKG_VERSION)/
 PKG_HASH:=5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
 
 PKG_MAINTAINER:=Ted Hess <thess@kitschensync.net>
