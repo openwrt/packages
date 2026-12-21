@@ -863,7 +863,7 @@ f_getdl() {
 	case "${ban_fetchcmd##*/}" in
 	"curl")
 		[ "${ban_fetchinsecure}" = "1" ] && insecure="--insecure"
-		ban_fetchparm="${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((ban_fetchretry - 1)) --retry-all-errors --fail --silent --globoff --show-error --location -o"
+		ban_fetchparm="${insecure} --connect-timeout 20 --speed-time 20 --retry-delay 10 --retry $((ban_fetchretry - 1)) --retry-connrefused --fail --silent --globoff --show-error --location -o"
 		ban_rdapparm="${insecure} --connect-timeout 5 --max-time 20 --fail --silent --globoff --show-error --location -o"
 		ban_etagparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --location --head"
 		ban_geoparm="${insecure} --connect-timeout 5 --max-time 10 --fail --silent --globoff --show-error --location --data"
@@ -1300,7 +1300,6 @@ f_feedurl() {
 }
 
 # remember hosts with network-level download failures (per run, shared between the parallel download jobs)
-# and check whether a host has already failed, so that further downloads from that host are skipped
 #
 f_hoststat() {
 	local action="${1}" host="${2#*://}" fetch_rc="${3}"
@@ -1308,13 +1307,17 @@ f_hoststat() {
 	host="${host%%/*}"
 	case "${action}" in
 	"check")
-		[ -s "${ban_tmpdir}/banIP.hostfail" ] && "${ban_grepcmd}" -qxF "${host}" "${ban_tmpdir}/banIP.hostfail" 2>/dev/null
+		if [ -s "${ban_tmpdir}/banIP.hostfail" ] && "${ban_grepcmd}" -qxF "${host}" "${ban_tmpdir}/banIP.hostfail" 2>/dev/null; then
+			return 1
+		fi
+		return 0
 		;;
 	"fail")
 		case "${ban_fetchcmd##*/}:${fetch_rc}" in
 		"curl:6" | "curl:7" | "curl:28" | "wget:4" | "uclient-fetch:4")
 			printf '%s\n' "${host}" >>"${ban_tmpdir}/banIP.hostfail"
 			f_log "info" "host '${host}' is not reachable, skip further downloads from this host"
+			return 1
 			;;
 		esac
 		return 0
@@ -1327,7 +1330,7 @@ f_hoststat() {
 f_etag() {
 	local http_head http_code etag_id etag_cnt etag_match result out_rc="4" feed="${1}" feed_url="${2}" feed_suffix="${3}" feed_cnt="${4:-"1"}"
 
-	if [ -n "${ban_etagparm}" ] && ! f_hoststat "check" "${feed_url}"; then
+	if [ -n "${ban_etagparm}" ] && f_hoststat "check" "${feed_url}"; then
 
 		# ensure etag file exists
 		#
@@ -1336,13 +1339,19 @@ f_etag() {
 		# fetch http headers and extract http code and etag/last-modified header
 		#
 		http_head="$("${ban_fetchcmd}" ${ban_etagparm} "${feed_url}" 2>&1)"
-		http_code="$(printf '%s' "${http_head}" | "${ban_awkcmd}" 'tolower($0)~/^[[:space:]]*http\/[0123\.]+ /{code=$2} END{printf "%s",code}')"
+		http_code="$(printf '%s' "${http_head}" | "${ban_awkcmd}" 'tolower($0)~/^[[:space:]]*http\/[0123\.]+ /{sub(/\r$/,"");code=$2} END{printf "%s",code}')"
 		etag_id="$(printf '%s' "${http_head}" | "${ban_awkcmd}" 'tolower($0)~/^[[:space:]]*etag: /{gsub(/[\r"]/,"");id=$2} END{printf "%s",id}')"
 
 		# if etag header is not present, try to use last-modified header as fallback for change detection
 		#
 		if [ -z "${etag_id}" ]; then
 			etag_id="$(printf '%s' "${http_head}" | "${ban_awkcmd}" 'tolower($0)~/^[[:space:]]*last-modified: /{gsub(/[Ll]ast-[Mm]odified:|[[:space:]]|,|:/,"");lm=$1} END{printf "%s",lm}')"
+		fi
+
+		# a missing country/asn item (404) gets a placeholder id, so that it doesn't invalidate the whole combined feed on every reload
+		#
+		if [ -z "${etag_id}" ] && [ "${http_code}" = "404" ] && [ -n "${feed_suffix}" ]; then
+			etag_id="404"
 		fi
 
 		# acquire exclusive lock on etag file to serialize concurrent read-modify-write from parallel feeds
@@ -1364,7 +1373,7 @@ f_etag() {
 		etag_cnt="${result% *}"
 		etag_match="${result#* }"
 
-		if [ "${http_code}" = "200" ] && [ "${etag_cnt}" = "${feed_cnt}" ] && [ -n "${etag_id}" ] && [ "${etag_match}" = "0" ]; then
+		if { [ "${http_code}" = "200" ] || [ "${etag_id}" = "404" ]; } && [ "${etag_cnt}" = "${feed_cnt}" ] && [ -n "${etag_id}" ] && [ "${etag_match}" = "0" ]; then
 			out_rc="0"
 		elif [ -n "${etag_id}" ]; then
 
@@ -2002,7 +2011,7 @@ f_down() {
 				for country in ${ban_country}; do
 					url="$(f_feedurl "${feed_url}" "country" "${country}")"
 					fetch_rc=""
-					if ! f_hoststat "check" "${url}"; then
+					if f_hoststat "check" "${url}"; then
 						"${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "${url}" 2>>"${ban_errorlog}"
 						fetch_rc="${?}"
 					fi
@@ -2011,8 +2020,9 @@ f_down() {
 							"${ban_catcmd}" "${tmp_raw}" 2>>"${ban_errorlog}" >>"${tmp_load}"
 							feed_rc="${?}"
 						fi
+					elif [ -n "${fetch_rc}" ] && f_hoststat "fail" "${url}" "${fetch_rc}"; then
+						f_log "info" "download for feed '${feed}/${country}' failed, rc: ${fetch_rc}, skip this country"
 					else
-						f_hoststat "fail" "${url}" "${fetch_rc}"
 						f_log "info" "download for feed '${feed}/${country}' failed, skip the remaining downloads of this feed"
 						feed_rc="4"
 						break
@@ -2024,11 +2034,14 @@ f_down() {
 				country="${country#*.}"
 				url="$(f_feedurl "${feed_url}" "country" "${country}")"
 				feed_rc="4"
-				if ! f_hoststat "check" "${url}"; then
+				if f_hoststat "check" "${url}"; then
 					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${url}" 2>>"${ban_errorlog}"; then
 						feed_rc="0"
 					else
-						f_hoststat "fail" "${url}" "${?}"
+						fetch_rc="${?}"
+						if f_hoststat "fail" "${url}" "${fetch_rc}"; then
+							f_log "info" "download for feed '${feed}' failed, rc: ${fetch_rc}"
+						fi
 					fi
 				fi
 			fi
@@ -2040,7 +2053,7 @@ f_down() {
 				for asn in ${ban_asn}; do
 					url="$(f_feedurl "${feed_url}" "asn" "${asn}")"
 					fetch_rc=""
-					if ! f_hoststat "check" "${url}"; then
+					if f_hoststat "check" "${url}"; then
 						"${ban_fetchcmd}" ${ban_fetchparm} "${tmp_raw}" "${url}" 2>>"${ban_errorlog}"
 						fetch_rc="${?}"
 					fi
@@ -2049,8 +2062,9 @@ f_down() {
 							"${ban_catcmd}" "${tmp_raw}" 2>>"${ban_errorlog}" >>"${tmp_load}"
 							feed_rc="${?}"
 						fi
+					elif [ -n "${fetch_rc}" ] && f_hoststat "fail" "${url}" "${fetch_rc}"; then
+						f_log "info" "download for feed '${feed}/${asn}' failed, rc: ${fetch_rc}, skip this asn"
 					else
-						f_hoststat "fail" "${url}" "${fetch_rc}"
 						f_log "info" "download for feed '${feed}/${asn}' failed, skip the remaining downloads of this feed"
 						feed_rc="4"
 						break
@@ -2062,11 +2076,14 @@ f_down() {
 				asn="${asn#*.}"
 				url="$(f_feedurl "${feed_url}" "asn" "${asn}")"
 				feed_rc="4"
-				if ! f_hoststat "check" "${url}"; then
+				if f_hoststat "check" "${url}"; then
 					if "${ban_fetchcmd}" ${ban_fetchparm} "${tmp_load}" "${url}" 2>>"${ban_errorlog}"; then
 						feed_rc="0"
 					else
-						f_hoststat "fail" "${url}" "${?}"
+						fetch_rc="${?}"
+						if f_hoststat "fail" "${url}" "${fetch_rc}"; then
+							f_log "info" "download for feed '${feed}' failed, rc: ${fetch_rc}"
+						fi
 					fi
 				fi
 			fi
