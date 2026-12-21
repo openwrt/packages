@@ -1,0 +1,41 @@
+From 0dc02639e1d0d6178acac1008b7b33e56f653014 Mon Sep 17 00:00:00 2001
+From: Stefan Klug <stefan.klug@ideasonboard.com>
+Date: Wed, 25 Mar 2026 16:13:41 +0100
+Subject: [PATCH] libipa: fc_queue: Add frame() accessor to FrameContext
+
+Upstream commit 0dc02639 also refactors IPARkISP1::setControls(), but
+that part depends on surrounding rkisp1 backports that are not needed
+here, so only the libipa part is backported.
+
+Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
+---
+ src/ipa/libipa/fc_queue.cpp | 6 ++++++
+ src/ipa/libipa/fc_queue.h   | 2 ++
+ 2 files changed, 8 insertions(+)
+
+--- a/src/ipa/libipa/fc_queue.cpp
++++ b/src/ipa/libipa/fc_queue.cpp
+@@ -39,6 +39,12 @@ namespace ipa {
+  */
+ 
+ /**
++ * \fn FrameContext::frame()
++ * \brief Get the frame of that frame context
++ * \return THe frame number
++ */
++
++/**
+  * \class FCQueue
+  * \brief A support class for managing FrameContext instances in IPA modules
+  * \tparam FrameContext The IPA module-specific FrameContext derived class type
+--- a/src/ipa/libipa/fc_queue.h
++++ b/src/ipa/libipa/fc_queue.h
+@@ -22,6 +22,8 @@ template<typename FrameContext>
+ class FCQueue;
+ 
+ struct FrameContext {
++	uint32_t frame() const { return frame_; }
++
+ private:
+ 	template<typename T> friend class FCQueue;
+ 	uint32_t frame_;

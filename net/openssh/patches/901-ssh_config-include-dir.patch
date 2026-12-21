@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: David Härdeman <david@hardeman.nu>
+Date: Thu, 26 Nov 2026 12:09:47 +0000
+Subject: [PATCH] ssh_config: include /etc/ssh/ssh_config.d/*.conf
+
+Read drop-ins from ssh_config.d, like sshd_config does with
+sshd_config.d, so that packages can add client settings without
+editing ssh_config. Placed after the header comment, as in Debian.
+
+Signed-off-by: David Härdeman <david@hardeman.nu>
+---
+
+--- a/ssh_config
++++ b/ssh_config
+@@ -13,6 +13,8 @@
+ # Thus, host-specific definitions should be at the beginning of the
+ # configuration file, and defaults at the end.
+ 
++Include /etc/ssh/ssh_config.d/*.conf
++
+ # Site-wide defaults for some commonly used options.  For a comprehensive
+ # list of available options, their meanings and defaults, please see the
+ # ssh_config(5) man page.

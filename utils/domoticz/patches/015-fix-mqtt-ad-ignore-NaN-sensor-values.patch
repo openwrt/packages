@@ -1,0 +1,39 @@
+From a05973bb8420d2054782b5bca1a27b72f082fb44 Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sun, 6 Dec 2026 19:18:03 +0000
+Subject: [PATCH] fix(mqtt-ad): ignore NaN sensor values
+
+ESPHome publishes "nan" as the state of a sensor which has no reading.
+That was stored as the device value and logged. In the short log it is
+text, so the daily MAX() is 'NaN' and AVG() counts it as zero, and the
+calendar row for that day is wrong for ever.
+
+Drop a non-finite value for a sensor which has a unit, and keep the
+last good one.
+
+(cherry picked from commit 5f752ea389)
+---
+ hardware/MQTTAutoDiscover.cpp | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+--- a/hardware/MQTTAutoDiscover.cpp
++++ b/hardware/MQTTAutoDiscover.cpp
+@@ -2102,6 +2102,18 @@ void MQTTAutoDiscover::handle_auto_disco
+ #endif
+ 			return;
+ 		}
++		if (
++			(pSensor->component_type == "sensor")
++			&& !pSensor->unit_of_measurement.empty()
++			)
++		{
++			//A sensor with a unit is numeric. "nan" (or "inf") is what ESPHome and others publish when
++			//there is no reading. Ignore it and keep the last good value, instead of storing it
++			char* pEnd = nullptr;
++			const double dValue = strtod(szValue.c_str(), &pEnd);
++			if ((pEnd != szValue.c_str()) && (*pEnd == 0) && !std::isfinite(dValue))
++				continue;
++		}
+ 		pSensor->last_value = szValue;
+ 		pSensor->last_received = now;
+ 		pSensor->last_topic = topic;

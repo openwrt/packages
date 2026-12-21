@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:07:46 +0100
+Subject: [PATCH] Zero-initialize the SPI register buffers
+
+These four-byte arrays contain raw register bytes. Initialize them
+with an aggregate initializer to avoid GCC 15 diagnosing a truncated
+string terminator under -Werror.
+
+--- a/libloragw/src/loragw_reg.c
++++ b/libloragw/src/loragw_reg.c
+@@ -424,7 +424,7 @@ bool check_fpga_version(uint8_t version)
+ int reg_w_align32(void *spi_target, uint8_t spi_mux_mode, uint8_t spi_mux_target, struct lgw_reg_s r, int32_t reg_value) {
+     int spi_stat = LGW_REG_SUCCESS;
+     int i, size_byte;
+-    uint8_t buf[4] = "\x00\x00\x00\x00";
++    uint8_t buf[4] = {0};
+ 
+     if ((r.leng == 8) && (r.offs == 0)) {
+         /* direct write */
+@@ -459,7 +459,7 @@ int reg_w_align32(void *spi_target, uint
+ 
+ int reg_r_align32(void *spi_target, uint8_t spi_mux_mode, uint8_t spi_mux_target, struct lgw_reg_s r, int32_t *reg_value) {
+     int spi_stat = LGW_SPI_SUCCESS;
+-    uint8_t bufu[4] = "\x00\x00\x00\x00";
++    uint8_t bufu[4] = {0};
+     int8_t *bufs = (int8_t *)bufu;
+     int i, size_byte;
+     uint32_t u = 0;

@@ -1,0 +1,4 @@
+
+menuentry 'Memory Tester (memtest86+) for EFI' {
+	chainloader /boot/memtest86+/memtest.efi
+}

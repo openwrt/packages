@@ -1,0 +1,32 @@
+From 63cfcfa9a2e8626fa1cb678510f0de335a9e18bf Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Fri, 27 Nov 2026 09:52:27 +0000
+Subject: [PATCH] fix(evohome): keep the mode icon in place on hover
+
+The icon is centred in its box with a transform. The hover rule of
+#img img sets a transform of its own, to scale the icon, and that
+replaces the other, so the icon drops to the bottom of its box.
+
+Do both for the Evohome icon.
+
+(cherry picked from commit 9002163c24214143926b73005fa32342454557b5)
+---
+ www/css/style.css | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+--- a/www/css/style.css
++++ b/www/css/style.css
+@@ -1963,6 +1963,13 @@ table.table-details.table-details-lg > t
+ 		transform: translateY(-50%);
+ 	}
+ 
++	/* The hover of #img img sets a transform of its own, which would undo the vertical centring */
++	#img .evoimg img:hover, #img .evoimgnorm img:hover {
++		-webkit-transform: translateY(-50%) scale(1.1);
++		-ms-transform: translateY(-50%) scale(1.1);
++		transform: translateY(-50%) scale(1.1);
++	}
++
+ 	.evoimg.evomini, .evoimgnorm.evomini {
+ 		width: 40px;
+ 		height: 40px;
