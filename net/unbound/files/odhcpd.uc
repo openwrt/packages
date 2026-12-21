@@ -142,10 +142,9 @@ function lease_records(opts) {
 	if (!ubus)
 		return null;
 
-	/* record => name (as unbound-control's local_datas_remove wants it) */
 	function add(fqdn, type, addr, ptr) {
-		records[`${fqdn}. ${TTL} IN ${type} ${addr}`] = `${fqdn}.`;
-		records[`${ptr} ${TTL} IN PTR ${fqdn}`] = ptr;
+		records[`${fqdn}. ${TTL} IN ${type} ${addr}`] = true;
+		records[`${ptr} ${TTL} IN PTR ${fqdn}`] = true;
 		push(conf, `local-data: "${fqdn}. ${TTL} IN ${type} ${addr}"`,
 		           `local-data-ptr: "${addr} ${TTL} ${fqdn}"`, '');
 	}
@@ -226,6 +225,62 @@ function unbound_control(cmd, lines) {
 	return p.close() == 0;
 }
 
+/* Unbound prints absolute PTR targets and may compress IPv6 addresses. */
+function record_key(record) {
+	const fields = split(trim(record), /\s+/);
+
+	if (length(fields) != 5 || fields[2] != 'IN')
+		return null;
+
+	let value = fields[4];
+
+	switch (fields[3]) {
+	case 'AAAA':
+		value = ipv6_nibbles(value);
+		break;
+
+	case 'PTR':
+		value = lc(replace(value, /\.$/, ''));
+		break;
+
+	case 'A':
+		break;
+
+	default:
+		return null;
+	}
+
+	return value ? `${lc(fields[0])} IN ${fields[3]} ${value}` : null;
+}
+
+/* After a partial update, check only records we may have installed. */
+function recover_records(previous) {
+	const pending = {};
+
+	for (let record in keys(previous))
+		pending[record_key(record)] = record;
+
+	const p = popen(`${UB_CONTROL} -c ${UB_TOTAL_CONF} list_local_data`, 'r');
+
+	if (!p)
+		return false;
+
+	for (let line = p.read('line'); length(line); line = p.read('line')) {
+		const key = record_key(line);
+
+		if (key && exists(pending, key))
+			delete pending[key];
+	}
+
+	if (p.close() != 0)
+		return false;
+
+	for (let record in values(pending))
+		delete previous[record];
+
+	return true;
+}
+
 function main(seed) {
 	const uci = cursor();
 	const opt = (name) => uci.get_first('unbound', 'unbound', name);
@@ -259,28 +314,24 @@ function main(seed) {
 	if (!current)
 		return 1;
 
-	/*
-	 * The records loaded by the previous run, record => name. After a failed
-	 * run, only names (see below), which forces a resync of those names.
-	 */
 	const previous = {};
-	for (let line in split(readfile(UB_DHCP_RECORDS) ?? '', '\n'))
-		if (length(line))
-			previous[line] = split(line, ' ')[0];
+	const inventory = readfile(UB_DHCP_RECORDS) ?? '';
+	for (let line in split(inventory, '\n'))
+		/* Ignore bare names left by older versions after a failed update. */
+		if (match(line, /^\S+ \d+ IN (A|AAAA|PTR) \S+$/))
+			previous[line] = true;
 
-	/*
-	 * unbound-control can only remove names, i.e. all records of a name, so
-	 * remove the names of all records which are gone and (re)add all current
-	 * records with those names.
-	 */
-	const removed_names = {};
-	for (let record, name in previous)
+	if (!seed && index(inventory, '#retry\n') == 0 && !recover_records(previous))
+		return 1;
+
+	const remove = [];
+	for (let record in keys(previous))
 		if (!exists(current.records, record))
-			removed_names[name] = true;
+			push(remove, record);
 
 	const add = [];
-	for (let record, name in current.records)
-		if (!exists(previous, record) || removed_names[name])
+	for (let record in keys(current.records))
+		if (!exists(previous, record))
 			push(add, record);
 
 	writefile(UB_DHCP_CONF, join('\n', current.conf));
@@ -291,18 +342,11 @@ function main(seed) {
 		return 0;
 	}
 
-	if (!unbound_control('local_datas_remove', keys(removed_names)) ||
-	    !unbound_control('local_datas', add)) {
-		/*
-		 * Unknown what was applied: store only the names that may be loaded,
-		 * so the next run removes all of them and adds all records again
-		 */
-		const names = {};
-		for (let record, name in previous)
-			names[name] = true;
-		for (let record, name in current.records)
-			names[name] = true;
-		writefile(UB_DHCP_RECORDS, join('\n', keys(names)) + '\n');
+	const removed = unbound_control('local_datas_remove', remove);
+	if (!removed || !unbound_control('local_datas', add)) {
+		/* Only the attempted batch may have been partially applied. */
+		const possible = removed ? current.records : previous;
+		writefile(UB_DHCP_RECORDS, '#retry\n' + join('\n', keys(possible)) + '\n');
 		return 1;
 	}
 
