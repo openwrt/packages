@@ -13,7 +13,7 @@ validate_snort_section() {
 	uci_validate_section snort snort "${1}" \
 		'enabled:bool:0' \
 		'manual:bool:1' \
-		'config_dir:string' \
+		'config_dir:string:/etc/snort' \
 		'interface:string'
 }
 
@@ -39,9 +39,16 @@ start_service() {
 		local config_file=$($MGR setup)
 		procd_set_param command "$PROG" -q -c "${config_file}"
 	else
-		procd_set_param command $PROG -q -i "$interface" -c "${config_dir%/}/snort.lua" --tweaks local
+		local config_file="${config_dir%/}/snort.lua"
+		local local_lua="${config_dir%/}/local.lua"
+		procd_set_param command "$PROG" -q -i "$interface" -c "$config_file" \
+			--lua "daq = daq or {}; daq.module_dirs = daq.module_dirs or { '/usr/lib/daq' }"
 		procd_set_param env SNORT_LUA_PATH="$config_dir"
-		procd_set_param file $CONFIGFILE
+		procd_set_param file "$config_file"
+		if [ -f "$local_lua" ]; then
+			procd_append_param command --tweaks local
+			procd_append_param file "$local_lua"
+		fi
 	fi
 	[ -x /sbin/ujail -a -e /etc/capabilities/snort.json ] && {
 		chown -R snort:snort "$config_dir"
