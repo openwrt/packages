@@ -1,0 +1,264 @@
+From 64bdd14c99b65bdbcc1e0e44489eff25bf8ee0a4 Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:42:36 +0800
+Subject: [PATCH 1/5] glinet-panel-ui: initialise DRM before loading the theme
+
+Use the active display when no board profile is available. Centre
+the splash on the framebuffer and show the model if the logo does
+not fit.
+
+Let the selected profile override individual background images. Skip
+images whose dimensions differ from the panel.
+
+Link: https://github.com/blogic/glinet-panel-ui/pull/6
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode/boot.uc
++++ b/ucode/boot.uc
+@@ -2,10 +2,21 @@
+ 
+ import * as lv from 'lv';
+ import * as uloop from 'uloop';
++import { readfile } from 'fs';
+ import { cos } from 'math';
+ import { IMAGE_LOGO } from './lib/assets.uc';
+-import { W, H } from 'lvgl.theme';
+-import { centre } from 'lvgl.layout';
++import { FONT_SEMI_21, FONT_REG_15 } from 'lvgl.assets';
++
++if (!lv.init())
++	die('cannot initialise LVGL');
++
++if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
++	die('cannot open the DRM display');
++
++/* Centre the splash on the active framebuffer during preinit. */
++const screen = lv.screen();
++const W = screen.width();
++const H = screen.height();
+ 
+ /* White, not the panel's black: the splash stands in for firmware that has not
+    started, and the theme belongs to the application. */
+@@ -23,7 +34,7 @@ const FRAME_MS = 1000 / FRAMES;
+ 
+ const THROB_W = DOT_COUNT * DOT_SPACING;
+ const THROB_H = 2 * DOT_MAX_R + 4;
+-const THROB_X = centre(W, THROB_W);
++const THROB_X = int((W - THROB_W) / 2);
+ const THROB_Y = H * 4 / 5 - THROB_H / 2;
+ 
+ const PI = 3.14159265358979;
+@@ -75,9 +86,39 @@ function throb_step() {
+ 	timers.throb.set(FRAME_MS);
+ }
+ 
+-function build() {
+-	let screen = lv.screen();
++function branding() {
++	if (IMAGE_LOGO != null) {
++		let logo = lv.image(screen);
++
++		logo.src(IMAGE_LOGO);
++		if (logo.width() <= W && logo.height() <= THROB_Y * 2 - H) {
++			logo.set({ align: lv.ALIGN_CENTER });
++			return;
++		}
++
++		logo.delete();
++	}
++
++	let title = lv.label(screen);
++	let name = split(readfile('/proc/device-tree/model') ?? '', '\x00')[0];
+ 
++	title.text('OpenWrt');
++	title.style({ text_color: 0x173249, text_font: FONT_SEMI_21 });
++	title.set({ align: lv.ALIGN_CENTER, align_y: name ? -16 : 0 });
++
++	if (name) {
++		let model = lv.label(screen);
++
++		model.text(name);
++		model.style({ text_color: 0x173249, text_font: FONT_REG_15,
++			      text_align: lv.TEXT_ALIGN_CENTER });
++		model.set({ align: lv.ALIGN_CENTER, align_y: 16, w: W,
++			    h: lv.font_line_height(FONT_REG_15) });
++		model.long_mode(lv.LABEL_LONG_DOTS);
++	}
++}
++
++function build() {
+ 	screen.style({
+ 		bg_color: BG,
+ 		bg_opa: lv.OPA_COVER,
+@@ -87,10 +128,7 @@ function build() {
+ 	screen.scrollbar(lv.SCROLLBAR_OFF);
+ 	screen.scrollable(false);
+ 
+-	let logo = lv.image(screen);
+-
+-	logo.src(IMAGE_LOGO);
+-	logo.set({ x: centre(W, logo.width()), y: centre(H, logo.height()) });
++	branding();
+ 
+ 	for (let i = 0; i < DOT_COUNT; i++) {
+ 		let dot = lv.obj(screen);
+@@ -103,12 +141,6 @@ function build() {
+ 	}
+ }
+ 
+-if (!lv.init())
+-	die('cannot initialise LVGL');
+-
+-if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
+-	die('cannot open the DRM display');
+-
+ build();
+ 
+ uloop.init();
+--- a/ucode/lib/assets.uc
++++ b/ucode/lib/assets.uc
+@@ -2,8 +2,7 @@
+ 
+ import * as lv from 'lv';
+ 
+-/* The loader below needs LVGL up, and this runs before panel.uc reaches its own
+-   lv.init(). Idempotent, so that later call is a no-op. */
++/* The splash imports the image assets before opening DRM. */
+ lv.init();
+ 
+ const ICON_DIR	= '/usr/share/glinet-panel-ui/icons';
+--- /dev/null
++++ b/ucode/lib/background.uc
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: GPL-2.0-only
++'use strict';
++
++import * as lv from 'lv';
++import * as board from 'lvgl.board';
++import { W, H } from 'lvgl.theme';
++
++const BG_DIR = '/usr/share/glinet-panel-ui/backgrounds';
++
++const BACKGROUNDS = [
++	'bg-1-vert-lines',
++	'bg-2-horiz-lines',
++	'bg-3-vert-waves',
++	'bg-4-horiz-waves',
++	'bg-5-diag-steep',
++	'bg-6-diag-shallow',
++	'bg-7-diag-waves-steep',
++	'bg-8-diag-waves-shallow'
++];
++
++const backgrounds = board.profile?.backgrounds;
++
++export function background_load(which) {
++	if (type(which) != 'int' || which < 1 || which > length(BACKGROUNDS))
++		return null;
++
++	let name = type(backgrounds) == 'object' ? backgrounds[which] : null;
++
++	/* Profile entries name installed PNGs without a path or extension. */
++	if (type(name) != 'string' || !match(name, /^[a-zA-Z0-9_-]+$/))
++		name = BACKGROUNDS[which - 1];
++
++	let path = sprintf('%s/%s.png', BG_DIR, name);
++	let index = lv.image_load(path);
++
++	if (index == null) {
++		warn(sprintf('panel: background %s could not be loaded\n', path));
++		return null;
++	}
++
++	/* The panel draws backgrounds at their native size. */
++	let image = lv.image(lv.screen());
++
++	image.src(index);
++	let fits = image.width() == W && image.height() == H;
++
++	image.delete();
++	return fits ? index : null;
++};
+--- a/ucode/panel.uc
++++ b/ucode/panel.uc
+@@ -4,6 +4,14 @@ import * as lv from 'lv';
+ import * as ubus from 'ubus';
+ import * as uloop from 'uloop';
+ import { readfile, unlink } from 'fs';
++
++/* Open DRM before the theme resolves a missing board-panel.json profile. */
++if (!lv.init())
++	die('cannot initialise LVGL');
++
++if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
++	die('cannot open the DRM display');
++
+ import { state, sampler_init, sampler_awake } from 'lvgl.sampler';
+ import { sources_new, DEFAULTS as SYSTEM_DEFAULTS } from 'lvgl.sources';
+ import { ui_build, ui_seed, view_status, view_goto, view_open,
+@@ -11,6 +19,7 @@ import { ui_build, ui_seed, view_status,
+ import { loader_init, page_load, pages_load } from 'lvgl.loader';
+ import { runtime_init, runtime_start, runtime_wake,
+ 	 settings } from 'lvgl.runtime';
++import { background_load } from './lib/background.uc';
+ import { SOURCES, DEFAULTS, CHART_POINTS,
+ 	 wan_device_read } from './lib/sources.uc';
+ 
+@@ -21,34 +30,6 @@ const SHOT_DIR = '/tmp';
+ 
+ const TEST_PAGES = [ 'touch', 'fonts', 'colours' ];
+ 
+-const BG_DIR = '/usr/share/glinet-panel-ui/backgrounds';
+-
+-const BACKGROUNDS = [
+-	'bg-1-vert-lines',
+-	'bg-2-horiz-lines',
+-	'bg-3-vert-waves',
+-	'bg-4-horiz-waves',
+-	'bg-5-diag-steep',
+-	'bg-6-diag-shallow',
+-	'bg-7-diag-waves-steep',
+-	'bg-8-diag-waves-shallow'
+-];
+-
+-function background_load() {
+-	let which = settings.background;
+-
+-	if (!which || which > length(BACKGROUNDS))
+-		return null;
+-
+-	let path = sprintf('%s/%s.png', BG_DIR, BACKGROUNDS[which - 1]);
+-	let index = lv.image_load(path);
+-
+-	if (index == null)
+-		warn(sprintf('panel: background %s could not be loaded\n', path));
+-
+-	return index;
+-}
+-
+ function boot_applet_retire() {
+ 	let path = getenv('GLINET_PANEL_BOOT_PID');
+ 
+@@ -63,12 +44,6 @@ function boot_applet_retire() {
+ 	unlink(path);
+ }
+ 
+-if (!lv.init())
+-	die('cannot initialise LVGL');
+-
+-if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
+-	die('cannot open the DRM display');
+-
+ let touch_device = getenv('PANEL_TOUCH_DEVICE');
+ 
+ if (touch_device)
+@@ -106,8 +81,8 @@ if (settings.pin && !PIN)
+ 	die('the pin page could not be loaded');
+ 
+ sampler_awake(true);
+-ui_build(PAGES, LOCK, PIN, settings.pin, background_load(), settings.scroll,
+-	 settings.clock_24h,
++ui_build(PAGES, LOCK, PIN, settings.pin, background_load(settings.background),
++	 settings.scroll, settings.clock_24h,
+ 	 { points: CHART_POINTS, card_opa: settings.card_opa });
+ 
+ /* Draw and commit before the applet goes: until this frame is on the plane the
