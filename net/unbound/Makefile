@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=unbound
 PKG_VERSION:=1.26.3
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://nlnetlabs.nl/downloads/unbound
@@ -225,6 +225,7 @@ define Package/unbound-daemon/install
 	$(INSTALL_BIN)  ./files/unbound.defaults $(1)/etc/uci-defaults/60_unbound
 	$(INSTALL_DIR) $(1)/usr/lib/unbound
 	$(INSTALL_DATA) ./files/defaults.sh $(1)/usr/lib/unbound/defaults.sh
+	$(INSTALL_DATA) ./files/dns_setup.sh $(1)/usr/lib/unbound/dns_setup.sh
 	$(INSTALL_DATA) ./files/dnsmasq.sh $(1)/usr/lib/unbound/dnsmasq.sh
 	$(INSTALL_DATA) ./files/iptools.sh $(1)/usr/lib/unbound/iptools.sh
 	$(INSTALL_BIN)  ./files/odhcpd.uc $(1)/usr/lib/unbound/odhcpd.uc

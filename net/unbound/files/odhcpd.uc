@@ -36,8 +36,9 @@ import { access, open, popen, readfile, writefile, unlink } from 'fs';
 const UB_VARDIR = '/var/lib/unbound';
 const UB_TOTAL_CONF = `${UB_VARDIR}/unbound.conf`;
 const UB_DHCP_CONF = `${UB_VARDIR}/dhcp.conf`;
+const UB_STATIC_RECORDS = `${UB_VARDIR}/dns_static.records`;
 const UB_CONTROL = '/usr/sbin/unbound-control';
-/* Records loaded by the previous run (removed by unbound_mkdir() on start) */
+/* Records loaded by the previous run */
 const UB_DHCP_RECORDS = `${UB_VARDIR}/dhcp_odhcpd.records`;
 const UB_ODHCPD_LOCK = '/var/lock/unbound_odhcpd.lock';
 const TTL = 300;
@@ -133,8 +134,60 @@ function dns_label(hostname) {
 	return match(label, /^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?$/) ? label : null;
 }
 
+/* Static collected rows omit the TTL present in DHCP and live records. */
+function record_key(record) {
+	const fields = split(trim(record), /\s+/);
+
+	if (length(fields) == 5)
+		splice(fields, 1, 1);
+
+	if (length(fields) != 4 || fields[1] != 'IN')
+		return null;
+
+	let value = fields[3];
+
+	switch (fields[2]) {
+	case 'AAAA':
+		value = arrtoip(iptoarr(value));
+		break;
+
+	case 'PTR':
+		value = lc(replace(value, /\.$/, ''));
+		break;
+
+	case 'A':
+		break;
+
+	default:
+		return null;
+	}
+
+	return value ? `${lc(fields[0])} IN ${fields[2]} ${value}` : null;
+}
+
+function static_records() {
+	const contents = readfile(UB_STATIC_RECORDS);
+	const owned = {};
+
+	if (contents == null)
+		return null;
+
+	for (let line in split(contents, '\n')) {
+		if (!length(line))
+			continue;
+
+		const key = record_key(line);
+		if (!key)
+			return null;
+
+		owned[key] = true;
+	}
+
+	return owned;
+}
+
 /* Records (and matching config lines) for all DHCP leases of odhcpd */
-function lease_records(opts) {
+function lease_records(opts, owned) {
 	const ubus = connect();
 	const records = {};
 	const conf = [];
@@ -143,10 +196,18 @@ function lease_records(opts) {
 		return null;
 
 	function add(fqdn, type, addr, ptr) {
-		records[`${fqdn}. ${TTL} IN ${type} ${addr}`] = true;
-		records[`${ptr} ${TTL} IN PTR ${fqdn}`] = true;
-		push(conf, `local-data: "${fqdn}. ${TTL} IN ${type} ${addr}"`,
-		           `local-data-ptr: "${addr} ${TTL} ${fqdn}"`, '');
+		const forward = `${fqdn}. ${TTL} IN ${type} ${addr}`;
+		const reverse = `${ptr} ${TTL} IN PTR ${fqdn}`;
+
+		if (!exists(owned, record_key(forward))) {
+			records[forward] = true;
+			push(conf, `local-data: "${forward}"`);
+		}
+
+		if (!exists(owned, record_key(reverse))) {
+			records[reverse] = true;
+			push(conf, `local-data-ptr: "${addr} ${TTL} ${fqdn}"`);
+		}
 	}
 
 	function add_ipv6(fqdn, addr) {
@@ -225,34 +286,6 @@ function unbound_control(cmd, lines) {
 	return p.close() == 0;
 }
 
-/* Unbound prints absolute PTR targets and may compress IPv6 addresses. */
-function record_key(record) {
-	const fields = split(trim(record), /\s+/);
-
-	if (length(fields) != 5 || fields[2] != 'IN')
-		return null;
-
-	let value = fields[4];
-
-	switch (fields[3]) {
-	case 'AAAA':
-		value = ipv6_nibbles(value);
-		break;
-
-	case 'PTR':
-		value = lc(replace(value, /\.$/, ''));
-		break;
-
-	case 'A':
-		break;
-
-	default:
-		return null;
-	}
-
-	return value ? `${lc(fields[0])} IN ${fields[3]} ${value}` : null;
-}
-
 /* After a partial update, check only records we may have installed. */
 function recover_records(previous) {
 	const pending = {};
@@ -310,18 +343,33 @@ function main(seed) {
 	if (!lock || !lock.lock('x'))
 		return 1;
 
-	const current = lease_records(opts);
+	const manual = lc(opt('manual_conf') ?? '0') in [ '1', 'true', 'yes', 'on', 'enabled' ];
+	const owned = manual ? {} : static_records();
+
+	if (!owned) {
+		log(`Cannot read static DNS records from ${UB_STATIC_RECORDS}`);
+		return 1;
+	}
+
+	const current = lease_records(opts, owned);
 	if (!current)
 		return 1;
 
+	if (writefile(UB_DHCP_CONF, join('\n', current.conf) + '\n') == null)
+		return 1;
+
+	const records = join('\n', keys(current.records)) + '\n';
+	if (seed)
+		return writefile(UB_DHCP_RECORDS, records) == null ? 1 : 0;
+
 	const previous = {};
-	const inventory = readfile(UB_DHCP_RECORDS) ?? '';
-	for (let line in split(inventory, '\n'))
+	const contents = readfile(UB_DHCP_RECORDS) ?? '';
+	for (let line in split(contents, '\n'))
 		/* Ignore bare names left by older versions after a failed update. */
-		if (match(line, /^\S+ \d+ IN (A|AAAA|PTR) \S+$/))
+		if (match(line, /^\S+ \d+ IN (A|AAAA|PTR) \S+$/) && !exists(owned, record_key(line)))
 			previous[line] = true;
 
-	if (!seed && index(inventory, '#retry\n') == 0 && !recover_records(previous))
+	if (index(contents, '#retry\n') == 0 && !recover_records(previous))
 		return 1;
 
 	const remove = [];
@@ -334,14 +382,6 @@ function main(seed) {
 		if (!exists(previous, record))
 			push(add, record);
 
-	writefile(UB_DHCP_CONF, join('\n', current.conf));
-
-	if (seed) {
-		/* Unbound isn't running yet and loads UB_DHCP_CONF when started */
-		writefile(UB_DHCP_RECORDS, join('\n', keys(current.records)) + '\n');
-		return 0;
-	}
-
 	const removed = unbound_control('local_datas_remove', remove);
 	if (!removed || !unbound_control('local_datas', add)) {
 		/* Only the attempted batch may have been partially applied. */
@@ -350,8 +390,7 @@ function main(seed) {
 		return 1;
 	}
 
-	writefile(UB_DHCP_RECORDS, join('\n', keys(current.records)) + '\n');
-	return 0;
+	return writefile(UB_DHCP_RECORDS, records) == null ? 1 : 0;
 }
 
 exit(main(ARGV[0] == 'seed'));
