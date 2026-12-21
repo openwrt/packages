@@ -12,7 +12,7 @@ case "$1" in
 		done
 		;;
 	bluez-utils-extra)
-		# gatttool does not implement --version; just verify it is present
-		[ -x /usr/bin/gatttool ] || exit 1
+		# btgatt-client has no --version, so only check that it is there
+		[ -x /usr/bin/btgatt-client ] || exit 1
 		;;
 esac
