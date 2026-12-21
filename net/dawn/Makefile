@@ -13,7 +13,7 @@ PKG_SOURCE_URL:=https://github.com/berlin-open-wireless-lab/DAWN.git
 PKG_SOURCE_VERSION:=d5bdd2efee15cb427236806b79453343a2ac6e1a
 PKG_MIRROR_HASH:=a7f806be95f638d3ef8276f615959892a7f539977535827720eb36e2743d3c0c
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
 

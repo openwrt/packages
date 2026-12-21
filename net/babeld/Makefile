@@ -15,7 +15,7 @@ PKG_HASH:=15f24d26da0ccfc073abcdef0309f281e4684f2aa71126f826572c4c845e8dd9
 
 PKG_MAINTAINER:=Gabriel Kerneis <gabriel@kerneis.info>, \
 	Baptiste Jonglez <openwrt-pkg@bitsofnetworks.org>, \
-	Nick Hainke <vincent@systemli.org>
+	Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENCE
 

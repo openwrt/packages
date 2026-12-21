@@ -10,7 +10,7 @@ PKG_SOURCE:=bird-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://bird.nic.cz/download/
 PKG_HASH:=ee8900c98de7b4da0f2b5480eb66adc3aca6961baeba4ac949481ccac3ed365f
 
-PKG_MAINTAINER:=Toke Høiland-Jørgensen <toke@toke.dk>, Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Toke Høiland-Jørgensen <toke@toke.dk>, Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=README
 PKG_CPE_ID:=cpe:/a:nic:bird

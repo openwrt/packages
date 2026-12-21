@@ -5,7 +5,7 @@ PKG_VERSION:=1
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-2.0-only
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 
 include $(INCLUDE_DIR)/package.mk
 

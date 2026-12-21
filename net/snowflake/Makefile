@@ -11,7 +11,7 @@ PKG_MIRROR_HASH:=32821317f0e3d5cffdef5ff248b9e1cc55cc14edb81f4384248b75b97b82744
 
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
-PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>, Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>, Nick Hainke <nick.hainke@posteo.de>
 
 PKG_BUILD_DEPENDS:=golang/host
 PKG_BUILD_PARALLEL:=1

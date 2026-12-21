@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=wg-installer
 PKG_RELEASE:=29
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 
 include $(INCLUDE_DIR)/package.mk
 
