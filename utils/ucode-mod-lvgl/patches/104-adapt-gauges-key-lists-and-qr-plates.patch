@@ -1,0 +1,258 @@
+From 1bf8fa51dd67fbc63151e8030d82816f31b7cfa1 Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:04:56 +0800
+Subject: [PATCH 5/5] lvgl: adapt gauges, key lists and QR plates to the panel
+
+Allow gauge captions below the ring on portrait displays. Use the
+configured fonts and available width for key lists and read the QR
+plate size and spacing from the layout.
+
+Link: https://github.com/blogic/ucode-mod-lvgl/pull/1
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode/lvgl/component/gauge.uc
++++ b/ucode/lvgl/component/gauge.uc
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { FONT_SEMI_15, FONT_REG_15 } from 'lvgl.assets';
++import { layout } from 'lvgl.board';
+ import { C_RULE, C_TXT } from 'lvgl.theme';
+ import { threshold_colour } from 'lvgl.threshold';
+ import { flow_new } from 'lvgl.layout';
+@@ -9,15 +9,12 @@ import { label_new, text_new, text_set }
+ 
+ const ROTATION	= 135;
+ const SPAN	= 270;
+-const WIDTH	= 5;
+ const ANIM_MS	= 300;
+ 
+ const SWEEP_LOW	 = 0;
+ const SWEEP_HIGH = 100;
+ 
+-const SIZE	= 72;
+-const GAP	= 10;
+-const EDGE	= 20;
++const geometry = layout.gauge;
+ 
+ function sweep_of(value, low, high) {
+ 	let sweep = int((value - low) * 100 / (high - low));
+@@ -34,7 +31,7 @@ function sweep_of(value, low, high) {
+ function ring_new(parent) {
+ 	let arc = lv.arc(parent);
+ 
+-	arc.set({ w: SIZE, h: SIZE });
++	arc.set({ w: geometry.size, h: geometry.size });
+ 	arc.rotation(ROTATION);
+ 	arc.bg_angles(0, SPAN);
+ 	arc.range(SWEEP_LOW, SWEEP_HIGH);
+@@ -44,20 +41,21 @@ function ring_new(parent) {
+ 	arc.scrollable(false);
+ 	/* The unfilled track is C_RULE: a gauge's empty part and the line between
+ 	   two rows are one idea and take one colour. */
+-	arc.style({ arc_width: WIDTH, arc_rounded: true, arc_color: C_RULE,
++	arc.style({ arc_width: geometry.stroke, arc_rounded: true, arc_color: C_RULE,
+ 		    bg_opa: lv.OPA_TRANSP, border_width: 0, pad_all: 0 });
+-	arc.style({ arc_width: WIDTH, arc_rounded: true, arc_color: C_RULE },
++	arc.style({ arc_width: geometry.stroke, arc_rounded: true, arc_color: C_RULE },
+ 		  lv.PART_INDICATOR);
+ 
+ 	return arc;
+ }
+ 
+ /**
+- * gauge_new - an arc with its reading inside it and a caption beside it
++ * gauge_new - an arc with its reading inside it and a caption beside or below it
+  * @parent: the cell it fills
+  * @opts: caption; side, left or right, for the edge the ring goes to; unit, the
+  *	  one character the reading ends in; low and high, the range mapped onto
+- *	  the travel, 0 and 100 by default
++ *	  the travel, 0 and 100 by default; direction, gap and edge override the
++ *	  board layout
+  *
+  * Sweep and colour are separate inputs: a range mapped onto the travel still
+  * takes its colour from the raw reading. The arc is coloured and the number is
+@@ -71,23 +69,30 @@ export function gauge_new(parent, opts)
+ 	let low = opts.low ?? SWEEP_LOW;
+ 	let high = opts.high ?? SWEEP_HIGH;
+ 	let unit = opts.unit ?? '';
+-	let root = flow_new(parent, { dir: 'row', gap: GAP, cross: 'centre',
+-				      main: right ? 'end' : 'start' });
++	let dir = opts.direction ?? geometry.direction;
++	let column = dir == 'column';
++	let first = column || !right;
++	let edge = opts.edge ?? geometry.edge;
++	let root = flow_new(parent, { dir, gap: opts.gap ?? geometry.gap, cross: 'centre',
++				      main: column ? 'centre' : right ? 'end' : 'start' });
+ 	let arc;
+ 
+-	root.style(right ? { pad_right: EDGE } : { pad_left: EDGE });
++	if (column)
++		root.style({ pad_left: edge, pad_right: edge });
++	else
++		root.style(right ? { pad_right: edge } : { pad_left: edge });
+ 
+-	if (!right)
++	if (first)
+ 		arc = ring_new(root);
+ 
+-	let caption = label_new(root, FONT_REG_15, C_TXT, opts.caption);
++	let caption = label_new(root, layout.fonts.gauge_caption, C_TXT, opts.caption);
+ 
+ 	caption.style({ pad_all: 0, border_width: 0 });
+ 
+-	if (right)
++	if (!first)
+ 		arc = ring_new(root);
+ 
+-	let reading = text_new(arc, FONT_SEMI_15, C_TXT, '');
++	let reading = text_new(arc, layout.fonts.gauge_reading, C_TXT, '');
+ 
+ 	reading.obj.set({ align: lv.ALIGN_CENTER });
+ 
+--- a/ucode/lvgl/component/keylist.uc
++++ b/ucode/lvgl/component/keylist.uc
+@@ -1,8 +1,8 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { FONT_REG_20, FONT_REG_15, FONT_REG_13,
+-	 IMAGE_CHEVRON } from 'lvgl.assets';
++import { IMAGE_CHEVRON } from 'lvgl.assets';
++import { layout } from 'lvgl.board';
+ import { C_SURFACE, C_RAISED, C_TXT, C_TXT_DIM, C_ACTION, GROUP_X, GROUP_W,
+ 	 GROUP_RADIUS, ROW_PAD, ROW_GAP, SEP_H } from 'lvgl.theme';
+ import { icon_new } from 'lvgl.widget';
+@@ -17,7 +17,8 @@ import { icon_new } from 'lvgl.widget';
+  * order is one group, which may hold more than this one list.
+  */
+ 
+-const ROW_H = 44;
++const geometry = layout.keylist;
++const fonts = layout.fonts;
+ const CHEVRON = 24;
+ 
+ /**
+@@ -33,11 +34,13 @@ const CHEVRON = 24;
+ export function keylist_new(parent, group, opts) {
+ 	let o = opts ?? {};
+ 	let list = { rows: [] };
+-	let row_h = o.row_h ?? ROW_H;
++	let row_h = o.row_h ?? geometry.row_height;
++	let width = o.w ?? GROUP_W;
++	let pad = min(ROW_PAD, max(0, int((width - 1) / 2)));
+ 
+ 	let surface = lv.obj(parent);
+ 
+-	surface.set({ x: o.x ?? GROUP_X, y: o.y ?? 0, w: o.w ?? GROUP_W });
++	surface.set({ x: o.x ?? GROUP_X, y: o.y ?? 0, w: width });
+ 	surface.style({ bg_color: C_SURFACE, bg_opa: o.opacity ?? lv.OPA_COVER,
+ 			radius: GROUP_RADIUS, border_width: 0, pad_all: 0,
+ 			clip_corner: true });
+@@ -67,7 +70,7 @@ export function keylist_new(parent, grou
+ 			let item = items[i];
+ 			let row = lv.obj(surface);
+ 
+-			row.set({ x: 0, y: top, w: o.w ?? GROUP_W, h: row_h });
++			row.set({ x: 0, y: top, w: width, h: row_h });
+ 			row.style({ bg_opa: lv.OPA_TRANSP, border_width: 0,
+ 				    pad_all: 0, radius: 0 });
+ 			row.style({ bg_color: C_RAISED, bg_opa: lv.OPA_COVER },
+@@ -75,12 +78,12 @@ export function keylist_new(parent, grou
+ 			row.scrollable(false);
+ 			row.flag('scroll_on_focus', true);
+ 
+-			let avail = (o.w ?? GROUP_W) - 2 * ROW_PAD -
+-				    (item.chevron ? CHEVRON + ROW_GAP : 0);
++			let avail = max(1, width - 2 * pad -
++					(item.chevron ? CHEVRON + ROW_GAP : 0));
+ 
+ 			let label = lv.label(row);
+ 			let font = o.font ?? (item.secondary != null
+-					      ? FONT_REG_15 : FONT_REG_20);
++					      ? fonts.keylist_two_line_title : fonts.keylist_title);
+ 
+ 			label.text(item.label);
+ 			label.style({ text_color: C_TXT, text_font: font });
+@@ -89,36 +92,36 @@ export function keylist_new(parent, grou
+ 				label.long_mode(lv.LABEL_LONG_DOTS);
+ 
+ 			if (item.secondary != null) {
+-				let sub_font = o.sub_font ?? FONT_REG_13;
+-				let label_y = 5;
++				let sub_font = o.sub_font ?? fonts.keylist_detail;
++				let font_h = lv.font_line_height(font);
++				let label_y = geometry.title_top;
+ 
+ 				if (o.font != null)
+-					label_y = int((row_h - lv.font_line_height(font) -
++					label_y = int((row_h - font_h -
+ 						       lv.font_line_height(sub_font)) / 2);
+ 
+-				label.set({ x: ROW_PAD, y: label_y, w: avail });
++				label.set({ x: pad, y: label_y, w: avail });
+ 
+ 				let sub = lv.label(row);
+ 
+ 				sub.text(item.secondary);
+ 				sub.style({ text_color: o.sub_colour ?? C_TXT_DIM,
+ 					    text_font: sub_font });
+-				sub.set({ x: ROW_PAD, w: avail,
+-					  y: o.font != null
+-					     ? label_y + lv.font_line_height(font) : 25 });
++				sub.set({ x: pad, w: avail,
++					  y: label_y + font_h + (o.font != null ? 0 : geometry.line_gap) });
+ 
+ 				if (o.font != null)
+ 					sub.long_mode(lv.LABEL_LONG_DOTS);
+ 			}
+ 			else {
+ 				label.set({ align: lv.ALIGN_LEFT_MID,
+-					    align_x: ROW_PAD, w: avail });
++					    align_x: pad, w: avail });
+ 			}
+ 
+ 			if (item.chevron)
+ 				icon_new(row, IMAGE_CHEVRON, C_ACTION)
+ 					.set({ align: lv.ALIGN_RIGHT_MID,
+-					       align_x: -ROW_PAD });
++					       align_x: -pad });
+ 
+ 			if (item.on_ok)
+ 				row.on(lv.EVENT_CLICKED, item.on_ok);
+@@ -131,7 +134,7 @@ export function keylist_new(parent, grou
+ 			if (i + 1 < count) {
+ 				let sep = lv.obj(surface);
+ 
+-				sep.set({ x: ROW_PAD, y: top, w: (o.w ?? GROUP_W) - 2 * ROW_PAD,
++				sep.set({ x: pad, y: top, w: width - 2 * pad,
+ 					  h: SEP_H });
+ 				sep.style({ bg_color: C_RAISED, bg_opa: lv.OPA_COVER,
+ 					    border_width: 0, pad_all: 0, radius: 0 });
+--- a/ucode/lvgl/component/qrplate.uc
++++ b/ucode/lvgl/component/qrplate.uc
+@@ -1,19 +1,20 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
++import { layout } from 'lvgl.board';
+ import { C_SCREEN, C_TXT } from 'lvgl.theme';
+ import { box_new } from 'lvgl.widget';
+ 
+ /* The plate is the quiet zone a reader needs, which the panel's background
+    cannot provide: it is neither white nor even. */
+-const QR_SIZE	= 112;
+-const QR_PAD	= 10;
+-const PLATE_R	= 6;
++const QR_SIZE	= layout.qr.size;
++const QR_PAD	= layout.qr.padding;
++const PLATE_R	= layout.qr.radius;
+ 
+ export const PLATE = QR_SIZE + 2 * QR_PAD;
+ 
+ /* Between the plate and the line naming what the code joins. */
+-export const CAP_GAP = 10;
++export const CAP_GAP = layout.qr.caption_gap;
+ 
+ /**
+  * qrplate_new - a QR code on its plate
