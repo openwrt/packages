@@ -1,0 +1,135 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+# Quark Drive -> WebDAV bridge
+# config: /etc/config/quarkdrive-webdav   cookie: /etc/quarkdrive/cookie (0600)
+# usage: /etc/init.d/quarkdrive-webdav start|stop|restart|enable|disable|json|clientinfo
+
+USE_PROCD=1
+START=96
+STOP=10
+EXTRA_COMMANDS="json clientinfo"
+EXTRA_HELP="	json		print one-line status JSON (used by LuCI)
+	clientinfo	print mount URLs and credentials"
+
+PROG=/usr/bin/quarkdrive-webdav
+COOKIE_FILE=/etc/quarkdrive/cookie
+RUNTIME_HOST=/var/run/quarkdrive-webdav.host
+
+cfge() { uci -q get quarkdrive-webdav.main.$1; }
+
+json() {
+	local pid rss port cookie_enabled
+	pid=$(pidof quarkdrive-webdav 2>/dev/null | awk '{print $1}')
+	rss=0
+	[ -n "$pid" ] && rss=$(awk '/VmRSS/{print $2}' /proc/$pid/status 2>/dev/null)
+	port=$(cfge port); port=${port:-5344}
+	cookie_enabled=0
+	[ -s "$COOKIE_FILE" ] && cookie_enabled=1
+	local mode host
+	mode=$(cfge bind); mode=${mode:-auto}
+	host=$(cat "$RUNTIME_HOST" 2>/dev/null)
+	[ -n "$host" ] || host=$([ -n "$(cfge password)" ] && echo 0.0.0.0 || echo 127.0.0.1)
+	printf '{"running":%s,"pid":"%s","rss_kb":%s,"port":%s,"cookie":%s,"enabled":%s,"cookie_size":%s,"insecure":%s,"bind":"%s","mode":"%s"}\n' \
+		"$([ -n "$pid" ] && echo true || echo false)" \
+		"$pid" "${rss:-0}" "$port" "$cookie_enabled" \
+		"$([ "$(cfge enabled)" = "1" ] && echo true || echo false)" \
+		"$([ -s "$COOKIE_FILE" ] && wc -c < "$COOKIE_FILE" | tr -d ' ' || echo 0)" \
+		"$([ -n "$(cfge password)" ] && echo false || echo true)" \
+		"$host" "$mode"
+}
+
+# Which address the WebDAV server should listen on.
+#   auto      0.0.0.0 with a password, 127.0.0.1 without one (default)
+#   all       0.0.0.0, whatever the password state
+#   tailscale only the tailnet address, so plain HTTP never crosses the LAN
+resolve_host() {
+	local mode pass ip i
+	mode=$(cfge bind); mode=${mode:-auto}
+	pass=$(cfge password)
+	case "$mode" in
+	tailscale)
+		ip=""
+		i=0
+		while [ "$i" -lt 10 ]; do
+			ip=$(tailscale ip -4 2>/dev/null | head -1)
+			[ -n "$ip" ] && break
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ -z "$ip" ]; then
+			echo "quarkdrive-webdav: tailscale is not up, falling back to 127.0.0.1" >&2
+			ip=127.0.0.1
+		fi
+		echo "$ip"
+		;;
+	all)
+		echo 0.0.0.0
+		;;
+	*)
+		if [ -n "$pass" ]; then
+			echo 0.0.0.0
+		else
+			echo "quarkdrive-webdav: no password set, listening on 127.0.0.1 only" >&2
+			echo 127.0.0.1
+		fi
+		;;
+	esac
+}
+
+clientinfo() {
+	local port user ts_ip lan_ip
+	lan_ip=$(uci -q get network.lan.ipaddr); lan_ip=${lan_ip:-192.168.1.1}
+	port=$(cfge port); port=${port:-5344}
+	user=$(cfge username); user=${user:-quark}
+	echo "LAN:        http://$lan_ip:$port/"
+	ts_ip=$(tailscale ip -4 2>/dev/null | head -1)
+	[ -n "$ts_ip" ] && echo "Tailscale:  http://$ts_ip:$port/" || echo "Tailscale:  not logged in"
+	echo "Listening:  $(cat "$RUNTIME_HOST" 2>/dev/null || echo unknown) (mode: $(cfge bind || echo auto))"
+	echo "Username:   $user"
+	echo "Password:   $(cfge password)"
+	echo "Cookie:     $([ -s "$COOKIE_FILE" ] && echo set || echo missing)"
+}
+
+start_service() {
+	if [ "$(cfge enabled)" != "1" ]; then
+		echo "quarkdrive-webdav is disabled in the config (enabled=0)"
+		return 0
+	fi
+	[ -x "$PROG" ] || { echo "missing $PROG"; return 1; }
+	[ -s "$COOKIE_FILE" ] || { echo "missing $COOKIE_FILE (no Quark cookie yet)"; return 1; }
+
+	local cookie port user pass host
+	cookie=$(tr -d '\r\n' < "$COOKIE_FILE")
+	port=$(cfge port); port=${port:-5344}
+	user=$(cfge username); user=${user:-quark}
+	pass=$(cfge password)
+
+	# WebDAV over plain HTTP with an empty password is an open door: anyone on
+	# the LAN (or the tailnet) could read the user's Quark drive.  resolve_host
+	# decides between loopback, every interface and the tailnet address.
+	host=$(resolve_host)
+	echo "$host" > "$RUNTIME_HOST"
+
+	procd_open_instance quarkdrive
+	procd_set_param command "$PROG" \
+		--host "$host" \
+		-p "$port" \
+		-U "$user" \
+		-W "$pass" \
+		--cache-ttl 600 \
+		--no-self-upgrade
+	procd_set_param env QUARK_COOKIE="$cookie"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger quarkdrive-webdav
+}
+
+reload_service() {
+	stop
+	start
+}
