@@ -6,7 +6,7 @@ PKG_NAME:=ubnt-manager
 PKG_VERSION:=1
 PKG_RELEASE:=2
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=GPL-2.0-only
 
 include $(INCLUDE_DIR)/package.mk

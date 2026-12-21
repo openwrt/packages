@@ -14,7 +14,7 @@ PKG_SOURCE_URL:=https://github.com/OLSR/olsrd.git
 PKG_SOURCE_VERSION:=d72be9ad60f65dda28a0543b4ffff8cd9a5da2d7
 PKG_MIRROR_HASH:=e05d2724e6c76233148ce460b9611bafccff2114904542fa3b5caf75dc1c4e04
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_BUILD_PARALLEL:=0
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=license.txt
