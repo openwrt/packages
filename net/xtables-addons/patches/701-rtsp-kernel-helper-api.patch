@@ -1,0 +1,136 @@
+From 0d9df19d673e3ff00d2f08a2494d7a826fb54f42 Mon Sep 17 00:00:00 2001
+From: gongzi miao <miaogongzi0227@gmail.com>
+Date: Thu, 8 Oct 2026 10:38:28 +0800
+Subject: [PATCH] rtsp: adapt conntrack helper registration for Linux 7.3
+
+Linux 7.2 embeds the expectation policy and allocates the helper at
+registration. Save the returned pointers for cleanup.
+
+Linux 7.3 removed the helper tuple. Register one IPv4/TCP helper named
+rtsp and let firewall rules select the ports. Accept the legacy ports
+parameter but ignore it on Linux 7.3 and later. Rules using numbered
+helpers such as rtsp-1 should use rtsp instead.
+
+Upstream-Status: Inappropriate [OpenWrt adds the RTSP helper in patch 100]
+Signed-off-by: gongzi miao <miaogongzi0227@gmail.com>
+
+--- a/extensions/rtsp/nf_conntrack_rtsp.c
++++ b/extensions/rtsp/nf_conntrack_rtsp.c
+@@ -34,7 +34,8 @@
+  *   insmod nf_conntrack_rtsp.o ports=port1,port2,...port<MAX_PORTS>
+  *                              max_outstanding=n setup_timeout=secs
+  *
+- * If no ports are specified, the default will be port 554.
++ * Before Linux 7.3, ports defaults to 554. On Linux 7.3 and later,
++ * firewall rules select the ports for the rtsp helper.
+  *
+  * With max_outstanding you can define the maximum number of not yet
+  * answered SETUP requests per RTSP session (default 8).
+@@ -74,7 +75,7 @@ MODULE_AUTHOR("Tom Marshall <tmarshall a
+ MODULE_DESCRIPTION("RTSP connection tracking module");
+ MODULE_LICENSE("GPL");
+ module_param_array(ports, int, &num_ports, 0400);
+-MODULE_PARM_DESC(ports, "port numbers of RTSP servers");
++MODULE_PARM_DESC(ports, "RTSP server ports (ignored on Linux 7.3 and later)");
+ module_param(max_outstanding, int, 0400);
+ MODULE_PARM_DESC(max_outstanding, "max number of outstanding SETUP requests per RTSP session");
+ module_param(setup_timeout, uint, 0400);
+@@ -675,27 +676,48 @@ static int help(struct sk_buff *skb, uns
+ 	return ret;
+ }
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,3,0)
++static struct nf_conntrack_helper *rtsp_helper;
++#else
+ static struct nf_conntrack_helper rtsp_helpers[MAX_PORTS];
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,2,0)
++static struct nf_conntrack_helper *rtsp_helper_ptrs[MAX_PORTS];
++#endif
+ static char rtsp_names[MAX_PORTS][10];
++#endif
+ 
+ /* This function is intentionally _NOT_ defined as __exit */
+ static void
+ fini(void)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,3,0)
++	nf_conntrack_helper_unregister(rtsp_helper);
++#else
+ 	int i;
+ 	for (i = 0; i < num_ports; i++) {
+ 		pr_debug("unregistering port %d\n", ports[i]);
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,2,0)
++		if (rtsp_helper_ptrs[i])
++			nf_conntrack_helper_unregister(rtsp_helper_ptrs[i]);
++#else
+ 		nf_conntrack_helper_unregister(&rtsp_helpers[i]);
++#endif
+ 	}
++#endif
+ 	kfree(rtsp_buffer);
+ }
+ 
+ static int __init
+ init(void)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,3,0)
++	struct nf_conntrack_helper helper;
++	int ret;
++#else
+ 	int i, ret;
+ 	struct nf_conntrack_helper *hlpr;
+ 	char *tmpname;
++#endif
+ 
+ 	printk("nf_conntrack_rtsp v" IP_NF_RTSP_VERSION " loading\n");
+ 
+@@ -711,6 +733,17 @@ init(void)
+ 	if (!rtsp_buffer)
+ 		return -ENOMEM;
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,3,0)
++	if (num_ports)
++		pr_warn_once("nf_conntrack_rtsp: ports= ignored, assign the 'rtsp' helper by port in firewall rules\n");
++
++	nf_ct_helper_init(&helper, NFPROTO_IPV4, IPPROTO_TCP, "rtsp",
++			  &rtsp_exp_policy, 0, help, NULL, THIS_MODULE);
++	ret = nf_conntrack_helper_register(&helper, &rtsp_helper);
++	if (ret)
++		kfree(rtsp_buffer);
++	return ret;
++#else
+ 	/* If no port given, default to standard rtsp port */
+ 	if (ports[0] == 0) {
+ 		ports[0] = RTSP_PORT;
+@@ -723,7 +756,11 @@ init(void)
+ 		hlpr->tuple.src.l3num = AF_INET;
+ 		hlpr->tuple.src.u.tcp.port = htons(ports[i]);
+ 		hlpr->tuple.dst.protonum = IPPROTO_TCP;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,2,0)
++		hlpr->expect_policy[0] = rtsp_exp_policy;
++#else
+ 		hlpr->expect_policy = &rtsp_exp_policy;
++#endif
+ 		hlpr->me = THIS_MODULE;
+ 		hlpr->help = help;
+ 
+@@ -743,7 +780,11 @@ init(void)
+ #endif
+ 		pr_debug("port #%d: %d\n", i, ports[i]);
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,2,0)
++		ret = nf_conntrack_helper_register(hlpr, &rtsp_helper_ptrs[i]);
++#else
+ 		ret = nf_conntrack_helper_register(hlpr);
++#endif
+ 
+ 		if (ret) {
+ 			printk("nf_conntrack_rtsp: ERROR registering port %d\n", ports[i]);
+@@ -752,6 +793,7 @@ init(void)
+ 		}
+ 	}
+ 	return 0;
++#endif
+ }
+ 
+ module_init(init);
