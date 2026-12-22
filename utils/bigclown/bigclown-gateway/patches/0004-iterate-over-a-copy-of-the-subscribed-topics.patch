@@ -1,0 +1,23 @@
+From 16f4abe216049affbcf8ccca5c5f1ae448221619 Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Wed, 23 Dec 2026 01:00:00 +0100
+Subject: [PATCH] Iterate over a copy of the subscribed topics
+
+mqtt_on_connect runs in the MQTT thread. The main thread adds topics to
+the same set when the dongle reports its nodes. If both happen at once,
+the MQTT thread dies with "Set changed size during iteration".
+
+Upstream-Status: Submitted [https://github.com/hardwario/bch-gateway/pull/21]
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+---
+--- a/bcg/gateway.py
++++ b/bcg/gateway.py
+@@ -183,7 +183,7 @@ class Gateway:
+             logging.error('Connection refused from reason: %s', lut.get(rc, 'unknown code'))
+ 
+         if rc == paho.mqtt.client.CONNACK_ACCEPTED:
+-            for topic in self._sub:
++            for topic in list(self._sub):
+                 logging.debug('subscribe %s', topic)
+                 client.subscribe(self._config['base_topic_prefix'] + topic)
+ 
