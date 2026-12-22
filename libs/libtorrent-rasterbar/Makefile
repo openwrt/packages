@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libtorrent-rasterbar
 PKG_VERSION:=2.0.15
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/arvidn/libtorrent/releases/download/v$(PKG_VERSION)/
@@ -59,14 +59,6 @@ CMAKE_OPTIONS += \
 	-Dpython-bindings=ON \
 	-Dpython-egg-info=ON
 endif
-
-define Build/Install
-	$(call Build/Install/Default)
-ifneq ($(CONFIG_PACKAGE_python3-libtorrent),)
-	mv $(PKG_INSTALL_DIR)$(PYTHON3_PKG_DIR)/libtorrent.cpython-*.so \
-		$(PKG_INSTALL_DIR)$(PYTHON3_PKG_DIR)/libtorrent.so
-endif
-endef
 
 define Package/libtorrent-rasterbar/install
 	$(INSTALL_DIR) $(1)/usr/lib
