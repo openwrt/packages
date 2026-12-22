@@ -1,0 +1,64 @@
+From c283058306c692ffcb26414c1201d03caf7f6f74 Mon Sep 17 00:00:00 2001
+From: gongzi miao <miaogongzi0227@gmail.com>
+Date: Sat, 24 Oct 2026 07:13:20 +0800
+Subject: [PATCH] LUA: replace kernel strncpy() calls for Linux 7.3
+
+Reject scripts larger than the input buffer and preserve the original
+zero padding when loading a script. Use strscpy_pad() for the chunk
+name and memcpy() for the explicitly sized format specifier.
+
+Upstream-Status: Inappropriate [OpenWrt adds Lua PacketScript in patch 200]
+Signed-off-by: gongzi miao <miaogongzi0227@gmail.com>
+
+--- a/extensions/LUA/xt_LUA_target.c
++++ b/extensions/LUA/xt_LUA_target.c
+@@ -18,6 +18,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
++#include <linux/string.h>
+ #include <linux/module.h>
+ #include <linux/uaccess.h>
+ #include <net/ip.h>
+@@ -150,7 +151,8 @@ static bool load_script_into_state(uint3
+ 	lua_setfield(env->L, -2, "STATE_ID");
+ 	lua_pop(env->L, 1); /* pop _G */
+ 
+-	strncpy(buf, script_buf, script_size);
++	memcpy_and_pad(buf, script_size, script_buf,
++		       strnlen(script_buf, script_size), 0);
+ 	ret = luaL_loadbuffer(env->L, buf, script_size, "PacketScript, loadbuffer") ||
+ 	      lua_pcall(env->L, 0, 1, 0);
+ 
+@@ -213,6 +215,9 @@ lua_tg_checkentry(const struct xt_tgchk_
+ {
+ 	const struct xt_lua_tginfo *info = par->targinfo;
+ 
++	if (info->script_size > sizeof(info->buf))
++		return -EINVAL;
++
+ 	if (load_script_into_state(info->state_id, info->script_size, (char *)info->buf)) {
+ 		lua_state_refs[info->state_id]++;
+ 		return 0;
+--- a/extensions/LUA/lua/lobject.c
++++ b/extensions/LUA/lua/lobject.c
+@@ -180,7 +180,7 @@ const char *luaO_pushfstring (lua_State
+ 
+ void luaO_chunkid (char *out, const char *source, size_t bufflen) {
+   if (*source == '=') {
+-    strncpy(out, source+1, bufflen);  /* remove first char */
++    strscpy_pad(out, source+1, bufflen);  /* remove first char */
+     out[bufflen-1] = '\0';  /* ensures null termination */
+   }
+   else {  /* out = "source", or "...source" */
+--- a/extensions/LUA/lua/lstrlib.c
++++ b/extensions/LUA/lua/lstrlib.c
+@@ -754,7 +754,7 @@ static const char *scanformat (lua_State
+   if (isdigit(uchar(*p)))
+     luaL_error(L, "invalid format (width or precision too long)");
+   *(form++) = '%';
+-  strncpy(form, strfrmt, p - strfrmt + 1);
++  memcpy(form, strfrmt, p - strfrmt + 1);
+   form += p - strfrmt + 1;
+   *form = '\0';
+   return p;
