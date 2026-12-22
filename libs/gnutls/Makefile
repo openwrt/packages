@@ -6,13 +6,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gnutls
-PKG_VERSION:=3.8.10
-PKG_RELEASE:=2
+PKG_VERSION:=3.8.14
+PKG_RELEASE:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8
-PKG_HASH:=db7fab7cce791e7727ebbef2334301c821d79a550ec55c9ef096b610b03eb6b7
+PKG_HASH:=7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a
 
 PKG_MAINTAINER:=Nikos Mavrogiannopoulos <nmav@gnutls.org>
 PKG_LICENSE:=LGPL-2.1-or-later
@@ -30,14 +30,12 @@ PKG_CONFIG_DEPENDS:= \
 	CONFIG_GNUTLS_ANON \
 	CONFIG_GNUTLS_CRYPTODEV \
 	CONFIG_GNUTLS_DTLS_SRTP \
-	CONFIG_GNUTLS_EXT_LIBTASN1 \
 	CONFIG_GNUTLS_HEARTBEAT \
 	CONFIG_GNUTLS_OCSP \
 	CONFIG_GNUTLS_PKCS11 \
 	CONFIG_GNUTLS_PSK \
 	CONFIG_GNUTLS_SRP \
 	CONFIG_GNUTLS_TPM \
-	CONFIG_LIBNETTLE_MINI \
 	CONFIG_PACKAGE_libgnutls-dane \
 
 include $(INCLUDE_DIR)/package.mk
@@ -98,7 +96,7 @@ endef
 define Package/libgnutls
 $(call Package/gnutls/Default)
   TITLE+= (library)
-  DEPENDS+= +libnettle +!LIBNETTLE_MINI:libgmp +GNUTLS_EXT_LIBTASN1:libtasn1 +GNUTLS_PKCS11:p11-kit +GNUTLS_CRYPTODEV:kmod-cryptodev
+  DEPENDS+= +libnettle +libgmp +libtasn1 +GNUTLS_PKCS11:p11-kit +GNUTLS_CRYPTODEV:kmod-cryptodev
 endef
 
 define Package/libgnutls-dane
@@ -140,16 +138,8 @@ CONFIGURE_ARGS+= \
 	--without-zlib \
 	--without-zstd
 
-ifneq ($(CONFIG_GNUTLS_EXT_LIBTASN1),y)
-CONFIGURE_ARGS += --with-included-libtasn1
-endif
-
 ifneq ($(CONFIG_GNUTLS_PKCS11),y)
 CONFIGURE_ARGS += --without-p11-kit
-endif
-
-ifeq ($(CONFIG_LIBNETTLE_MINI),y)
-CONFIGURE_ARGS += --with-nettle-mini
 endif
 
 ifneq ($(CONFIG_GNUTLS_DTLS_SRTP),y)
