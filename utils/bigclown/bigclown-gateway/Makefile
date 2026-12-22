@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bigclown-gateway
 PKG_VERSION:=1.17.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PYPI_NAME:=bcg
 PKG_HASH:=38a423952160e8cd468157af4a1fecec9f9c903de3309da277164ac14a421c58
