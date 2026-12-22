@@ -3,6 +3,7 @@ From: Martin Pecka <peci1@seznam.cz>
 Date: Wed, 22 Oct 2025 02:15:04 +0200
 Subject: [PATCH] Fix support for Decimals
 
+Upstream-Status: Backport [https://github.com/hardwario/bch-gateway/commit/df50e792cbc0c6e03fde2397e9802c81bca1c89b]
 ---
  bcg/gateway.py | 21 ++++++++++++++++++---
  1 file changed, 18 insertions(+), 3 deletions(-)
