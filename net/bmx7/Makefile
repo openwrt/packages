@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bmx7
 PKG_VERSION:=2024.06.11
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 
@@ -30,6 +30,7 @@ MAKE_ARGS += EXTRA_CFLAGS="$(TARGET_CFLAGS) \
 				-DBMX7_LIB_IWINFO" \
 				EXTRA_LDFLAGS="$(TARGET_LDFLAGS) \
 			 	-L$(STAGING_DIR)/usr/lib -liwinfo" \
+				GIT_REV="$(PKG_SOURCE_VERSION)" \
 				CC="$(TARGET_CC)" \
 				INSTALL_DIR="$(PKG_INSTALL_DIR)" \
 				build_all
