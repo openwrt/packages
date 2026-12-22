@@ -1,0 +1,10 @@
+# Mount auto_mount VeraCrypt volumes whose disk has just appeared (10-mount
+# has mounted its filesystems by now). Ignore devices that never hold them.
+
+case "$DEVNAME" in
+loop*|dm-*|ram*|zram*|mtdblock*|ubiblock*) exit 0 ;;
+esac
+# A removed disk may come back as the right one: retry failed volumes then.
+[ "$ACTION" = remove ] && rm -f /var/run/veracrypt/failed
+[ "$ACTION" = add ] || exit 0
+/etc/init.d/veracrypt enabled && /etc/init.d/veracrypt start --hotplug
