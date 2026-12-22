@@ -1,0 +1,86 @@
+From 49bdb6239e7622bea065ce2f1ef57c90c288949f Mon Sep 17 00:00:00 2001
+From: ehb beh <github@couchlock.de>
+Date: Fri, 11 Dec 2026 19:24:48 +0100
+Subject: [PATCH] mausezahn: fix 802.1Q tag byte order on big endian
+
+The -Q option copies the bytes of the VLAN ID, and of the EtherType after
+the tag, out of 16-bit variables in an order that is only right on a
+little endian host. On a big endian one "-Q 10" sends VLAN 2560, the
+priority is mixed with bits of the VLAN ID, and the payload no longer
+parses as IPv4. mops_dot1Q(), used by the interactive mode, does the
+same with the VLAN ID.
+
+Write both fields with shifts, which gives network byte order on any
+host.
+
+Upstream issue: https://github.com/netsniff-ng/netsniff-ng/issues/225
+Upstream pull request: https://github.com/netsniff-ng/netsniff-ng/pull/262
+Signed-off-by: ehb beh <github@couchlock.de>
+---
+ staging/mops_dot1Q.c |  8 +++-----
+ staging/send_eth.c   | 16 ++++++----------
+ 2 files changed, 9 insertions(+), 15 deletions(-)
+
+--- a/staging/mops_dot1Q.c
++++ b/staging/mops_dot1Q.c
+@@ -106,7 +106,7 @@ int mops_dot1Q_cfi (struct mops *mp, int
+ //  
+ int mops_dot1Q (struct mops *mp, int i, int m, u_int16_t v, u_int16_t c)
+ {
+-	u_int8_t *ptr, c8;
++	u_int8_t c8;
+    
+ 	if (i>=MAX_MOPS_DOT1Q_TAGS) return 1;  // max number of tags, see definitions in mops.h
+ 	if ((v>4095)||(c>7)) return 1;         // greater values do not make sense
+@@ -116,10 +116,8 @@ int mops_dot1Q (struct mops *mp, int i,
+ 	c8 = (u_int8_t) c;
+ 	mp->dot1Q[4*i+0]= 0x81;
+ 	mp->dot1Q[4*i+1]= 0x00;
+-	ptr = (u_int8_t*) &v;
+-	mp->dot1Q[4*i+3]=*ptr;
+-	mp->dot1Q[4*i+2]=*(ptr+1);
+-	mp->dot1Q[4*i+2]^= (c8 << 5);
++	mp->dot1Q[4*i+2]= (u_int8_t) ((c8 << 5) | (v >> 8));
++	mp->dot1Q[4*i+3]= (u_int8_t) (v & 0xff);
+ 	
+ 	if (m) {
+ 		mp->dot1Q_s=4*(1+i);  // NOTE: dot1Q_s = current tag position + 1
+--- a/staging/send_eth.c
++++ b/staging/send_eth.c
+@@ -51,7 +51,7 @@ libnet_ptag_t  create_eth_frame (libnet_
+    char *saveptr, *ptrsubstring, substring[16], tmp[4*MAX_8021Q_TAGS];
+    u_int8_t  CoS;       // 0..7
+    u_int16_t vlan;      // 12 bit value (0..4095)
+-   u_int8_t dot1Q[4*MAX_8021Q_TAGS], *ptr;
++   u_int8_t dot1Q[4*MAX_8021Q_TAGS];
+    u_int16_t dot1Q_eth_type=0x8100;
+    int bytecnt=0;
+ 
+@@ -235,11 +235,9 @@ libnet_ptag_t  create_eth_frame (libnet_
+ 	     
+ 	     dot1Q[bytecnt+0]=0x81;
+ 	     dot1Q[bytecnt+1]=0x00;
+-	     ptr = (u_int8_t*) &vlan;
+-	     dot1Q[bytecnt+3]=*ptr;
+-	     ptr++;
+-	     *ptr = *ptr ^ (CoS<<5);  // add CoS 
+-	     dot1Q[bytecnt+2]=*ptr;
++	     // TCI in network byte order on any host: CoS in the top 3 bits
++	     dot1Q[bytecnt+2]=(u_int8_t) ((CoS << 5) | (vlan >> 8));
++	     dot1Q[bytecnt+3]=(u_int8_t) (vlan & 0xff);
+ 	     //check:
+ 	     //printf("%02x %02x %02x %02x\n",dot1Q[bytecnt+0],dot1Q[bytecnt+1],dot1Q[bytecnt+2],dot1Q[bytecnt+3]);
+ 	     bytecnt+=4; // next tag (note that bytecnt will finally hold the number of used bytes!)
+@@ -257,10 +255,8 @@ libnet_ptag_t  create_eth_frame (libnet_
+ 	  }
+ 	
+ 	// now add official EtherType for the payload (this has been determined some lines above)
+-	ptr = (u_int8_t*) & tx.eth_type;
+-	tx.eth_payload[i+1]= *ptr;
+-	ptr++;
+-	tx.eth_payload[i]= *ptr;
++	tx.eth_payload[i]= (u_int8_t) (tx.eth_type >> 8);
++	tx.eth_payload[i+1]= (u_int8_t) (tx.eth_type & 0xff);
+ 	offset = i+2;
+ 
+ 	// -
