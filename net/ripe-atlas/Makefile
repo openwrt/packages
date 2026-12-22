@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ripe-atlas
 PKG_VERSION:=5130
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 
 PKG_SOURCE:=ripe-atlas-software-probe-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/RIPE-NCC/ripe-atlas-software-probe/tar.gz/refs/tags/$(PKG_VERSION)?
@@ -26,6 +26,14 @@ include $(INCLUDE_DIR)/package.mk
 
 # Restore busybox's compiler-driver LD; OpenWrt overrides it with raw ld.bfd.
 MAKE_FLAGS += LD="$(TARGET_CC) -nostdlib"
+
+# The busybox banner contains the build time. Replace it with the package
+# version, so that a rebuild of the same version gives the same package.
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	$(SED) 's|-DBB_BT=AUTOCONF_TIMESTAMP|-D"BB_BT=KBUILD_STR($(PKG_VERSION)-r$(PKG_RELEASE))"|' \
+		$(PKG_BUILD_DIR)/probe-busybox/Makefile.flags
+endef
 
 define Package/ripe-atlas/Default
   SECTION:=net
