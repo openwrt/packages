@@ -1,6 +1,16 @@
+From d3e10fd8235d8965a032bbe221f7693976c3f1ac Mon Sep 17 00:00:00 2001
+From: Christian Marangi <ansuelsmth@gmail.com>
+Date: Sat, 13 May 2023 23:56:18 +0200
+Subject: [PATCH] netatop: fix compilation warning for kernel module
+
+Fix compilation warning for missing fallthrough.
+
+Origin: https://github.com/openwrt/packages/commit/d3e10fd8235d8965a032bbe221f7693976c3f1ac
+Signed-off-by: Christian Marangi <ansuelsmth@gmail.com>
+
 --- a/module/netatop.c
 +++ b/module/netatop.c
-@@ -1617,7 +1617,7 @@ getsockopt(struct sock *sk, int cmd, void __user *user, int *len)
+@@ -1617,7 +1617,7 @@ getsockopt(struct sock *sk, int cmd, voi
  
   	   case NETATOP_GETCNT_TGID:
  		tasktype = 'g';		
