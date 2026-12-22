@@ -6,12 +6,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mpd
-PKG_VERSION:=0.24.17
+PKG_VERSION:=0.25.3
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
-PKG_SOURCE_URL:=https://www.musicpd.org/download/mpd/0.24
-PKG_HASH:=06d606da69112cbc999f23c72e8eadcb6bac0107abea6e658e3d01f66ad8a086
+PKG_SOURCE_URL:=https://www.musicpd.org/download/mpd/0.25
+PKG_HASH:=3903a4e4f10e2026a29ce120bdb2ecd55a8318f435387131faea54e5deeda95c
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -48,7 +48,7 @@ endef
 define Package/mpd-full
 $(call Package/mpd/Default)
   TITLE+= (full)
-  DEPENDS+= +PACKAGE_audio-support:pulseaudio +libvorbis +libmms +libnpupnp +libshout \
+  DEPENDS+= +PACKAGE_audio-support:pulseaudio +libvorbis +libnpupnp +libshout \
             +libffmpeg +lame-lib +libsoxr +!BUILD_PATENTED:libmad
   PROVIDES:=mpd
   VARIANT:=full
@@ -182,7 +182,6 @@ ifeq ($(BUILD_VARIANT),full)
 
   MESON_ARGS += \
 	-Dupnp=npupnp \
-	-Dmms=enabled \
 	-Ddsd=true \
 	-Dffmpeg=enabled \
 	-Dmad=$(if $(CONFIG_BUILD_PATENTED),dis,en)abled \
@@ -207,7 +206,6 @@ ifeq ($(BUILD_VARIANT),mini)
   # oggflac is not compatible with tremor
   MESON_ARGS += \
 	-Dupnp=disabled \
-	-Dmms=disabled \
 	-Ddsd=false \
 	-Dffmpeg=disabled \
 	-Dmad=enabled \
