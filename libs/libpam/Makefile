@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libpam
-PKG_VERSION:=1.7.1
-PKG_RELEASE:=5
+PKG_VERSION:=1.7.4
+PKG_RELEASE:=1
 
 PKG_SOURCE:=Linux-PAM-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://github.com/linux-pam/linux-pam/releases/download/v$(PKG_VERSION)
-PKG_HASH:=21dbcec6e01dd578f14789eac9024a18941e6f2702a05cf91b28c232eeb26ab0
+PKG_HASH:=c343f85891c6fbdd039599612a63144a4c6ebc1b74cad7cfd1e49315d67c0ab2
 PKG_BUILD_DIR:=$(BUILD_DIR)/Linux-PAM-$(PKG_VERSION)
 
 PKG_MAINTAINER:=Nikos Mavrogiannopoulos <n.mavrogiannopoulos@gmail.com>
@@ -47,10 +47,13 @@ MESON_ARGS += \
 	-Deconf=disabled \
 	-Dlckpwdf=false \
 	-Dnis=disabled \
+	-Dpwaccess=disabled \
 	-Dselinux=disabled \
 	-Dmailspool=disabled \
 	-Ddb=db \
-	-Dxauth=disabled
+	-Dxauth=disabled \
+	-Drunstatedir=/var/run \
+	-Dvendordir=
 
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/include
