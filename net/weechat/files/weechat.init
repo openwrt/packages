@@ -1,7 +1,12 @@
 #!/bin/sh /etc/rc.common
 # shellcheck shell=busybox
 # shellcheck disable=SC2034,SC2329
-#
+
+# rpcd reads these from the first lines of the script only
+USE_PROCD=1
+START=90
+STOP=10
+
 # WeeChat headless daemon service for OpenWrt.
 #
 # Configuration Persistence:
@@ -25,10 +30,6 @@
 # changes, so it cannot swap one for a symlink. The config directory is
 # sticky, so the daemon cannot replace files that root is still writing.
 # Of all log directories, root only creates the default /var/log/weechat.
-
-USE_PROCD=1
-START=90
-STOP=10
 
 PROG=/usr/bin/weechat-headless
 
