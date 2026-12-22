@@ -46,6 +46,40 @@ conf_getline() {
 	fi
 }
 
+# Let radicale3 read a file that was uploaded in LuCI. The path comes from the
+# configuration, so leave all other files alone.
+share_upload() {
+	local file
+	file="$(readlink -f "$1")"
+
+	case "$file" in
+	/etc/luci-uploads/*)
+		chgrp radicale3 "$file"
+		chmod g+r "$file"
+		;;
+	esac
+}
+
+# Give radicale3 a new or empty data directory, but none that is in use or part
+# of the system. Working on the current directory makes sure that the checked
+# directory is the one that changes its owner.
+prepare_datadir() {
+	local var
+	var="$(readlink -f /var)"
+
+	mkdir -p "$DATADIR"
+	(
+		cd "$DATADIR" || exit
+		case "$(pwd -P)" in
+		/mnt/* | /srv/* | /tmp/run/blockd/*/* | /etc/radicale3/* | \
+			"$var"/radicale3 | "$var"/radicale3/* | \
+			"$var"/lib/radicale3 | "$var"/lib/radicale3/*)
+			[ -n "$(ls -A)" ] || chown radicale3:radicale3 .
+			;;
+		esac
+	)
+}
+
 build_hosts_line() {
 	local val="$1"
 	append hostlist "$val" ", "
@@ -70,20 +104,11 @@ conf_section() {
 		conf_getline "$cfg" "$cfgfile" ssl 0 1
 		if [ "$value" -eq 1 ]; then
 			conf_getline "$cfg" "$cfgfile" certificate
-			if [ "$value" != "" ]; then
-				chgrp radicale3 "$value"
-				chmod g+r "$value"
-			fi
+			share_upload "$value"
 			conf_getline "$cfg" "$cfgfile" key
-			if [ "$value" != "" ]; then
-				chgrp radicale3 "$value"
-				chmod g+r "$value"
-			fi
+			share_upload "$value"
 			conf_getline "$cfg" "$cfgfile" certificate_authority
-			if [ "$value" != "" ]; then
-				chgrp radicale3 "$value"
-				chmod g+r "$value"
-			fi
+			share_upload "$value"
 			conf_getline "$cfg" "$cfgfile" protocol
 			conf_getline "$cfg" "$cfgfile" ciphers
 		fi
@@ -212,8 +237,7 @@ prepare_config() {
 		CFG_FILE="$SYSCFG"
 
 		# Ensure data dir exists (DATADIR might have been updated by build_config)
-		mkdir -p "$DATADIR"
-		chown radicale3:radicale3 "$DATADIR"
+		prepare_datadir
 	else
 		CFG_FILE="/etc/radicale3/config"
 		# We assume user handles directory creation if using manual config,
