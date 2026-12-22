@@ -6,13 +6,14 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=amneziawg
-PKG_VERSION:=3.1.20260906
+PKG_UPSTREAM_VERSION:=3.1.20261113-02
+PKG_VERSION:=$(subst -,.,$(PKG_UPSTREAM_VERSION))
 PKG_RELEASE:=1
 
-PKG_SOURCE:=amneziawg-linux-kernel-module-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://codeload.github.com/amnezia-vpn/amneziawg-linux-kernel-module/tar.gz/refs/tags/v$(PKG_VERSION)?
-PKG_HASH:=e32fa46f1b6f9e319c5261f0b0765c3a9261e40cb7c4616fd73500da961a2932
-PKG_BUILD_DIR:=$(KERNEL_BUILD_DIR)/amneziawg-linux-kernel-module-$(PKG_VERSION)
+PKG_SOURCE:=amneziawg-linux-kernel-module-$(PKG_UPSTREAM_VERSION).tar.gz
+PKG_SOURCE_URL:=https://codeload.github.com/amnezia-vpn/amneziawg-linux-kernel-module/tar.gz/refs/tags/v$(PKG_UPSTREAM_VERSION)?
+PKG_HASH:=92cadd8fc7e885a2d34b439e3844f2394ebfc9908a42e11dd993163f3e18d405
+PKG_BUILD_DIR:=$(KERNEL_BUILD_DIR)/amneziawg-linux-kernel-module-$(PKG_UPSTREAM_VERSION)
 
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=COPYING
@@ -44,7 +45,7 @@ endef
 
 MAKE_OPTS:= \
 	M="$(PKG_BUILD_DIR)/$(MAKE_PATH)" \
-	WIREGUARD_VERSION="$(PKG_VERSION)"
+	WIREGUARD_VERSION="$(PKG_UPSTREAM_VERSION)"
 
 define Build/Compile
 	+$(KERNEL_MAKE) $(PKG_JOBS) \
