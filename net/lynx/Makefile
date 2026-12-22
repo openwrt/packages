@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lynx
 PKG_VERSION:=2.9.3
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_LICENSE:=GPL-2.0
 PKG_MAINTAINER:=Leonid Esman <leonid.esman@gmail.com>
@@ -55,7 +55,9 @@ CONFIGURE_ARGS += \
 	--disable-prettysrc \
 	--disable-scrollbar \
 	--disable-idna \
-	--without-bzlib
+	--without-brotli \
+	--without-bzlib \
+	--without-zstd
 
 CONFIGURE_VARS += \
 	ac_cv_lib_bsd_arc4random=no \
