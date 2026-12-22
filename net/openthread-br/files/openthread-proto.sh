@@ -10,6 +10,8 @@ RCP_PROG="/usr/sbin/otbr-rcp"
 [ -x "$PROG" ] || exit 0
 
 [ -n "$INCLUDE_ONLY" ] || {
+	# netifd with ucode protocol support runs openthread.uc instead.
+	[ -f /lib/netifd/proto-ucode.uc ] && [ -f /lib/netifd/proto/openthread.uc ] && exit 0
 	. /lib/functions.sh
 	. /lib/functions/network.sh
 	. ../netifd-proto.sh

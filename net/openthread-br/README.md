@@ -122,7 +122,9 @@ https://github.com/openthread/openthread/discussions/8478
 
 The package contains a minimal netifd protocol handler. This allows configuring
 the Thread network in /etc/config/network. The agent will be started by netifd,
-rather than using an init script.
+rather than using an init script. The handler is written in ucode, for netifd
+versions that run ucode protocol handlers; older ones use a shell version of it,
+which takes the same options.
 
 OpenThread does not store prefix information in non-volatile storage. As a
 result, every time the agent is restarted, a different prefix would be used.
