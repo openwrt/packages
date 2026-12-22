@@ -16,6 +16,10 @@ firmware file, you need to plug it in while pressing the reset button. However,
 after the initial flash with the ot-rcp firmware, this method stops working.
 Instead, you need to double press the reset button after plugging in the dongle.
 
+An RCP whose firmware supports it can be restarted into its bootloader with
+`ot-ctl reset bootloader`, for example to flash a radio built into the router.
+Other RCPs answer `NotCapable`.
+
 ## Packaging decisions
 
 ### Configurable package build
