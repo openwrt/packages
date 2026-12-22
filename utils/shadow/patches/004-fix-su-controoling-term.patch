@@ -13,7 +13,7 @@ Signed-off-by: Alexandru Ardelean <alex@shruggie.ro>
 ---
 --- a/src/su.c
 +++ b/src/su.c
-@@ -1165,8 +1165,12 @@ int main (int argc, char **argv)
+@@ -1162,8 +1162,12 @@ int main (int argc, char **argv)
  
  		if (fd >= 0) {
  			err = ioctl (fd, TIOCNOTTY, (char *) NULL);
