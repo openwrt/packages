@@ -298,6 +298,19 @@ config policy 'vpn'
 
 A bare name lives under `/tmp/shunt/`, which shunt creates at start; an absolute path is taken as given, for a list kept on a mounted drive. The default is tmpfs on purpose: a list of that size rewritten every day belongs in RAM, not on the flash the overlay sits on. The price is that after a reboot the file is not there until whatever produces it has run again, and that is handled, not worked around - see below.
 
+A list you maintain by hand belongs in `/etc/shunt/`, named by its absolute path, e.g. `list domain_file '/etc/shunt/streaming.txt'`. The package creates the directory, it survives a reboot and is part of the sysupgrade backup. LuCI edits the files directly in it under `Services -> shunt -> List File Editor`: every file a policy names there is offered, one that does not exist yet is created with the first save, and saving runs `shunt refresh`. Files up to 64 KB can be edited that way; files in any other place are left alone.
+
+Ready-made lists per service - Netflix, Spotify, YouTube and many more - are maintained by the community in [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community/tree/master/data), one file per service. Their syntax differs: a plain name there includes its subdomains, while shunt wants `example.com` and `*.example.com`. To take one over, download the file and use `Import...` in the List File Editor with `Convert v2fly list`, or do the same on the command line:
+
+```sh
+f=/etc/shunt/netflix.txt
+uclient-fetch -q -O - https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/netflix |
+awk '{ sub(/#.*/, "") } !NF || $1 ~ /^(regexp|keyword|include):/ { next } sub(/^full:/, "", $1) { print $1; next } { sub(/^domain:/, "", $1); print $1; print "*." $1 }' > $f.tmp &&
+[ -s $f.tmp ] && mv $f.tmp $f && shunt refresh
+```
+
+Rules without a counterpart in shunt are left out: `regexp:`, `keyword:`, and `include:`, which refers to another list - import that one into a file of its own if you need it. The import only fills the editor and keeps every line shunt can't use as a comment, nothing is written before `Save`. The lists are neither part of shunt nor checked by it, so have a look at what you import.
+
 The file holds one pattern per line in the same two shapes as `list domain` - `example.com` or `*.example.com` - with `#` starting a comment and blank lines ignored. It is read at start, validated by the same rules, and its patterns join the policy's own; `domain` and `domain_file` are additive, and a file may be named by more than one policy. A file that is not there, is unreadable or holds no usable pattern is reported as an issue against the policy and contributes nothing; the policy itself is still rendered, so with `domain_file` as its only domain selector its learned sets simply stay empty until the file arrives. Bad lines are counted and the first one is named, rather than logging every one of them.
 
 Two things distinguish a file entry from a `list domain` one, both deliberate:
@@ -328,6 +341,15 @@ config policy 'streaming'
 The file holds one IPv4 or IPv6 address or prefix per line, both families mixed as they come, with `#` starting a comment and blank lines ignored. Name, location, size limit, issues and `shunt refresh` work exactly as for a [domain file](#domain-lists-from-a-file), and `dst` and `dst_file` are additive. Every entry is checked by the rules a `list dst` entry is checked by, so a bad line costs that line and never the ruleset.
 
 Overlapping prefixes are fine: the sets are created with `auto-merge`, so `10.0.0.0/8` next to `10.1.0.0/16` is folded into one instead of failing the whole batch. The policy gets its static sets for both families even while the file is missing, so a later file may bring either family. `shunt refresh` flushes and refills those sets in one nftables transaction - the set is never seen half-filled - and leaves everything else in place.
+
+Ready-made address lists are in [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip/tree/release/text), rebuilt every week: services such as Telegram, Facebook or Netflix, and one file per country. They need no conversion. Small ones go through `Import...` in the List File Editor; those above 64 KB belong in `/tmp/shunt/` and are fetched by cron:
+
+```sh
+f=/tmp/shunt/google.txt
+uclient-fetch -q -O $f.tmp https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/google.txt && mv $f.tmp $f && shunt refresh
+```
+
+They suit a service with a network of its own, above all one whose apps connect to fixed addresses without DNS, like Telegram. Cloudflare, CloudFront, Fastly and Google host countless other services on the same addresses, and a policy with one of these lists takes all of them along - for a service behind a CDN a domain list is the better choice.
 
 A list of 100k prefixes takes about two seconds to read and roughly 40 MB of memory on an x86 test box, and nftables about two seconds to load it, at start and on every refresh; expect several times that on a router.
 

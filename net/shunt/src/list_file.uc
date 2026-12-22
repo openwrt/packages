@@ -34,12 +34,14 @@ export const LIM = {
 export const DIR = '/tmp/shunt';
 
 // One line, checked by the rules of the list it belongs to: `{ key }` for
-// a usable entry in its canonical form, `{ error }` otherwise.
+// a usable entry in its canonical form, `{ error }` otherwise. The error
+// never quotes the line: it goes to the log and to LuCI, and the daemon
+// reads as root whatever path a policy names - /etc/shadow included.
 const KINDS = {
 	domain: function(line) {
 		let r = pattern(line);
 
-		return r.error ? r : { key: (r.wild ? '*.' : '') + r.pat };
+		return r.error ? { error: 'not a domain pattern' } : { key: (r.wild ? '*.' : '') + r.pat };
 	},
 
 	// The family check nft.uc applies to a typed `list dst`, so a file
@@ -79,6 +81,11 @@ export function read(path) {
 	if (st.size > LIM.size)
 		return { error: sprintf('too large (%d bytes, limit %d)', st.size, LIM.size) };
 
+	// Nothing to read, and not opened: files in /proc are regular ones of
+	// size 0 too, and a read of /proc/kmsg would never return.
+	if (!st.size)
+		return { text: '' };
+
 	let text = readfile(path);
 
 	if (text == null)
@@ -106,7 +113,9 @@ export function parse(text, kind) {
 		if (!length(line))
 			continue;
 
-		let r = check(line);
+		// match() sees a string up to its first NUL only, so what follows
+		// one would pass unchecked.
+		let r = (index(line, '\x00') >= 0) ? { error: 'NUL byte' } : check(line);
 
 		if (r.error) {
 			rejected++;

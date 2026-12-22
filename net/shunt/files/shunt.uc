@@ -1121,9 +1121,11 @@ function run() {
 			}
 		}
 
+		// LuCI calls refresh directly, and uhttpd adds the session id to
+		// every call: an argument that is not declared fails the call.
 		let obj = c.publish('shunt', {
 			status: { call: () => status_reply() },
-			refresh: { call: () => refresh_reply() }
+			refresh: { args: { ubus_rpc_session: '' }, call: () => refresh_reply() }
 		});
 
 		if (!obj)

@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=shunt
-PKG_VERSION:=0.6.0
+PKG_VERSION:=0.6.1
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=
@@ -35,6 +35,7 @@ endef
 
 define Package/shunt/conffiles
 /etc/config/shunt
+/etc/shunt/
 endef
 
 define Build/Prepare
@@ -58,6 +59,8 @@ define Package/shunt/install
 
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/shunt.config $(1)/etc/config/shunt
+
+	$(INSTALL_DIR) $(1)/etc/shunt
 
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/ucode
 	$(INSTALL_DATA) ./files/shunt.rpcd $(1)/usr/share/rpcd/ucode/shunt
