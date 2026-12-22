@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libnpupnp
-PKG_VERSION:=6.3.0
+PKG_VERSION:=6.3.3
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.lesbonscomptes.com/upmpdcli/downloads
-PKG_HASH:=082d999178291ed45ae24c3fd9e781120d3ec94d61d11121e5bac90c69365cda
+PKG_HASH:=4cbe4fcb1c4e44c3d1124ed75ec0c201adb4c332fd79a969f2eef94c109bfa8e
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=LGPL-2.1-or-later
