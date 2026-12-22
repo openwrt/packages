@@ -1,0 +1,59 @@
+From a8c1e3dbe3a03484f4326462f20fce363b878eea Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Tue, 22 Dec 2026 23:00:00 +0100
+Subject: [PATCH] Do not use distutils
+
+Python 3.12 removed distutils, so bcg does not start there. It is only
+used to find out whether pyserial is older than 3.4. Require that
+version and drop the check.
+
+Upstream-Status: Inappropriate [upstream uses looseversion, which is not packaged]
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+---
+--- a/bcg/__init__.py
++++ b/bcg/__init__.py
+@@ -4,7 +4,6 @@ import sys
+ import os
+ import click
+ import click_log
+-from distutils.version import LooseVersion
+ import logging
+ from bcg.gateway import Gateway
+ from bcg.utils import *
+--- a/bcg/utils.py
++++ b/bcg/utils.py
+@@ -2,12 +2,8 @@
+ # -*- coding: utf-8 -*-
+ import os
+ import sys
+-import serial
+ import click
+ import platform
+-from distutils.version import LooseVersion
+-
+-pyserial_34 = LooseVersion(serial.VERSION) >= LooseVersion("3.4.0")
+ 
+ 
+ def get_devices(include_links=False):
+@@ -16,9 +12,6 @@ def get_devices(include_links=False):
+     elif os.name == 'posix':
+         from serial.tools.list_ports_posix import comports
+ 
+-    if pyserial_34:
+-        ports = comports(include_links=include_links)
+-    else:
+-        ports = comports()
++    ports = comports(include_links=include_links)
+ 
+     return sorted(ports)
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,7 +1,7 @@
+ Click>=6.0
+ click-log>=0.2.1
+ paho-mqtt>=1.0     # deb:python3-paho-mqtt>=1.0
+-pyserial>=3.0      # deb:python3-serial>=3.0
++pyserial>=3.4      # deb:python3-serial>=3.4
+ PyYAML>=3.11       # deb:python3-yaml>=3.11
+ schema>=0.6
+ appdirs>=1.0
