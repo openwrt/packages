@@ -8,9 +8,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bogofilter
-PKG_VERSION:=1.3.0_rc1
+PKG_VERSION:=1.3.0_rc2
 # Drop and replace all uses below with PKG_VERSION upon final 1.3.0 release:
-PKG_VERSION2:=1.3.0.rc1
+PKG_VERSION2:=1.3.0.rc2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-2.0-or-later
@@ -19,7 +19,7 @@ PKG_CPE_ID:=cpe:/a:bogofilter_project:bogofilter
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_NAME)-$(PKG_VERSION2).tar.bz2
 PKG_SOURCE_URL:=https://gitlab.com/bogofilter/bogofilter/-/archive/$(PKG_NAME)-$(PKG_VERSION2)
-PKG_HASH:=8d01dccaa7cac73ae88cc9d00ec28e5885589bd4413306c5671e9088d81bc9c8
+PKG_HASH:=d16cd0471e8a7ba4eed33348ce1e41900c4cfb6a8f82148b7fb6dd6c0944c309
 # Source tarball named as indicated (double PKG_NAME), and directory therein
 # follows the same name. Set PKG_BUILD_DIR here and MAKE_PATH,
 # PKG_AUTOMAKE_PATHS, and PKG_BUILD_DIR below.
