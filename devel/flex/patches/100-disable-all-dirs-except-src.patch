@@ -1,7 +1,7 @@
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -42,12 +42,7 @@ EXTRA_DIST = \
- 	autogen.sh
+@@ -50,12 +50,7 @@ dist_noinst_SCRIPTS = \
+ 	po/update_linguas.sh
  
  SUBDIRS = \
 -	src \
@@ -12,5 +12,5 @@
 -	tools
 +	src
  
- # Create the ChangeLog, but only if we're inside a git working directory
- 
+ # Convenience targets to build libfl only
+ # These are actually wrappers around automake- and libtool-generated targets
