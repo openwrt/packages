@@ -26,9 +26,7 @@ include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/nls.mk
 include $(INCLUDE_DIR)/meson.mk
 
-PKG_CONFIG_DEPENDS:= \
-	CONFIG_PACKAGE_gst1-mod-lame \
-	CONFIG_PACKAGE_gst1-mod-mpg123
+PKG_CONFIG_DEPENDS += MESON_ARGS
 
 GST_GOOD_MODULES:=
 
