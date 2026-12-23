@@ -12,6 +12,7 @@ RTCDEVICE=/dev/rtc0
 handle_source() {
 	local cfg=$1 sourcetype=$2 disabled hostname minpoll maxpoll iburst nts
 	local prefer xleave maxdelay mindelay maxsamples minsamples port ntsport maxsources
+	local filter offset
 
 	config_get_bool disabled "$cfg" disabled 0
 	[ "$disabled" = "1" ] && return
@@ -31,6 +32,9 @@ handle_source() {
 	config_get port "$cfg" port
 	config_get ntsport "$cfg" ntsport
 	config_get maxsources "$cfg" maxsources
+	config_get filter "$cfg" filter
+	config_get offset "$cfg" offset
+	
 	echo $(
 		echo $sourcetype $hostname
 		[ -n "$minpoll" ] && echo minpoll $minpoll
@@ -46,6 +50,8 @@ handle_source() {
 		[ -n "$port" ] && [ "$nts" = "0" ] && echo port $port
 		[ -n "$ntsport" ] && [ "$nts" = "1" ] && echo ntsport $ntsport
 		[ -n "$maxsources" ] && [ "$cfg" = "pool" ] && echo maxsources $maxsources
+		[ -n "$filter" ] && echo filter "$filter"
+		[ -n "$offset" ] && echo offset "$offset"
 	)
 }
 
