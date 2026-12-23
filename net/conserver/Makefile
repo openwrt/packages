@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=conserver
-PKG_VERSION:=8.4.0
+PKG_VERSION:=8.4.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/conserver/conserver/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=99a59c56fa2ebd1e088540cb6c69432450fffba45d1aa3781f2e7de9a643c404
+PKG_HASH:=beb88d9e164341f8b292ba35684d66d87b987b30008c41930499e82fe229eb35
 
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
@@ -76,6 +76,7 @@ endef
 Package/conserver-ipmi/conffiles=$(Package/conserver/conffiles)
 
 CONFIGURE_ARGS += \
+	--without-stripping \
 	--with-openssl \
 	$(if $(CONFIG_IPV6),--with-ipv6) \
 	--sysconfdir=/etc/conserver \
