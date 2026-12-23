@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=uapi
-PKG_VERSION:=4.1.1
+PKG_VERSION:=4.1.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/openwrt-iac/uapi/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=d2eca512fcfcbe41e73493dc1cb291af016a22611e0ac1dc0f17113e8985f82f
+PKG_HASH:=8b6cf6d0f4524ba0abcfcad06e144e97bd370dbb8f14ccaa7690405b26afdc30
 
 PKG_MAINTAINER:=Guy Godfroy <guy.godfroy@gugod.fr>
 PKG_LICENSE:=MIT
