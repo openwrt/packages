@@ -13,6 +13,7 @@ start_service() {
   local state_file
   local port
   local std_err std_out
+  local fw_mode
 
   config_load tailscale
   config_get_bool std_out "settings" log_stdout 1
