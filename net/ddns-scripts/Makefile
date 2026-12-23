@@ -25,7 +25,8 @@ endef
 define Package/ddns-scripts
   $(call Package/ddns-scripts/Default)
   TITLE:=Dynamic DNS Client scripts (with IPv6 support)
-  DEPENDS:=+ddns-scripts-services +resolveip +ip +@BUSYBOX_CONFIG_ASH_BASH_COMPAT
+  DEPENDS:=+ddns-scripts-services +resolveip +ip +@BUSYBOX_CONFIG_ASH_BASH_COMPAT \
+	+@BUSYBOX_CONFIG_FEATURE_NSLOOKUP_BIG
 endef
 
 define Package/ddns-scripts/description
