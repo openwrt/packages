@@ -8,8 +8,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=krb5
-PKG_VERSION:=1.22.3
-PKG_RELEASE:=2
+PKG_VERSION:=1.22.5
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=W. Michael Petullo <mike@flyn.org>
 
@@ -19,7 +19,7 @@ PKG_CPE_ID:=cpe:/a:mit:kerberos_5
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://web.mit.edu/kerberos/dist/krb5/1.22
-PKG_HASH:=fe90af8441ad9fa9b064b8e53077cefb782a96f8a68276b031dc54af1789ff0b
+PKG_HASH:=b46a99a5e56ea8f027e9315dd0a149f37b72257d56c61d415d6293d43674f43d
 
 PKG_BUILD_PARALLEL:=1
 PKG_INSTALL:=1
