@@ -45,9 +45,13 @@
 # Unbound runtime testing
 # =======================================
 #
-# Testing was performed by LLM using Unbound 1.26.3 on Debian x86-64,
-# with isolated resolver instances, controlled upstream responses
-# and a locally signed DNSSEC hierarchy.
+# Testing was performed by LLM using Unbound 1.26.2 and 1.26.3
+# on Debian x86-64, OpenWrt x86-64 QEMU and physical OpenWrt
+# 25.12.6 (custom leasetrigger) hardware.
+#
+# Testing included isolated resolver instances, controlled upstream
+# responses, a locally signed DNSSEC hierarchy, simulated DHCP
+# leases, live DHCPv4 lease events and procd service management.
 #
 # The purpose of these tests was to establish how Unbound handles
 # locally managed DNS records, authoritative zones, CNAME resolution,
@@ -131,6 +135,92 @@
 # - An empty owner inherits the preceding record owner.
 # - A literal dot does not correctly establish a root policy.
 # - @ correctly represents the root RPZ owner.
+#
+# Local zone policies
+# -------------------
+# - Authoritative zones and local zones can coexist at the same
+#   domain and maintain independent longest-suffix hierarchies.
+# - Local zone policies are evaluated before upstream authoritative
+#   resolution and can shadow authoritative content.
+# - The ipset policy is accepted by the parser but prevents startup
+#   when Unbound is built without the required support.
+# - Redirect and inform_redirect permit local-data only at the
+#   policy apex. Descendant local-data can prevent startup.
+# - Authoritative records below redirect policies remain valid.
+# - Native redirect apex CNAMEs resolve complete chains.
+# - Authoritative CNAME resolution can bypass local policies
+#   applicable to the target.
+#
+# Authoritative zone fragments
+# ----------------------------
+# - Authoritative zone files support relative $INCLUDE directives
+#   and independently maintained record fragments.
+# - Empty include files are supported.
+# - auth_zone_reload rereads included files without requiring an
+#   SOA serial increment.
+# - Static records remain intact when included records change.
+# - Removing explicit records restores applicable wildcard answers.
+# - Missing or malformed include files can produce SERVFAIL.
+# - Failed reloads do not necessarily preserve the previous zone.
+# - Reload failures in one zone do not invalidate unrelated zones.
+#
+# Record conflicts
+# ----------------
+# - Identical records with different TTLs can be deduplicated.
+# - Unbound accepts mixed-TTL RRsets without consistently normalizing
+#   their TTLs.
+# - Authoritative CNAMEs can coexist with conflicting address records
+#   without producing a configuration or reload error.
+# - Such conflicts produce inconsistent answers depending on query
+#   type and cache state.
+# - Successful configuration validation and zone loading do not
+#   guarantee valid DNS content.
+#
+# Runtime cache invalidation
+# --------------------------
+# - auth_zone_reload does not invalidate all cached responses.
+# - Targeted record invalidation is insufficient when changes affect
+#   wildcards, empty non-terminals or negative responses.
+# - Removing records can affect cached responses of unrelated types
+#   at the same owner.
+# - Cross-zone CNAME dependencies can retain stale answers after
+#   targeted invalidation.
+# - Reload followed by flush_zone restored correct answers in all
+#   tested authoritative update scenarios.
+#
+# Runtime failure recovery
+# ------------------------
+# - Atomic fragment replacement preserves file integrity but does
+#   not guarantee successful runtime zone loading.
+# - Restoring a previous fragment requires another zone reload
+#   and cache flush to restore resolver state.
+# - Cached answers can temporarily conceal failed zone reloads.
+# - Failed cache invalidation after a successful reload can produce
+#   mixed old and new responses.
+# - Retrying cache invalidation restores consistent responses.
+# - unbound-checkconf can report zone parsing and missing include
+#   errors while still returning exit status zero.
+#
+# Remote control operations
+# -------------------------
+# - local_datas_remove supports removal of individual complete
+#   resource records without removing unrelated records at the
+#   same owner.
+# - Identical local-data records do not maintain independent
+#   ownership or reference counts.
+# - local_datas can partially apply a batch despite returning
+#   a failure status.
+# - list_local_data exposes active local records but does not
+#   expose authoritative zone content or record ownership.
+#
+# DNS64 and RPZ interaction
+# ------------------------
+# - Combining respip, DNS64 and dns64-ignore-aaaa: "." can produce
+#   duplicate CNAME records in AAAA responses.
+# - Both explicit and wildcard CNAMEs are affected.
+# - Duplicate CNAME references are present in the message cache.
+# - Queries with the CD flag avoid the observed duplication.
+# - The issue was reproduced with Unbound 1.26.2 and 1.26.3.
 
 
 ###
@@ -1179,7 +1269,7 @@ unbound_dns_generate_zones() {
     local dir="$1"
 
     while IFS="$UB_DNS_SEP" read -r section name ttl kind policy; do
-        printf '%s %s%s\n' "$name" "$kind" "${policy:+ $policy}" >&3 || return 1
+        printf '%s %s %s%s\n' "$name" "$kind" "$section" "${policy:+ $policy}" >&3 || return 1
 
         if [ "$kind" = local_zone ]; then
             printf '    local-zone: %s %s\n' "$name" "$policy" >&4 || return 1
@@ -1189,6 +1279,10 @@ unbound_dns_generate_zones() {
         file="dns_auth__${section}.zone"
 
         unbound_dns_generate_zonefile "$dir/generated/$file" "$name" "$ttl" || return 1
+
+        if [ "$UB_D_DHCP_LINK" = odhcpd ]; then
+            printf '$INCLUDE dhcp_auth__%s.zone\n' "$section" >> "$dir/generated/$file" || return 1
+        fi
 
         printf '%s\n' \
             'auth-zone:' \
@@ -1267,11 +1361,9 @@ unbound_dns_generate_records() {
         esac
 
         # Supplementary RPZ rows repeat the primary record.
-        case "$destination:$rrtype" in
-            local:A|local:AAAA|local:PTR|zone:A|zone:AAAA|zone:PTR)
-                printf '%s IN %s %s\n' "$name" "$rrtype" "$value" >&3 || return 1
-            ;;
-        esac
+        if [ "$destination" != rpz ] || [ "$rrtype" = CNAME ]; then
+            printf '%s %s IN %s %s\n' "$name" "$ttl" "$rrtype" "$value" >&3 || return 1
+        fi
 
         case "$destination" in
             zone)
