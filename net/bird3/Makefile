@@ -3,12 +3,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bird3
-PKG_VERSION:=3.4.0
+PKG_VERSION:=3.4.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=bird-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://bird.nic.cz/download/
-PKG_HASH:=ee8900c98de7b4da0f2b5480eb66adc3aca6961baeba4ac949481ccac3ed365f
+PKG_HASH:=7f56164eead51c2d16aea85cef784376e13fb58afd167587027e91e401b38209
 
 PKG_MAINTAINER:=Toke Høiland-Jørgensen <toke@toke.dk>, Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=GPL-2.0-or-later
