@@ -283,45 +283,115 @@ function nft_set_names() {
 	return names;
 }
 
-// What a report says about one set, from the set as nft lists it: how much
-// it holds in all, how much of that the search matches, and of the matches
-// the entries with the most traffic.
-function set_report(set, search) {
-	let hot = [], cold = [], total = 0;
+// Lists sets and calls cb(name) for every set and cb(name, element) for every
+// element. Parsed as a whole, the JSON of a hundred thousand elements takes
+// hundreds of megabytes. So the text is split where an element starts, and
+// every element is parsed on its own. It is always an object, because every
+// set has a counter. nft does not use the compact format of jansson, so there
+// is always one space after a colon and after a comma.
+const CHUNK = 65536;
+const RE_SET_HEAD = /\{"set": \{"family": "[a-z]+", "name": "([^"]+)"/g;
 
-	for (let e in (set?.elem ?? [])) {
-		let v = e?.elem ?? e;
-		let val = v?.val ?? v;
-		// nft merges adjacent prefixes of an interval set, and what is no
-		// longer one prefix comes back as a range.
-		let addr = (type(val) != 'object') ? val
-			: val.prefix ? sprintf('%s/%d', val.prefix.addr, val.prefix.len)
-			: (type(val.range) == 'array') ? join('-', val.range)
-			: null;
+function nft_elements(args, cb) {
+	let fh = popen([ 'nft', '-j', 'list', ...args ], 'r');
 
-		total++;
+	if (!fh)
+		return;
 
-		if (search != null && index(lc(`${addr}`), search) != 0)
-			continue;
+	let buf = '', name = null, sets = false, found = false;
 
-		push(v?.counter?.packets ? hot : cold, {
-			addr,
-			expires: v?.expires,
-			packets: v?.counter?.packets,
-			bytes: v?.counter?.bytes
-		});
+	function part(s) {
+		if (name != null) {
+			// The next element follows, or the end of the list
+			let end = index(s, '}]');
+
+			cb(name, json(substr(s, 0, (end < 0) ? length(s) - 3 : end)));
+
+			if (end < 0)
+				return;
+
+			s = substr(s, end);
+		}
+
+		for (let m in (match(s, RE_SET_HEAD) ?? [])) {
+			cb(name = m[1]);
+			found = true;
+		}
+
+		// A rule for tcp and udp has a "set" too, but as an array
+		if (match(s, /"set": *\{/))
+			sets = true;
+
+		if (substr(s, -9) != '"elem": [')
+			name = null;
 	}
 
-	let matched = length(hot) + length(cold);
+	for (let s = fh.read(CHUNK); length(s); s = fh.read(CHUNK)) {
+		let parts = split(buf + s, '{"elem": ');
 
-	// Only the entries that saw traffic are worth ordering, and in a set
-	// too large to show they are the few among the many.
-	if (matched > REPORT_MAX && length(hot) > 1)
-		sort(hot, (a, b) => b.packets - a.packets);
+		buf = pop(parts);
 
-	let elems = slice([ ...hot, ...slice(cold, 0, REPORT_MAX) ], 0, REPORT_MAX);
+		for (let p in parts)
+			part(p);
+	}
 
-	return { elems, total, matched };
+	part(buf);
+	fh.close();
+
+	// An error is better than an empty report
+	if (sets && !found)
+		die('cannot read the output of nft');
+}
+
+// Collects what a report says about one set: how much it holds in all, how
+// much of that the search matches, and of the matches the entries with the
+// most traffic.
+function set_report(search) {
+	let hot = [], cold = [], total = 0, matched = 0;
+	let by_packets = (a, b) => b.packets - a.packets;
+
+	return {
+		add: function(v) {
+			// nft merges adjacent prefixes of an interval set, and what is no
+			// longer one prefix comes back as a range.
+			let val = v.val;
+			let addr = (type(val) != 'object') ? val
+				: val.prefix ? sprintf('%s/%d', val.prefix.addr, val.prefix.len)
+				: (type(val.range) == 'array') ? join('-', val.range)
+				: null;
+
+			total++;
+
+			if (search != null && index(lc(`${addr}`), search) != 0)
+				return;
+
+			matched++;
+
+			let packets = v.counter?.packets;
+
+			if (!packets && length(cold) >= REPORT_MAX)
+				return;
+
+			push(packets ? hot : cold, {
+				addr,
+				expires: v.expires,
+				packets,
+				bytes: v.counter?.bytes
+			});
+
+			if (length(hot) >= 4 * REPORT_MAX)
+				hot = slice(sort(hot, by_packets), 0, REPORT_MAX);
+		},
+
+		get: function() {
+			// Only the entries that saw traffic are worth ordering, and in a
+			// set too large to show they are the few among the many.
+			if (matched > REPORT_MAX && length(hot) > 1)
+				sort(hot, by_packets);
+
+			return { elems: slice([ ...hot, ...cold ], 0, REPORT_MAX), total, matched };
+		}
+	};
 }
 
 function kernel_rules(marks) {
@@ -494,37 +564,34 @@ return {
 				search = (type(search) == 'string' && length(trim(search)))
 					? lc(substr(trim(search), 0, 64)) : null;
 
-				let sets = {}, info = {};
+				let sets = {}, info = {}, reports = {};
 
-				function report(set) {
-					let r = set_report(set, search);
+				function add(name, elem) {
+					reports[name] ??= set_report(search);
 
-					sets[set.name] = r.elems;
-					info[set.name] = { total: r.total, matched: r.matched };
+					if (elem)
+						reports[name].add(elem);
 				}
 
 				// Every policy: the whole table in one listing. One policy:
 				// its sets one by one, so that it does not pay for the sets
 				// of all the others.
-				if (!length(want ?? '')) {
-					for (let item in (nft_json([ 'list', 'table',
-							TABLE_FAMILY, TABLE_NAME ]) ?? []))
-						if (type(item?.set?.name) == 'string')
-							report(item.set);
-				}
+				if (!length(want ?? ''))
+					nft_elements([ 'table', TABLE_FAMILY, TABLE_NAME ], add);
 				else
 					for (let name in (nft_set_names() ?? [])) {
 						// m_ and i_ carry no family digit, every other kind does.
 						let at = (index('mi', substr(name, 0, 1)) >= 0) ? 2 : 3;
 
-						if (substr(name, at) != want)
-							continue;
-
-						for (let item in (nft_json([ 'list', 'set',
-								TABLE_FAMILY, TABLE_NAME, name ]) ?? []))
-							if (item?.set?.name == name)
-								report(item.set);
+						if (substr(name, at) == want)
+							nft_elements([ 'set', TABLE_FAMILY, TABLE_NAME, name ], add);
 					}
+
+				for (let name, r in reports) {
+					r = r.get();
+					sets[name] = r.elems;
+					info[name] = { total: r.total, matched: r.matched };
+				}
 
 				// What a learned set holds at most, so that the report can
 				// tell a full set from a large one.
