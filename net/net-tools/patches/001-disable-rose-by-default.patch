@@ -1,0 +1,33 @@
+From 4f5bfb239d0e99edea745013e315abe990963481 Mon Sep 17 00:00:00 2001
+From: Bernd <bernd@eckenfels.net>
+Date: Mon, 22 Jun 2026 09:54:29 +0200
+Subject: [PATCH] Update config.in: disable AF and HW ROSE by default
+
+This is no longer part of the kernel 7.1 source tree.
+
+Fixes: #69
+[John Audia: drop the version date hunks, adjust context for 2.10]
+---
+ config.in | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+--- a/config.in
++++ b/config.in
+@@ -54,7 +54,7 @@ bool 'Novell IPX/SPX protocol family' HA
+ bool 'Appletalk DDP protocol family' HAVE_AFATALK y
+ bool 'AX25 (packet radio) protocol family' HAVE_AFAX25 y
+ bool 'NET/ROM (packet radio) protocol family' HAVE_AFNETROM y
+-bool 'Rose (packet radio) protocol family' HAVE_AFROSE y
++bool 'Rose (packet radio) protocol family' HAVE_AFROSE n
+ bool 'X.25 (CCITT) protocol family' HAVE_AFX25 y
+ bool 'Econet protocol family' HAVE_AFECONET n
+ bool 'DECnet protocol family' HAVE_AFDECnet n
+@@ -72,7 +72,7 @@ bool 'IPIP Tunnel support' HAVE_HWTUNNEL
+ bool 'STRIP (Metricom radio) support' HAVE_HWSTRIP n
+ bool 'Token ring (generic) support' HAVE_HWTR n
+ bool 'AX25 (packet radio) support' HAVE_HWAX25 y
+-bool 'Rose (packet radio) support' HAVE_HWROSE y
++bool 'Rose (packet radio) support' HAVE_HWROSE n
+ bool 'NET/ROM (packet radio) support' HAVE_HWNETROM y
+ bool 'X.25 (generic) support' HAVE_HWX25 y
+ bool 'DLCI/FRAD (frame relay) support' HAVE_HWFR y
