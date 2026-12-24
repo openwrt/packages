@@ -13,7 +13,7 @@
  esac
  
  case "$SYSTEM.$RELEASE" in
-+   OpenWRT*)    SYSTYPE=LINUX$RELEASE_MAJOR
++   OpenWRT*)    SYSTYPE=LINUX6
 +		SYSLIBS="$SYSLIBS -ldl"
 +		: ${SHLIB_SUFFIX=.so}
 +		: ${SHLIB_CFLAGS=-fPIC}
