@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=netatalk
 PKG_VERSION:=4.6.1
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=@SF/netatalk
@@ -46,7 +46,7 @@ define Package/netatalk
   TITLE+= with AppleTalk support
   VARIANT:=appletalk
   CONFLICTS:=netatalk-small netatalk-full
-  DEPENDS+=+kmod-appletalk
+  DEPENDS+=+LINUX_6_18:kmod-appletalk
 endef
 
 define Package/netatalk-full
@@ -82,7 +82,8 @@ endef
 
 define Package/netatalk/description
   $(call Package/netatalk/description/default)
-  This package includes the AFPD service and AppleTalk binaries.
+  This package includes the AFPD service and, on Linux 6.18,
+  AppleTalk binaries.
 endef
 
 define Package/netatalk-full/description
@@ -127,7 +128,7 @@ endif
 ifeq ($(BUILD_VARIANT),appletalk)
 MESON_ARGS += \
 	-Dwith-cnid-backends=dbd \
-	-Dwith-appletalk=true \
+	-Dwith-appletalk=$(if $(CONFIG_LINUX_6_18),true,false) \
 	-Dwith-zeroconf=false \
 	-Dwith-acls=false \
 	-Dwith-ldap=false \
@@ -207,6 +208,7 @@ define Package/netatalk-small/install
 	$(INSTALL_CONF) ./files/afpd.conf $(1)/etc/config/afpd
 endef
 
+ifdef CONFIG_LINUX_6_18
 define Package/netatalk/install
 	$(call Package/netatalk-small/install,$(1))
 	$(INSTALL_DATA) $(PKG_INSTALL_DIR)/etc/atalkd.conf $(1)/etc/
@@ -223,6 +225,9 @@ define Package/netatalk/install
 	$(INSTALL_CONF) ./files/a2boot.conf $(1)/etc/config/a2boot
 	$(INSTALL_CONF) ./files/papd.conf $(1)/etc/config/papd
 endef
+else
+Package/netatalk/install = $(Package/netatalk-small/install)
+endif
 
 define Package/netatalk-full/install
 	$(call Package/netatalk-small/install,$(1))
