@@ -121,7 +121,7 @@ conf_section() {
 		conf_getline "$cfg" "$cfgfile" "type" htpasswd
 		if [ "$value" = "htpasswd" ]; then
 			conf_getline "$cfg" "$cfgfile" htpasswd_filename "$USRCFG"
-			conf_getline "$cfg" "$cfgfile" htpasswd_encryption plain
+			conf_getline "$cfg" "$cfgfile" htpasswd_encryption sha512
 		fi
 
 		conf_getline "$cfg" "$cfgfile" realm
@@ -175,7 +175,7 @@ add_missing_sections() {
 			auth)
 				echo "type = htpasswd" >>"$cfgfile"
 				echo "htpasswd_filename = $USRCFG" >>"$cfgfile"
-				echo "htpasswd_encryption = plain" >>"$cfgfile"
+				echo "htpasswd_encryption = sha512" >>"$cfgfile"
 				;;
 			storage)
 				echo "filesystem_folder = $DATADIR" >>"$cfgfile"
