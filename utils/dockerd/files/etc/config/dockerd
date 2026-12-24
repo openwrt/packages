@@ -42,4 +42,3 @@ config proxies 'proxies'
 config firewall 'firewall'
 	option device 'docker0'
 	list blocked_interfaces 'wan'
-#	option extra_iptables_args '--match conntrack ! --ctstate RELATED,ESTABLISHED' # allow outbound connections
