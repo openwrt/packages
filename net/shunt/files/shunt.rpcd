@@ -343,12 +343,41 @@ function nft_elements(args, cb) {
 		die('cannot read the output of nft');
 }
 
+// Whether a prefix or a range covers an address. Addresses are arrays of
+// bytes here, so this is the same for both families.
+function covers(val, ip) {
+	let from = iptoarr(val.prefix?.addr ?? val.range?.[0] ?? '');
+
+	if (length(from) != length(ip))
+		return false;
+
+	if (val.prefix) {
+		for (let i = 0, bits = val.prefix.len; bits > 0; i++, bits -= 8)
+			if ((from[i] ^ ip[i]) >> max(8 - bits, 0))
+				return false;
+
+		return true;
+	}
+
+	let cmp = function(a, b) {
+		for (let i, n in a)
+			if (n != b[i])
+				return n - b[i];
+
+		return 0;
+	};
+
+	return cmp(from, ip) <= 0 && cmp(ip, iptoarr(val.range[1])) <= 0;
+}
+
 // Collects what a report says about one set: how much it holds in all, how
 // much of that the search matches, and of the matches the entries with the
 // most traffic.
 function set_report(search) {
 	let hot = [], cold = [], total = 0, matched = 0;
 	let by_packets = (a, b) => b.packets - a.packets;
+	// A whole address also finds the prefix that it belongs to.
+	let ip = (search != null) ? iptoarr(search) : null;
 
 	return {
 		add: function(v) {
@@ -362,7 +391,8 @@ function set_report(search) {
 
 			total++;
 
-			if (search != null && index(lc(`${addr}`), search) != 0)
+			if (search != null && index(lc(`${addr}`), search) != 0 &&
+			    !(ip && type(val) == 'object' && covers(val, ip)))
 				return;
 
 			matched++;
