@@ -131,6 +131,7 @@ conf_section() {
 		conf_getline "$cfg" "$cfgfile" "type"
 		if [ "$value" = "from_file" ]; then
 			conf_getline "$cfg" "$cfgfile" "file"
+			share_upload "$value"
 		fi
 		;;
 	storage)
