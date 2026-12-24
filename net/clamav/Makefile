@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=clamav
 PKG_VERSION:=1.4.3
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.clamav.net/downloads/production/
@@ -77,6 +77,12 @@ CMAKE_OPTIONS += \
 	-Dcargo_EXECUTABLE=$(CARGO) \
 	-Drustc_EXECUTABLE=$(RUSTC) \
 	-DHAVE_SYSTEM_LFS_FTS=O$(if $(CONFIG_USE_GLIBC),N,FF)
+
+# fat LTO of the Rust code aborts LLVM on i586 (debug builds use no LTO):
+# "Do not know how to split this operator's operand!"
+ifeq ($(ARCH)$(CONFIG_DEBUG),i386)
+  CARGO_PKG_CONFIG_VARS += CARGO_PROFILE_RELEASE_LTO=thin
+endif
 
 TARGET_CXXFLAGS += -fno-rtti
 TARGET_LDFLAGS += -Wl,--as-needed
