@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lttng-modules
-PKG_VERSION:=2.15.2
+PKG_VERSION:=2.15.3
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://lttng.org/files/$(PKG_NAME)/
-PKG_HASH:=a8fbe5f76a89856505a4310c549952b7a47350b1115679c59fd303ac457444a8
+PKG_HASH:=7dc7fdac82a42ce2ed78e00270b69d69e7418a620e8e30791191fe52f0fd3eda
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=LGPL-2.1 GPL-2.0 MIT
