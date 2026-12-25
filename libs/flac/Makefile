@@ -12,7 +12,8 @@ PKG_VERSION:=1.5.0
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
-PKG_SOURCE_URL:=https://downloads.xiph.org/releases/flac/
+PKG_SOURCE_URL:=https://downloads.xiph.org/releases/flac/ \
+		https://github.com/xiph/flac/releases/download/$(PKG_VERSION)/
 PKG_HASH:=f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920
 
 PKG_MAINTAINER:=Ted Hess <thess@kitschensync.net>
