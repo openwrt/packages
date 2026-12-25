@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libtorrent-rasterbar
-PKG_VERSION:=2.0.15
-PKG_RELEASE:=2
+PKG_VERSION:=2.0.16
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/arvidn/libtorrent/releases/download/v$(PKG_VERSION)/
-PKG_HASH:=5e2e79129823b7ea48721164c32b5aaf83d3fd733b5502100f6705b29f27bb02
+PKG_HASH:=8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b
 
 PKG_MAINTAINER:=David Yang <mmyangfl@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
