@@ -1,0 +1,4 @@
+[ "$ACTION" = add ] || exit 0
+[ -x /etc/init.d/lg-magic-voice ] || exit 0
+
+/etc/init.d/lg-magic-voice grant
