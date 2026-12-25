@@ -40,7 +40,7 @@ start_instance() {
 	# H) verbose parameter
 	local verbosed
 	config_get_bool verbosed "${section}" verbose 0
-	[ "${verbosed}" -ne 0 ] && append args "-v"
+	[ "${verbosed}" -ne 0 ] && append args "-v 2"
 	 # I) sslh config file (cmd line args override file settings)
 	config_get val "${section}" configfile
 	[ -n "${val}" ] && append args "-F${val}"
