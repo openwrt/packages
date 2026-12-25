@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pigz
 PKG_VERSION:=2.8
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://zlib.net/pigz
@@ -25,6 +25,10 @@ define Package/pigz
   URL:=https://zlib.net/pigz
   DEPENDS:=+zlib
 endef
+
+MAKE_FLAGS += \
+	CFLAGS="$(TARGET_CFLAGS) $(TARGET_CPPFLAGS)" \
+	LDFLAGS="$(TARGET_LDFLAGS)"
 
 define Package/pigz/install
 	$(INSTALL_DIR) $(1)/usr/bin
