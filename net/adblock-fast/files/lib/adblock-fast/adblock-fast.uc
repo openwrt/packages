@@ -2729,6 +2729,9 @@ function allow(string) {
 		output.verbose('[PROC] Creating compressed cache ');
 		if (adb_file('create_gzip')) output.ok(); else output.fail();
 	}
+	// _update_ubus_status() below sends all of status_data. With an empty status
+	// the next start would download the lists again.
+	_load_status_from_ubus();
 	output.verbose('[PROC] Committing changes to config ');
 	if (uci(pkg.name).commit(pkg.name)) {
 		let ad = uci(pkg.name).get(pkg.name, 'config', 'allowed_domain');
