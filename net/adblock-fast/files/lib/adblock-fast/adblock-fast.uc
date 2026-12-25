@@ -954,7 +954,8 @@ function parse_options(raw, schema) { // ucode-lsp disable
 			else { result[key] = replace((type(v) == 'array') ? join(' ', v) : '' + v, /,/g, ' '); }
 			break;
 		case 'domain':
-			if (v == null || v == '-') result[key] = spec[1] ?? null;
+			if (v == '-') result[key] = null;
+			else if (v == null) result[key] = spec[1] ?? null;
 			else result[key] = sanitize_domain('' + v) || spec[1] || null;
 			break;
 		case 'dir':
