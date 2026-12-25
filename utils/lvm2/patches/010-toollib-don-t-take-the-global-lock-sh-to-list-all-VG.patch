@@ -1,0 +1,62 @@
+From ed935342ec3cf3cfde39d6ad84278bc21d856c66 Mon Sep 17 00:00:00 2001
+From: David Teigland <teigland@redhat.com>
+Date: Mon, 9 Nov 2026 17:50:21 -0600
+Subject: [PATCH] toollib: don't take the global lock sh to list all VGs
+
+process_each_vg/lv/pv no longer acquire the global lock sh when
+processing all VGs on the system.  Reading global state no longer
+requires it: the global flock is only taken ex by commands that
+change global state, and the lvmlockd global lock is only acquired
+ex, through the global device protection, by commands that claim
+devices not owned by a VG.
+
+(cherry picked from commit 192637088cc7059672547de0e539c8cf4dd39dad)
+---
+ tools/toollib.c | 22 ----------------------
+ 1 file changed, 22 deletions(-)
+
+--- a/tools/toollib.c
++++ b/tools/toollib.c
+@@ -2669,14 +2669,6 @@ int process_each_vg(struct cmd_context *
+ 		process_all_vgs_on_system = 1;
+ 
+ 	/*
+-	 * Needed for a current listing of the global VG namespace.
+-	 */
+-	if (process_all_vgs_on_system && !lock_global(cmd, "sh")) {
+-		ret_max = ECMD_FAILED;
+-		goto_out;
+-	}
+-
+-	/*
+ 	 * Scan all devices to populate lvmcache with initial
+ 	 * list of PVs and VGs.
+ 	 */
+@@ -4234,14 +4226,6 @@ int process_each_lv(struct cmd_context *
+ 		process_all_vgs_on_system = 1;
+ 
+ 	/*
+-	 * Needed for a current listing of the global VG namespace.
+-	 */
+-	if (process_all_vgs_on_system && !lock_global(cmd, "sh")) {
+-		ret_max = ECMD_FAILED;
+-		goto_out;
+-	}
+-
+-	/*
+ 	 * Scan all devices to populate lvmcache with initial
+ 	 * list of PVs and VGs.
+ 	 */
+@@ -4886,12 +4870,6 @@ int process_each_pv(struct cmd_context *
+ 
+ 	process_other_devices = process_all_pvs && (cmd->cname->flags & ENABLE_ALL_DEVS) && all_is_set;
+ 
+-	/* Needed for a current listing of the global VG namespace. */
+-	if (!only_this_vgname && !lock_global(cmd, "sh")) {
+-		ret_max = ECMD_FAILED;
+-		goto_out;
+-	}
+-
+ 	if (!(read_flags & PROCESS_SKIP_SCAN)) {
+ 		if (!lvmcache_label_scan(cmd)) {
+ 			ret_max = ECMD_FAILED;

@@ -1,0 +1,64 @@
+From 64e5e878a4ad30b65acce4d8ecd5052bab653e71 Mon Sep 17 00:00:00 2001
+From: GizMoCuz <info@domoticz.com>
+Date: Mon, 30 Nov 2026 17:22:48 +0100
+Subject: [PATCH] fix: Evohome, let an entered Controller ID override a stored
+ one (#6925)
+
+When more than one controller is in RF range the controller is auto-detected as a dummy and the heating zones cannot be created, so the user has to enter the Controller ID on the hardware settings page. StartHardware read the stored controller DeviceID from the database and used that instead, ignoring the entered ID, so a stale or wrongly auto-detected value kept overriding the manual entry and the controller's zone frames were filtered out. An entered Controller ID now takes precedence over a stored or auto-detected one.
+
+(cherry picked from commit 483dfd2002b01cad9381c55570e88f5fe94dbd0a)
+---
+ hardware/EvohomeRadio.cpp | 32 +++++++++++++-------------------
+ 1 file changed, 13 insertions(+), 19 deletions(-)
+
+--- a/hardware/EvohomeRadio.cpp
++++ b/hardware/EvohomeRadio.cpp
+@@ -146,7 +146,17 @@ bool CEvohomeRadio::StartHardware()
+ 	std::vector<std::vector<std::string> > result;
+ 	result = m_sql.safe_query("SELECT Name,DeviceID,nValue FROM DeviceStatus WHERE (HardwareID==%d) AND (Unit==0) AND (Type==%d)", m_HwdID, (int)pTypeEvohome);
+ 
+-	if (!result.empty())
++	// A controller ID entered on the hardware settings page always takes precedence, so it can override a stale or
++	// wrongly auto-detected controller DeviceID stored from an earlier run (for example when more than one controller
++	// is in RF range). Without this, a stored DeviceID would be used instead and the manual entry would be ignored.
++	if (m_UControllerID)
++	{
++		SetControllerID(m_UControllerID);
++		Log(LOG_STATUS, "Controller ID specified (0x%x)", m_UControllerID);
++		if (!result.empty())
++			m_nControllerMode = (uint8_t)atoi(result[0][2].c_str());
++	}
++	else if (!result.empty())
+ 	{
+ 		std::vector<std::string> sd = result[0];
+ 		std::stringstream s_strid;
+@@ -158,27 +168,11 @@ bool CEvohomeRadio::StartHardware()
+ 			Log(LOG_STATUS, "Controller ID (0x%x)", GetControllerID());
+ 		}
+ 		else
+-		{
+-			if (m_UControllerID)  // Check whether controller ID has been entered on hardware settings page
+-			{
+-				SetControllerID(m_UControllerID);
+-				Log(LOG_STATUS, "Controller ID specified (0x%x)", m_UControllerID);
+-			}
+-			else
+-				SetControllerID(0xFFFFFF);  // Dummy value to allow detection of multiple controllers
+-		}
++			SetControllerID(0xFFFFFF);  // Dummy value to allow detection of multiple controllers
+ 		m_nControllerMode = (uint8_t)atoi(sd[2].c_str());
+ 	}
+ 	else
+-	{
+-		if (m_UControllerID)
+-		{
+-			SetControllerID(m_UControllerID);
+-			Log(LOG_STATUS, "Controller ID specified (0x%x)", m_UControllerID);
+-		}
+-		else
+-			SetControllerID(0xFFFFFF);  // Dummy valueto allow detection of multiple controllers
+-	}
++		SetControllerID(0xFFFFFF);  // Dummy value to allow detection of multiple controllers
+ 
+ 	//we'll put our custom relays in this range
+ 	result = m_sql.safe_query("SELECT  Unit,Name,DeviceID,nValue,sValue FROM DeviceStatus WHERE (HardwareID==%d) AND (Type==%d) AND (Unit>=64) AND (Unit<96)", m_HwdID, (int)pTypeEvohomeRelay);

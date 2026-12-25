@@ -1,0 +1,114 @@
+From 47dee03b0f2d56d5b624d841e338af7eb592987c Mon Sep 17 00:00:00 2001
+From: David Teigland <teigland@redhat.com>
+Date: Mon, 9 Nov 2026 17:50:24 -0600
+Subject: [PATCH] locking: take the global flock only in ex mode
+
+The global flock is local to the host.  It is now only ever taken ex,
+to serialize commands on this host that change global state (devices
+not in a VG, VG names).  Commands that only read are not blocked by
+it, and do not take it.  (With PR, commands on one host use the same
+key, so PR does not serialize them; the flock does.)  Protection
+between hosts for devices that do not belong to a VG is by PR or the
+lvmlockd global lock, taken by lock_global_devs() in a followup
+commit.
+
+The sh mode and the conversion of _lockf_global are dropped, and
+lockf_global_convert() is removed.  lock_global_convert() takes the
+flock ex itself when converting sh to ex (the sh flock is never held,
+so there is nothing to convert on the flock side.)
+
+(cherry picked from commit 2a94ee6b061da7cc9800549de1df3a5ff1d71038)
+---
+ lib/locking/locking.c | 39 +++++++++++++--------------------------
+ lib/locking/locking.h |  1 -
+ 2 files changed, 13 insertions(+), 27 deletions(-)
+
+--- a/lib/locking/locking.c
++++ b/lib/locking/locking.c
+@@ -338,18 +338,18 @@ void sync_local_dev_names(struct cmd_con
+ }
+ 
+ /*
+- * The lockf_global_ex flag is used to prevent changing
+- * an explicitly acquired ex global lock to sh in process_each.
++ * The global flock is local to the host.  It is only taken ex, to serialize
++ * commands on this host that change global state (devices not in a VG, VG
++ * names).  Commands that only read are not blocked by it, and do not take it.
++ *
++ * The lockf_global_ex flag is set while the flock is held ex.
+  */
+ 
+-static int _lockf_global(struct cmd_context *cmd, const char *mode, int convert, int nonblock)
++static int _lockf_global(struct cmd_context *cmd, const char *mode, int nonblock)
+ {
+ 	uint32_t flags = 0;
+ 	int ret;
+ 
+-	if (convert)
+-		flags |= LCK_CONVERT;
+-
+ 	if (nonblock)
+ 		flags |= LCK_NONBLOCK;
+ 
+@@ -365,14 +365,6 @@ static int _lockf_global(struct cmd_cont
+ 		if (ret)
+ 			cmd->lockf_global_ex = 1;
+ 
+-	} else if (!strcmp(mode, "sh")) {
+-		if (cmd->lockf_global_ex)
+-			return 1;
+-
+-		flags |= LCK_READ;
+-
+-		ret = lock_vol(cmd, VG_GLOBAL, flags, NULL);
+-
+ 	} else if (!strcmp(mode, "un")) {
+ 		ret = lock_vol(cmd, VG_GLOBAL, LCK_UNLOCK, NULL);
+ 		cmd->lockf_global_ex = 0;
+@@ -386,21 +378,12 @@ static int _lockf_global(struct cmd_cont
+ 
+ int lockf_global(struct cmd_context *cmd, const char *mode)
+ {
+-	return _lockf_global(cmd, mode, 0, 0);
+-}
+-
+-int lockf_global_convert(struct cmd_context *cmd, const char *mode)
+-{
+-	/* some uncommon cases like pvchange -a can call this multiple times */
+-	if (cmd->lockf_global_ex && !strcmp(mode, "ex"))
+-		return 1;
+-
+-	return _lockf_global(cmd, mode, 1, 0);
++	return _lockf_global(cmd, mode, 0);
+ }
+ 
+ int lockf_global_nonblock(struct cmd_context *cmd, const char *mode)
+ {
+-	return _lockf_global(cmd, mode, 0, 1);
++	return _lockf_global(cmd, mode, 1);
+ }
+ 
+ int lock_global(struct cmd_context *cmd, const char *mode)
+@@ -427,7 +410,11 @@ int lock_global(struct cmd_context *cmd,
+ 
+ int lock_global_convert(struct cmd_context *cmd, const char *mode)
+ {
+-	if (!lockf_global_convert(cmd, mode))
++	/* some uncommon cases like pvchange -a can call this multiple times */
++	if (cmd->lockf_global_ex && !strcmp(mode, "ex"))
++		return 1;
++
++	if (!strcmp(mode, "ex") && !lockf_global(cmd, "ex"))
+ 		return 0;
+ 
+ 	if (!lockd_global(cmd, mode))
+--- a/lib/locking/locking.h
++++ b/lib/locking/locking.h
+@@ -76,7 +76,6 @@ struct volume_group;
+ int activate_lvs(struct cmd_context *cmd, struct dm_list *lvs, unsigned exclusive);
+ 
+ int lockf_global(struct cmd_context *cmd, const char *mode);
+-int lockf_global_convert(struct cmd_context *cmd, const char *mode);
+ int lockf_global_nonblock(struct cmd_context *cmd, const char *mode);
+ int lock_global(struct cmd_context *cmd, const char *mode);
+ int lock_global_convert(struct cmd_context *cmd, const char *mode);

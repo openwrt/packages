@@ -1,0 +1,130 @@
+# The symbols do not depend on PACKAGE_libpipewire: the metadata generator
+# folds the non-selecting dependencies of the selected libraries (e.g.
+# alsa-lib -> audio-support) onto libpipewire, so that would be recursive.
+
+menu "PipeWire feature selection"
+
+config PIPEWIRE_ALSA
+	bool "ALSA backend + pipewire-alsa plugin"
+	default y
+	help
+		Native ALSA capture and playback, and the pipewire-alsa
+		plugin for ALSA applications.
+
+config PIPEWIRE_PULSE
+	bool "PulseAudio-compatible server (pipewire-pulse)"
+	default y
+	help
+		Install and run the pipewire-pulse server, so PulseAudio
+		clients work unmodified. module-protocol-pulse is always
+		built; this option controls the pipewire-pulse binary
+		and its init script.
+
+config PIPEWIRE_PULSE_TUNNEL
+	bool "PulseAudio tunnel module (connection to a remote server)"
+	default n
+	help
+		module-pulse-tunnel, which connects this PipeWire
+		instance as a client to a remote PulseAudio or
+		pipewire-pulse server. It is the only part of PipeWire
+		that links the libpulse client library.
+
+config PIPEWIRE_UDEV
+	bool "udev device enumeration"
+	default y
+	help
+		Enumerate ALSA and V4L2 devices through udev, provided
+		by libudev-zero. libudev-zero reports devices added at
+		runtime only if kernel uevents are rebroadcast to it.
+
+config PIPEWIRE_DBUS
+	bool "D-Bus support"
+	default n
+	help
+		D-Bus client support, required for Bluetooth. Needs a
+		running D-Bus daemon.
+
+config PIPEWIRE_BLUETOOTH
+	bool "Bluetooth audio (bluez5: A2DP/HSP/HFP)"
+	default n
+	select PIPEWIRE_DBUS
+	help
+		Bluetooth audio through the bluez5 SPA plugin, with the
+		SBC codec always included. Enables D-Bus support. Needs
+		bluetoothd and the D-Bus daemon running, and a session
+		manager with its Bluetooth monitor enabled.
+
+config PIPEWIRE_BLUETOOTH_AAC
+	bool "Bluetooth AAC codec"
+	depends on PIPEWIRE_BLUETOOTH
+	# no BUILD_PATENTED dependency: see the help text
+	default y
+	help
+		MPEG-2/4 AAC codec for A2DP, using fdk-aac. Without
+		BUILD_PATENTED, fdk-aac is built without SBR, USAC and
+		MPEG Surround; the AAC-LC profile used by A2DP remains.
+
+config PIPEWIRE_BLUETOOTH_LDAC
+	bool "Bluetooth LDAC codec (encoder)"
+	depends on PIPEWIRE_BLUETOOTH
+	# libldac is little-endian only. Its @!BIG_ENDIAN alone would leave
+	# this option visible and make libpipewire unselectable when enabled.
+	depends on !BIG_ENDIAN
+	# no BUILD_PATENTED dependency: Apache-2.0 (AOSP), in Debian main
+	default n
+	help
+		Sony LDAC codec for A2DP at up to 990 kbps. Encoding
+		only; there is no open-source LDAC decoder.
+
+config PIPEWIRE_BLUETOOTH_APTX
+	bool "Bluetooth aptX / aptX HD codec"
+	depends on PIPEWIRE_BLUETOOTH
+	# no BUILD_PATENTED dependency: the known aptX patents have expired
+	# or were revoked; Debian ships libfreeaptx in main
+	default n
+	help
+		Qualcomm aptX, aptX HD and aptX Low Latency codecs for
+		A2DP, using libfreeaptx.
+
+config PIPEWIRE_BLUETOOTH_OPUS
+	bool "Bluetooth Opus codec"
+	depends on PIPEWIRE_BLUETOOTH
+	default y
+	help
+		Opus codec for A2DP. This option also enables Opus
+		support in the RTP and RAOP network modules.
+
+config PIPEWIRE_RAOP
+	bool "RAOP / AirPlay sink"
+	default n
+	help
+		Sink module for streaming to AirPlay (RAOP) receivers.
+
+config PIPEWIRE_AVAHI
+	bool "Avahi / zeroconf discovery"
+	default n
+	help
+		Discovery and announcement of network audio services
+		over mDNS (zeroconf), using Avahi.
+
+config PIPEWIRE_V4L2
+	bool "Video4Linux2 capture"
+	default n
+	help
+		V4L2 SPA plugin and the pipewire-v4l2 compatibility
+		library.
+
+config PIPEWIRE_FFMPEG
+	bool "FFmpeg SPA plugin"
+	default n
+	help
+		FFmpeg based SPA plugin for additional codecs and
+		formats.
+
+config PIPEWIRE_SNDFILE
+	bool "libsndfile support (pw-cat, filter-chain file I/O)"
+	default n
+	help
+		Sound file input and output for pw-cat and
+		module-filter-chain.
+endmenu

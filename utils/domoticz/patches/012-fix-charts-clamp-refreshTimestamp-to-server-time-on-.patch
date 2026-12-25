@@ -1,0 +1,37 @@
+From e46c12e7381a87a51c3a8dfac7ec16c053ae816f Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Thu, 5 Nov 2026 22:48:21 -0800
+Subject: [PATCH] fix(charts): clamp refreshTimestamp to server time on every
+ time_update
+
+The refresh slot marker is seeded from the browser clock before the
+first time_update arrives; if that update lands before the initial
+graph response, the offset-change correction is skipped and a browser
+clock ahead of the server blocks auto-refresh until it is caught up.
+Clamp the marker to the parsed server time independently of the render
+state, as requested in review of #7190.
+
+(cherry picked from commit 5f66c3fd72)
+---
+ www/app/log/RefreshingChart.js | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+--- a/www/app/log/RefreshingChart.js
++++ b/www/app/log/RefreshingChart.js
+@@ -97,8 +97,15 @@ define(['lodash', 'Base', 'DomoticzBase'
+                     const parsed = GetLocalTimestampFromString(update.serverTime);
+                     if (isFinite(parsed)) {
+                         sharedServerTimeOffsetMs = parsed - Date.now();
++                        // refreshTimestamp is seeded from the browser clock when
++                        // the offset is not yet known; a browser ahead of the
++                        // server would leave it in a future slot and block
++                        // auto-refresh, so clamp it to the server time.
++                        if (self.refreshTimestamp > parsed) {
++                            self.refreshTimestamp = parsed;
++                        }
+                         // The axis window was rendered with a materially different
+-                        // offset — browser clock fallback before the first
++                        // offset: browser clock fallback before the first
+                         // time_update, or the offset itself moved (DST starts or
+                         // ends in one timezone but not the other, or the browser
+                         // changed timezone). Redo the render so the window tracks

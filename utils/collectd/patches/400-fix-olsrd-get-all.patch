@@ -1,0 +1,11 @@
+--- a/src/olsrd.c
++++ b/src/olsrd.c
+@@ -597,7 +597,7 @@ static int olsrd_read(void) /* {{{ */
+   if (fh == NULL)
+     return -1;
+ 
+-  fputs("\r\n", fh);
++  fputs("/all \r\n", fh);
+   fflush(fh);
+ 
+   /* The error flag may have been set while reading a table. */

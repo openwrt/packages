@@ -1,0 +1,11 @@
+{
+	"name": "ddnss.de",
+	"ipv4": {
+		"url": "https://ddnss.de/upd.php?user=[USERNAME]&pwd=[PASSWORD]&host=[DOMAIN]&ip=[IP]",
+		"answer": "Updated"
+	},
+	"ipv6": {
+		"url": "https://ddnss.de/upd.php?user=[USERNAME]&pwd=[PASSWORD]&host=[DOMAIN]&ip6=[IP]",
+		"answer": "Updated"
+	}
+}

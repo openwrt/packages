@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Sun, 13 Dec 2026 00:56:29 +0200
+Subject: [PATCH] cmake: create the linker symlinks inside DESTDIR
+
+Upstream-Status: Submitted [https://github.com/syslog-ng/syslog-ng/pull/5871]
+---
+--- a/lib/CMakeLists.txt
++++ b/lib/CMakeLists.txt
+@@ -411,7 +411,7 @@ endif()
+ # linker symlink is added manually to match autotools (-release produces libsyslog-ng.so).
+ install(TARGETS syslog-ng LIBRARY DESTINATION lib NAMELINK_SKIP)
+ install(CODE "file(CREATE_LINK \"libsyslog-ng-${LSNG_RELEASE}.so.0.0.0\"
+-    \"\${CMAKE_INSTALL_PREFIX}/lib/libsyslog-ng.so\" SYMBOLIC)")
++    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libsyslog-ng.so\" SYMBOLIC)")
+ 
+ install(FILES ${LIB_HEADERS} DESTINATION include/syslog-ng)
+ 
+--- a/lib/eventlog/CMakeLists.txt
++++ b/lib/eventlog/CMakeLists.txt
+@@ -29,7 +29,7 @@ set_target_properties(eventlog PROPERTIE
+ # symlink is added manually to match autotools (-release produces libevtlog.so).
+ install(TARGETS eventlog LIBRARY DESTINATION lib NAMELINK_SKIP)
+ install(CODE "file(CREATE_LINK \"libevtlog-${LSNG_RELEASE}.so.0.0.0\"
+-    \"\${CMAKE_INSTALL_PREFIX}/lib/libevtlog.so\" SYMBOLIC)")
++    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libevtlog.so\" SYMBOLIC)")
+ install(FILES src/evtlog.h src/evtmaps.h DESTINATION include/syslog-ng)
+ 
+ add_test_subdirectory(tests)
+--- a/tests/loggen/CMakeLists.txt
++++ b/tests/loggen/CMakeLists.txt
+@@ -31,7 +31,7 @@ set_target_properties(loggen_helper PROP
+     SOVERSION "0")
+ install(TARGETS loggen_helper LIBRARY DESTINATION lib NAMELINK_SKIP)
+ install(CODE "file(CREATE_LINK \"libloggen_helper-${LSNG_RELEASE}.so.0.0.0\"
+-    \"\${CMAKE_INSTALL_PREFIX}/lib/libloggen_helper.so\" SYMBOLIC)")
++    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libloggen_helper.so\" SYMBOLIC)")
+ 
+ # ########### loggen_plugin common static lib for plugins #####
+ 
+@@ -49,7 +49,7 @@ set_target_properties(loggen_plugin PROP
+     SOVERSION "0")
+ install(TARGETS loggen_plugin LIBRARY DESTINATION lib NAMELINK_SKIP)
+ install(CODE "file(CREATE_LINK \"libloggen_plugin-${LSNG_RELEASE}.so.0.0.0\"
+-    \"\${CMAKE_INSTALL_PREFIX}/lib/libloggen_plugin.so\" SYMBOLIC)")
++    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libloggen_plugin.so\" SYMBOLIC)")
+ 
+ # ########### loggen binary #################
+ set(LOGGEN_SOURCE

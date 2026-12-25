@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 04:01:26 +0100
+Subject: [PATCH] util: use the standard getenv declaration
+
+platform.h already includes stdlib.h. The old fallback declaration
+conflicts with the standard prototype when compiling with GNU C23.
+
+--- a/src/lib/util/getopt.c
++++ b/src/lib/util/getopt.c
+@@ -189,9 +189,6 @@ static char *posixly_correct;
+ /* Avoid depending on library functions or files
+    whose names are inconsistent.  */
+ 
+-char *
+-getenv ();
+-
+ static const char *
+ my_index (const char *str, int chr)
+ {

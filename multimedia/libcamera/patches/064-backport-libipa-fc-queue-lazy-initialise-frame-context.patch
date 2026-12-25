@@ -1,0 +1,111 @@
+From ea707198ffe2a84e8b32b8067a256e152a3a4014 Mon Sep 17 00:00:00 2001
+From: Stefan Klug <stefan.klug@ideasonboard.com>
+Date: Wed, 25 Mar 2026 16:13:54 +0100
+Subject: [PATCH] libipa: fc_queue: Lazy initialise frame context
+
+Upstream commit ea707198 replaces alloc()/get() with getOrInitContext()
+and migrates the built-in IPAs (rkisp1, ipu3, mali-c55, softisp) to the
+new API. Those IPA migrations require the surrounding rkisp1 backports,
+which conflict with libcamera 0.8.0, so only the libipa part is
+backported here; alloc() and get() are kept for the built-in IPAs.
+
+Signed-off-by: Stefan Klug <stefan.klug@ideasonboard.com>
+---
+ src/ipa/libipa/fc_queue.h | 61 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+--- a/src/ipa/libipa/fc_queue.h
++++ b/src/ipa/libipa/fc_queue.h
+@@ -11,6 +11,7 @@
+ #include <vector>
+ 
+ #include <libcamera/base/log.h>
++#include <libcamera/controls.h>
+ 
+ namespace libcamera {
+ 
+@@ -34,17 +35,74 @@ template<typename FC>
+ class FCQueue
+ {
+ public:
++	using InitCallback = std::function<void(FC &, const ControlList &)>;
++
+ 	FCQueue(unsigned int size)
+ 		: contexts_(size)
+ 	{
+ 	}
+ 
++	void setInitCallback(const InitCallback &cb)
++	{
++		initCallback_ = cb;
++	}
++
+ 	void clear()
+ 	{
+ 		for (FC &ctx : contexts_) {
+ 			ctx.initialised_ = false;
+ 			ctx.frame_ = 0;
+ 		}
++		initialized_ = false;
++	}
++
++	FC &getOrInitContext(unsigned int frame, const ControlList &controls = {})
++	{
++		FC &fc = contexts_[frame % contexts_.size()];
++		FrameContext &frameContext = fc;
++
++		/*
++		 * If the IPA algorithms try to access a frame context slot which
++		 * has been already overwritten by a newer context, it means the
++		 * frame context queue has overflowed and the desired context
++		 * has been forever lost. The pipeline handler shall avoid
++		 * queueing more requests to the IPA than the frame context
++		 * queue size.
++		 */
++		if (frame < frameContext.frame_)
++			LOG(FCQueue, Fatal) << "Frame context for " << frame
++					    << " has been overwritten by "
++					    << frameContext.frame_;
++
++		if (initialized_ && frame == frameContext.frame_) {
++			if (!controls.empty()) {
++				/* Too late to apply the controls. Store them for later. */
++				LOG(FCQueue, Warning)
++					<< "Request underrun. Controls for frame "
++					<< frame << " are delayed ";
++				controlsToApply_.merge(controls,
++						       ControlList::MergePolicy::OverwriteExisting);
++			}
++			LOG(FCQueue, Debug) << "Got " << frame;
++			return fc;
++		}
++
++		const ControlList *controls2 = &controls;
++		if (!controlsToApply_.empty()) {
++			LOG(FCQueue, Debug) << "Applied late controls on frame" << frame;
++			controlsToApply_.merge(controls, ControlList::MergePolicy::OverwriteExisting);
++			controls2 = &controlsToApply_;
++		}
++
++		LOG(FCQueue, Debug) << "Init " << frame;
++
++		fc = {};
++		frameContext.frame_ = frame;
++		initCallback_(fc, *controls2);
++		initialized_ = true;
++		controlsToApply_.clear();
++
++		return fc;
+ 	}
+ 
+ 	FC &alloc(const uint32_t frame)
+@@ -135,6 +193,9 @@ private:
+ 	}
+ 
+ 	std::vector<FC> contexts_;
++	InitCallback initCallback_;
++	ControlList controlsToApply_;
++	bool initialized_ = false;
+ };
+ 
+ } /* namespace ipa */
