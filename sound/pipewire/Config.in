@@ -34,8 +34,8 @@ config PIPEWIRE_UDEV
 	default y
 	help
 		Enumerate ALSA and V4L2 devices through udev, provided
-		by libudev-zero. libudev-zero reports devices added at
-		runtime only if kernel uevents are rebroadcast to it.
+		by libudev-zero, and follow them as they come and go
+		through its uevent rebroadcaster.
 
 config PIPEWIRE_DBUS
 	bool "D-Bus support"
