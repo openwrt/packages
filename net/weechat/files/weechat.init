@@ -639,7 +639,17 @@ start_service() {
 # when it quits, while a plain reload regenerates the files first and only
 # then lets procd restart the process (which in testing did not even get
 # to quit cleanly).
+# A configuration that start_service() would refuse does not stop WeeChat.
 reload_service() {
+	local enabled
+
+	config_load weechat
+	config_get_bool enabled weechat enabled 0
+	if [ "$enabled" -eq 1 ] && ! validate_config; then
+		log_err "the changed configuration is not valid, it was not applied"
+		return 1
+	fi
+
 	stop
 	start
 }
