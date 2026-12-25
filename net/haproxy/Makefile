@@ -10,12 +10,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=haproxy
-PKG_VERSION:=3.2.28
+PKG_VERSION:=3.2.31
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.haproxy.org/download/3.2/src
-PKG_HASH:=56d08f65cfa756e95e8b64b76e28bdd5163c52d8a633dfa6a553f641e575698e
+PKG_HASH:=74779f18382b71097b422342cdf336bffc31a306a8934049706ba4090a17f83d
 
 PKG_MAINTAINER:=Thomas Heil <heil@terminal-consulting.de>, \
 		Christian Lachner <gladiac@gmail.com>
