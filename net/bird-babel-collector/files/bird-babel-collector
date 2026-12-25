@@ -1472,7 +1472,7 @@ function history_compute(range, points, end, since) {
 // Take a token for an anonymous history computation, false when out of them
 function anon_allow() {
 	let now = time();
-	state.anon_tokens = min(ANON_BURST, state.anon_tokens + (now - state.anon_ts) / ANON_REFILL);
+	state.anon_tokens = min(ANON_BURST, state.anon_tokens + (now - state.anon_ts) * 1.0 / ANON_REFILL);
 	state.anon_ts = now;
 	if (state.anon_tokens < 1) return false;
 	state.anon_tokens--;
