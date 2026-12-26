@@ -1,0 +1,11 @@
+#!/bin/sh
+# Reuse the include name when switching from the iptables variant.
+
+uci -q delete firewall.miniupnpd
+uci -q batch <<-EOT
+	set firewall.miniupnpd=include
+	set firewall.miniupnpd.type=script
+	set firewall.miniupnpd.path=/usr/share/miniupnpd/firewall.include
+	set firewall.miniupnpd.fw4_compatible=1
+	commit firewall
+EOT

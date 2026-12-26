@@ -61,6 +61,30 @@ config_checks() {
 	rm -f "$good" "$bad" "$log"
 }
 
+# fw4 sources the include while holding its lock. A synchronous restart
+# would block when external_zone makes the init script call fw4 zone.
+fw4_restart_check() (
+	dir=$(mktemp -d) || exit 1
+	trap 'rm -rf "$dir"' EXIT
+	cd "$dir" || exit 1
+	echo lease > leases
+	sed -e 's|/etc/init.d/miniupnpd|service_stub|g' \
+	    -e 's|/var/lock/procd_miniupnpd.lock|service.lock|' \
+	    /usr/share/miniupnpd/firewall.include > include || exit 1
+
+	# Use a fresh shell so $! can only refer to the include's child.
+	sh -c '
+		uci() { [ "$3" = upnpd.config.upnp_lease_file ] && echo leases; }
+		nft() { return 0; }
+		service_stub() {
+			[ "$1" = running ] && return 0
+			[ "$1" = restart ] && echo restart > action
+		}
+		. ./include
+		[ -n "$!" ] && wait "$!"
+	' && [ "$(cat action)" = restart ]
+)
+
 case "$1" in
 miniupnpd-iptables)
 	# iptables variant ships the fw3 shell include. Its uci-defaults seeder
@@ -74,6 +98,7 @@ miniupnpd-iptables)
 	echo "miniupnpd-iptables: all functional tests passed"
 	;;
 miniupnpd-nftables)
+	fw4_restart_check || { echo "FAIL: expected an asynchronous fw4 restart"; exit 1; }
 	# nftables variant ships the nft rule fragments consumed by fw4.
 	common_checks
 	for f in table-post/20-miniupnpd.nft \
