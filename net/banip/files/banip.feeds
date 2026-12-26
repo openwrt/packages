@@ -72,6 +72,13 @@
 		"descr": "public DNS-Server",
 		"flag": "tcp udp 53 853"
 	},
+	"dnscrypt":{
+		"url_4": "https://raw.githubusercontent.com/derekdata/DNSCrypt-IP-blocklists/main/dnscrypt-ipv4.txt",
+		"url_6": "https://raw.githubusercontent.com/derekdata/DNSCrypt-IP-blocklists/main/dnscrypt-ipv6.txt",
+		"rule": "feed 1",
+		"chain": "out",
+		"descr": "DNSCrypt resolvers and relays"
+	},
 	"doh":{
 		"url_4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4.txt",
 		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6.txt",
