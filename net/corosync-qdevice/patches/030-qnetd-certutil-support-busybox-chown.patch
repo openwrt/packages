@@ -1,0 +1,33 @@
+From e3e6a22ee64c35a4e8aea9979cdbac48e7fe3c6a Mon Sep 17 00:00:00 2001
+From: Christian Sandberg <chrsandb@gmail.com>
+Date: Mon, 21 Dec 2026 21:37:43 +0100
+Subject: [PATCH] qnetd-certutil: support BusyBox ownership lookup
+
+BusyBox chown lacks --reference and OpenWrt may omit stat. Use numeric
+ownership from ls when neither stat syntax is available.
+
+Upstream-Status: Inappropriate [OpenWrt-specific BusyBox compatibility]
+Signed-off-by: Christian Sandberg <chrsandb@gmail.com>
+---
+ qdevices/corosync-qnetd-certutil.sh | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+--- a/qdevices/corosync-qnetd-certutil.sh
++++ b/qdevices/corosync-qnetd-certutil.sh
+@@ -75,7 +75,15 @@ usage() {
+ 
+ chown_ref_cfgdir() {
+     if [ "$UID" == "0" ];then
+-        chown --reference="$CONFIG_DIR" "$@" 2>/dev/null || chown "$(stat -f "%u:%g" "$CONFIG_DIR")" "$@" 2>/dev/null || return $?
++        chown --reference="$CONFIG_DIR" "$@" 2>/dev/null && return 0
++        if command -v stat >/dev/null;then
++            chown "$(stat -c "%u:%g" "$CONFIG_DIR")" "$@" 2>/dev/null && return 0
++            chown "$(stat -f "%u:%g" "$CONFIG_DIR")" "$@" 2>/dev/null && return 0
++        fi
++        local listing owner group
++        listing=$(LC_ALL=C ls -nd "$CONFIG_DIR") || return 1
++        read -r _ _ owner group _ <<< "$listing" || return 1
++        chown "$owner:$group" "$@" 2>/dev/null || return $?
+     fi
+ }
+ 
