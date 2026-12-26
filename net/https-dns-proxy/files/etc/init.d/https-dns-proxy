@@ -177,7 +177,12 @@ notrack_nft() {
 					return 1
 				fi
 			fi
-			[ -s "$NOTRACK_NFT_FILE" ] && nft -c -f "$NOTRACK_NFT_FILE"
+			# fw4 includes this file, one that nft refuses breaks every firewall reload
+			if ! nft -c -f "$NOTRACK_NFT_FILE"; then
+				logger -t "$packageName" "nft refuses the notrack rules, removing $NOTRACK_NFT_FILE"
+				notrack_nft remove
+				return 1
+			fi
 		;;
 		remove)
 			rm -f "$NOTRACK_NFT_FILE"
@@ -312,6 +317,12 @@ start_instance() {
 	config_get listen_addr     "$cfg" 'listen_addr' "$global_listen_addr"
 	config_get listen_port     "$cfg" 'listen_port' "$port"
 	config_get force_ip_family "$cfg" 'force_ip_family' "$global_force_ip_family"
+
+	if ! is_integer "$listen_port"; then
+		logger -t "$packageName" "Skipping instance $cfg, listen_port is not a port number"
+		output_fail
+		return 1
+	fi
 
 	append_parm "$cfg" 'resolver_url'       '-r'
 	append_parm "$cfg" 'listen_addr'        '-a' "$global_listen_addr"        '127.0.0.1'
