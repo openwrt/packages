@@ -194,6 +194,16 @@ export function parse(sections) {
 		if (to_bool(v.enabled, true) !== true)
 			continue;
 
+		// What was meant by a value that is neither of the two is not known.
+		// block at worst stops the policy's traffic, main would leak it.
+		let fallback = v.fallback;
+
+		if (fallback != null && fallback !== 'main' && fallback !== 'block') {
+			reject(s.name, 'fallback',
+				sprintf("must be 'main' or 'block', not %J - block used", fallback));
+			fallback = 'block';
+		}
+
 		push(policies, {
 			name: s.name,
 			action: v.action,
@@ -202,7 +212,7 @@ export function parse(sections) {
 			// one-interface policy.
 			interfaces: uniq(filter(to_list(v.interface),
 				(i) => type(i) == 'string' && length(i))),
-			fallback: v.fallback,
+			fallback,
 			keep_local: v.keep_local,
 			inbound: v.inbound,
 			gw4: v.gw4,

@@ -154,32 +154,26 @@ export function compile(policies, marks, opts) {
 		let ms = filter(by_name[p.name], (e) => e.action == 'route');
 		let many = length(members) > 1;
 
-		if (!length(members)) {
-			reject(p.name, p.interface, 'invalid or missing interface');
-			continue;
-		}
+		// An interface that cannot be used gets no route, and that is all:
+		// the marked flows are the policy's all the same, so the rules and
+		// the fallback have to be there for them.
+		if (!length(members))
+			members = [ { name: null, dev: null } ];
 
-		let bad = false;
+		let usable = (mb) => type(mb.dev) == 'string' && match(mb.dev, RE_IFACE) != null;
 
 		for (let mb in members)
-			if (type(mb.dev) != 'string' || match(mb.dev, RE_IFACE) == null) {
+			if (!usable(mb))
 				reject(p.name, mb.dev ?? mb.name, 'invalid or missing interface');
-				bad = true;
-			}
-
-		if (bad)
-			continue;
 
 		let fb = p.fallback ?? 'main';
-		if (fb != 'main' && fb != 'block') {
-			reject(p.name, p.fallback, "fallback must be 'main' or 'block'");
-			continue;
-		}
 
 		// An override names the gateway of one interface. With several, each
-		// takes the gateway netifd reports for it.
+		// takes the gateway netifd reports for it. An override that cannot be
+		// used costs its family the default route and nothing else, as with
+		// an interface above.
 		let gw = { '4': null, '6': null };
-		let gw_bad = false;
+		let gw_bad = {};
 
 		if (many) {
 			if (p.gw4 != null || p.gw6 != null)
@@ -195,12 +189,9 @@ export function compile(policies, marks, opts) {
 					gw[fam] = g;
 				else {
 					reject(p.name, g, `invalid gw${fam}`);
-					gw_bad = true;
+					gw_bad[fam] = true;
 				}
 			}
-
-		if (gw_bad)
-			continue;
 
 		let keep = to_bool(p.keep_local, true);
 
@@ -223,10 +214,13 @@ export function compile(policies, marks, opts) {
 
 			let pr = probe_of[name];
 
-			if (pr && !probed[name]) {
-				probed[name] = true;
-
+			if (pr && usable(mb))
 				for (let fam in fams) {
+					if (gw_bad[fam] || probed[`${name}/${fam}`])
+						continue;
+
+					probed[`${name}/${fam}`] = true;
+
 					push(add, { cmd: 'newroute',
 						msg: default_route(fam, pr.rt_table, iface, mgw[fam]) });
 					push(add, { cmd: 'newrule', msg: { family: AF[fam],
@@ -236,17 +230,16 @@ export function compile(policies, marks, opts) {
 					unshift(del, { cmd: 'flush', msg: { family: AF[fam], table: pr.rt_table } });
 					unshift(del, rule_del(AF[fam], pr.rt_prio, pr.mark, mask));
 				}
-			}
 
 			// A dead interface is handled as one whose link went down: its
 			// table loses the default route, and the fallback below it - main
 			// or the prohibit route - takes over for the flows marked for it.
-			let dead = !!opts?.dead?.[name];
+			let dead = !usable(mb) || !!opts?.dead?.[name];
 
 			for (let fam in fams) {
 				let family = AF[fam];
 
-				if (!dead)
+				if (!dead && !gw_bad[fam])
 					push(add, { cmd: 'newroute', name,
 						msg: default_route(fam, table, iface, mgw[fam]) });
 

@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Dirk Brenken <dev@brenken.org>
 
+import { dev_name } from 'shunt.nft';
+
 function nexthop(entry, fam) {
 	let dflt = (fam == 4) ? '0.0.0.0' : '::';
 
@@ -22,7 +24,8 @@ function nexthop(entry, fam) {
 // interface; anything netifd knows nothing about passes through as given,
 // with its state unknown. A logical interface without a device yet passes
 // its name through, so its routes fail as they always did, and `up` says
-// why.
+// why. What cannot be the name of a device counts as down, whatever netifd
+// says: the policy moves on to its next interface or to the fallback.
 function member(name, entries) {
 	let device = null, up = null;
 
@@ -53,7 +56,12 @@ function member(name, entries) {
 			gw6 ??= nexthop(e, 6);
 		}
 
-	return { name, dev: device ?? name, gw4, gw6, up };
+	let dev = device ?? name;
+
+	if (dev_name(dev) !== dev)
+		up = false;
+
+	return { name, dev, gw4, gw6, up };
 }
 
 export function resolve(policies, dump) {

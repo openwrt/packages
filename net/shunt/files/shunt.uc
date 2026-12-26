@@ -1405,8 +1405,9 @@ function check() {
 			printf('  %-16s mark 0x%08x  table %d  pref %d  inbound %s\n',
 				m.name, m.mark, m.rt_table, m.rt_prio, m.iface);
 		else if (m.action == 'tproxy')
-			printf('  %-16s mark 0x%08x  table %d  pref %d  tproxy :%d\n',
-				m.name, m.mark, m.rt_table, m.rt_prio, m.port);
+			printf('  %-16s mark 0x%08x  table %d  pref %d  tproxy %s\n',
+				m.name, m.mark, m.rt_table, m.rt_prio,
+				(m.port != null) ? `:${m.port}` : 'blocked');
 		else
 			printf('  %-16s mark 0x%08x  table %d  pref %d%s\n',
 				m.name, m.mark, m.rt_table, m.rt_prio,

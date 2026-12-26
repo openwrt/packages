@@ -170,13 +170,19 @@ function members_of(p) {
 	return (p?.interface != null) ? [ { name: p.interface, dev: p.interface } ] : [];
 }
 
+// Whether an interface cannot take new flows. The entry without a name stands
+// for the interface a policy should have and does not.
+function is_dead(mb, dead) {
+	return mb.name == null || !!dead?.[mb.name];
+}
+
 // The interface a policy's new flows go to: the first one that is not dead.
 // With all of them dead, a fallback 'main' policy marks nothing, so its
 // traffic takes the normal uplink; a 'block' one keeps the first one's mark,
 // whose table then holds only the prohibit route.
 function active_member(c, dead) {
 	for (let j = 0; j < length(c.members); j++)
-		if (!dead?.[c.members[j].name])
+		if (!is_dead(c.members[j], dead))
 			return j;
 
 	return (c.fallback == 'main') ? null : 0;
@@ -198,7 +204,7 @@ function chain_rules(c, dead) {
 
 	let out = [];
 
-	if (c.fallback == 'block' && dead?.[c.members[j].name])
+	if (c.fallback == 'block' && is_dead(c.members[j], dead))
 		push(out, 'meta l4proto tcp counter reject with tcp reset');
 
 	push(out, c.members[j].stmt);
@@ -285,37 +291,37 @@ export function compile(policies, opts) {
 		let tp_port = null, tp_block = false;
 
 		if (action == 'tproxy') {
+			tp_block = (p.fallback == 'block');
+
+			// A policy that cannot be proxied is a proxy that is down for
+			// good: with fallback 'block' its rejects are rendered without
+			// the tproxy statement, otherwise there is nothing to render.
+			let then = tp_block ? 'traffic blocked' : 'policy skipped';
+
 			// Checked here and not left to nft: the ruleset is one batch, and
 			// a tproxy rule the kernel cannot load would take every other
 			// policy down with it.
-			if (opts?.tproxy === false) {
+			if (opts?.tproxy === false)
 				reject(pname, null,
-					'tproxy is not available in this kernel - install kmod-nft-tproxy, policy skipped');
-				continue;
+					`tproxy is not available in this kernel - install kmod-nft-tproxy, ${then}`);
+			else {
+				tp_port = port_spec(p.tproxy_port);
+
+				if (tp_port == null || index(tp_port, '-') >= 0) {
+					reject(pname, p.tproxy_port,
+						`invalid or missing tproxy_port - expected 1-65535, ${then}`);
+					tp_port = null;
+				}
 			}
 
-			tp_port = port_spec(p.tproxy_port);
-
-			if (tp_port == null || index(tp_port, '-') >= 0) {
-				reject(pname, p.tproxy_port,
-					'invalid or missing tproxy_port - expected 1-65535');
+			if (tp_port == null && !tp_block)
 				continue;
-			}
 
 			// Applied anyway: only clients behind a bridge are hit, and the
 			// switch is not shunt's to flip.
-			if (length(opts?.br_netfilter))
+			if (tp_port != null && length(opts?.br_netfilter))
 				reject(pname, null, sprintf('%s at 1 - tproxy fails for clients behind a bridge, set to 0',
 					join(' and ', opts.br_netfilter)));
-
-			let fb = p.fallback ?? 'main';
-
-			if (fb != 'main' && fb != 'block') {
-				reject(pname, p.fallback, "fallback must be 'main' or 'block'");
-				continue;
-			}
-
-			tp_block = (fb == 'block');
 		}
 
 		// Connections that come in on the policy's interfaces answer back
@@ -554,7 +560,8 @@ export function compile(policies, opts) {
 		if (action == 'route' && n_out && (n_out > 1 || fb == 'block' ||
 		    (probe_of[members[0]?.name] && fb == 'main'))) {
 			chain = `mk_${pname}`;
-			chains[pname] = { chain, fallback: fb, members: map(members,
+			chains[pname] = { chain, fallback: fb,
+				members: map(length(members) ? members : [ { name: null } ],
 				(mb, j) => ({ name: mb.name, stmt: trim(sm((first + j) << shift)) })) };
 		}
 
@@ -585,8 +592,9 @@ export function compile(policies, opts) {
 		// not proxied, and the proxy's own upstream connections cannot
 		// loop back into it.
 		function emit(rules, out, pre, fam) {
-			push(rules, { out: out && action != 'tproxy',
-				text: sprintf('\t\t%s%s', pre, stmt(fam)) });
+			if (action != 'tproxy' || tp_port != null)
+				push(rules, { out: out && action != 'tproxy',
+					text: sprintf('\t\t%s%s', pre, stmt(fam)) });
 			if (!tp_block)
 				return;
 			if (!narrowed || index(protos, 'tcp') >= 0)
@@ -639,7 +647,7 @@ export function compile(policies, opts) {
 		// fallback decides about new flows only.
 		if (action == 'tproxy') {
 			let pl = length(protos) == 1 ? protos[0] : sprintf('{ %s }', join(', ', protos));
-			for (let fam in [ '4', '6' ])
+			for (let fam in (tp_port != null) ? [ '4', '6' ] : [])
 				push(restore, sprintf(
 					'\t\t%smeta nfproto ipv%s meta l4proto %s tproxy %s to %s:%s %scounter return',
 					ctm, fam, pl, fam == '4' ? 'ip' : 'ip6', TPROXY_ADDR[fam],
@@ -664,7 +672,7 @@ export function compile(policies, opts) {
 					rt_prio_local: 31000 + ix };
 
 				if (action == 'tproxy')
-					entry.port = +tp_port;
+					entry.port = (tp_port != null) ? +tp_port : null;
 				else if (j < n_out) {
 					entry.member = j;
 					entry.iface = members[j]?.name;
