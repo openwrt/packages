@@ -142,6 +142,17 @@ proto_openvpn_setup() {
 	[ "$cd_dir" = "$config_file" ] && cd_dir="/"
 	append exec_params "--cd $cd_dir"
 	append exec_params "--status /var/run/openvpn.$config.status"
+
+	# Open a root-only management socket, unless the user configured their own
+	# or openvpn was built without management support
+	json_get_var management management
+	if [ -z "$management" ] &&
+		! grep -qsE "^[[:space:]]*(--)?management[[:space:]]" "$config_file" &&
+		grep -q "management-client-user" /usr/sbin/openvpn; then
+		append exec_params "--management /var/run/openvpn.$config.sock unix"
+		append exec_params "--management-client-user root"
+	fi
+
 	append exec_params "--syslog openvpn_$config"
 	append exec_params "--tmp-dir /tmp"
 
@@ -288,7 +299,8 @@ proto_openvpn_teardown() {
 		"/var/run/openvpn.$iface.conf" \
 		"/var/run/openvpn.$iface.pass" \
 		"/var/run/openvpn.$iface.auth" \
-		"/var/run/openvpn.$iface.status" 
+		"/var/run/openvpn.$iface.status" \
+		"/var/run/openvpn.$iface.sock"
 	proto_kill_command "$iface"
 }
 
