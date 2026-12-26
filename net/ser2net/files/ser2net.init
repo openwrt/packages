@@ -21,12 +21,22 @@ list_cb_append() {
 	eval "export ${NO_EXPORT:+-n} -- \"$var=\${$var:+\${$var}\${value:+\$sep}}\$value\""
 }
 
+# Read an option and keep only printable ASCII characters (space through ~). With
+# a line break in it a value would add lines to the generated configuration.
+config_get_printable() {
+	local value
+
+	config_get value "$2" "$3" "$4"
+	value="$(printf '%s' "$value" | LC_ALL=C tr -cd ' -~')"
+	eval "$1=\$value"
+}
+
 ser2net_default() {
 	local cfg="$1"
 	local key val
 	local baudrate parity databits stopbits
 
-	config_get baudrate "$cfg" speed
+	config_get_printable baudrate "$cfg" speed
 	if [ -n "$baudrate" ]; then
 		config_get parity "$cfg" parity
 		case "$parity" in
@@ -55,7 +65,7 @@ ser2net_default() {
 	fi
 
 	for key in chardelay_scale chardelay_min; do
-		config_get val "$cfg" "$key"
+		config_get_printable val "$cfg" "$key"
 		[ -n "$val" ] || continue
 		key=`echo "$key" | tr '_' '-'`
 		echo "default:"
@@ -87,7 +97,7 @@ ser2net_controlport() {
 	config_get_bool enabled "$cfg" enabled 0
 	[ "$enabled" -eq 0 ] && return 0
 
-	config_get host "$cfg" host
+	config_get_printable host "$cfg" host
 	config_get port "$cfg" port
 	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
 
@@ -101,11 +111,11 @@ ser2net_led() {
 	local cfg="$1"
 	local driver device state duration
 
-	config_get driver "$cfg" driver sysfs
-	config_get device "$cfg" device
+	config_get_printable driver "$cfg" driver sysfs
+	config_get_printable device "$cfg" device
 	[ -z "$device" ] && return 1
-	config_get duration "$cfg" duration
-	config_get state "$cfg" state
+	config_get_printable duration "$cfg" duration
+	config_get_printable state "$cfg" state
 
 	echo "led: &$cfg"
 	echo "  driver: $driver"
@@ -125,10 +135,10 @@ ser2net_proxy() {
 
 	config_get_bool enabled "$cfg" enabled 0
 
-	config_get device "$cfg" device
+	config_get_printable device "$cfg" device
 	[ -z "$device" ] && return 1
 
-	config_get host "$cfg" host
+	config_get_printable host "$cfg" host
 	config_get port "$cfg" port
 	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
 
@@ -153,7 +163,7 @@ ser2net_proxy() {
 		*) return 1
 	esac
 
-	config_get baudrate "$cfg" baudrate
+	config_get_printable baudrate "$cfg" baudrate
 	if [ -n "$baudrate" ]; then
 		config_get parity "$cfg" parity
 		case "$parity" in
@@ -177,7 +187,7 @@ ser2net_proxy() {
 		fi
 	fi
 
-	config_get timeout "$cfg" timeout 0
+	config_get_printable timeout "$cfg" timeout 0
 
 	for key in rtscts local xonxoff nobreak hangup_when_done; do
 		config_get_bool boolval "$cfg" "$key"
@@ -196,7 +206,7 @@ ser2net_proxy() {
 	echo "  connector: serialdev,$device${baudrate:+,$baudrate${parity:+$parity$databits$stopbits}}${options:+,$options}${custom_options:+,$custom_options}"
 
 	for key in led_tx led_rx; do
-		config_get val "$cfg" "$key"
+		config_get_printable val "$cfg" "$key"
 		[ -n "$val" ] || continue
 		[ "$echo_options" -eq 1 ] && echo "  options:" && echo_options=0
 		key=`echo "$key" | tr '_' '-'`
