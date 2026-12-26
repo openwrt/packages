@@ -1,0 +1,274 @@
+From f26fa64a7283159fe7377b66e36737705c6b3120 Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:42:36 +0800
+Subject: [PATCH 3/5] glinet-panel-ui: adapt the lock screen to portrait panels
+
+Choose a clock face that fits the panel. Centre the date, time,
+weather and traffic readings as a group and stack the rates when
+they no longer fit on one line.
+
+Link: https://github.com/blogic/glinet-panel-ui/pull/6
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode/pages/lock.uc
++++ b/ucode/pages/lock.uc
+@@ -1,5 +1,6 @@
+ 'use strict';
+ 
++import { display } from 'lvgl.board';
+ import * as lv from 'lv';
+ import { C_TXT, C_TXT_DIM, C_SKY, W, H, TRACK_SPACE } from 'lvgl.theme';
+ import { WX_SKY } from '../lib/theme.uc';
+@@ -7,52 +8,10 @@ import { text_new, text_set, icon_new }
+ import { sky_image, degrees_unit } from '../lib/weather.uc';
+ import { rate_fmt } from 'lvgl.rate';
+ import { centre, chain_at } from 'lvgl.layout';
+-import { FONT_REG_15, FONT_THIN_112, FONT_REG_20, FONT_REG_26,
++import { FONT_REG_15, FONT_REG_20, FONT_REG_26, FONT_THIN_112,
+ 	 FONT_LIGHT_45 } from 'lvgl.assets';
+ import { IMAGE_WX_CLOUD_LG } from '../lib/assets.uc';
+ 
+-/* A digit only face has no ascenders, so the 112 px clock stands 85 tall and
+-   none of these is 1.2 times its size. */
+-const DATE_H	= lv.font_line_height(FONT_REG_20);
+-const CLOCK_H	= lv.font_line_height(FONT_THIN_112);
+-const MER_H	= lv.font_line_height(FONT_REG_15);
+-const RATE_H	= lv.font_line_height(FONT_REG_20);
+-
+-const DATE_GAP	= 32;
+-const RATE_GAP	= 34;
+-
+-const BLOCK_H	= DATE_H + DATE_GAP + CLOCK_H + RATE_GAP + RATE_H;
+-const DATE_Y	= int((H - BLOCK_H) / 2);
+-const CLOCK_Y	= DATE_Y + DATE_H + DATE_GAP;
+-const RATE_Y	= CLOCK_Y + CLOCK_H + RATE_GAP;
+-
+-const MER_Y	= CLOCK_Y + CLOCK_H + int((RATE_GAP - MER_H) / 2);
+-
+-const WX_PAD	= 14;
+-const WX_GAP	= 10;	/* between the readings and the sky */
+-const WX_COL_W	= 108;
+-const WX_COND_H	= lv.font_line_height(FONT_REG_15);
+-const WX_TEMP_H	= lv.font_line_height(FONT_REG_26);
+-const WX_STACK	= 2;	/* between the condition and the temperature */
+-
+-const WX_SKY_X	= W - WX_PAD - WX_SKY;
+-const WX_COL_X	= WX_SKY_X - WX_GAP - WX_COL_W;
+-
+-const WX_BLOCK_H = WX_COND_H + WX_STACK + WX_TEMP_H;
+-const WX_COND_Y	= CLOCK_Y + int((CLOCK_H - WX_BLOCK_H) / 2);
+-const WX_TEMP_Y	= WX_COND_Y + WX_COND_H + WX_STACK;
+-const WX_SKY_Y	= CLOCK_Y + int((CLOCK_H - WX_SKY) / 2);
+-
+-const SMALL_H	= lv.font_line_height(FONT_LIGHT_45);
+-const SMALL_GAP	= 8;	/* between the digits and the weather */
+-const SMALL_W	= WX_COL_X - SMALL_GAP;
+-const SMALL_STACK = 2;
+-const SMALL_BLOCK = SMALL_H + SMALL_STACK + MER_H;
+-
+-const SMALL_Y	= CLOCK_Y + int((CLOCK_H - SMALL_H) / 2);
+-const SMALL_Y_MER = CLOCK_Y + int((CLOCK_H - SMALL_BLOCK) / 2);
+-const SMALL_MER_Y = SMALL_Y_MER + SMALL_H + SMALL_STACK;
+-
+ /* Fixed cells placed outward from a pinned dot, so no reading can move
+    another. Never a flow. */
+ const RATE_GAP_X = 6;
+@@ -67,17 +26,48 @@ const RATE_DOT_X = centre(W, RATE_DOT_W)
+ const RATE_L_AT = chain_at(RATE_DOT_X, RATE_CELLS, RATE_GAP_X, -1);
+ const RATE_R_AT = chain_at(RATE_DOT_X + RATE_DOT_W, RATE_CELLS, RATE_GAP_X, 1);
+ 
++const DATE_H = lv.font_line_height(FONT_REG_20);
++const MER_H = lv.font_line_height(FONT_REG_15);
++const RATE_H = lv.font_line_height(FONT_REG_20);
++const RATE_STACK = RATE_L_AT[-1] < 0;
++const RATE_ROW_GAP = 5;
++const RATES_H = RATE_STACK ? RATE_H * 2 + RATE_ROW_GAP : RATE_H;
++
++const WX_GAP = 10;
++const WX_COL_W = min(108, W - WX_GAP - WX_SKY);
++const WX_COND_H = lv.font_line_height(FONT_REG_15);
++const WX_TEMP_H = lv.font_line_height(FONT_REG_26);
++const WX_STACK = 2;
++const WX_BLOCK_H = WX_COND_H + WX_STACK + WX_TEMP_H;
++const WX_BLOCK_W = WX_COL_W + WX_GAP + WX_SKY;
++
++const SMALL_H = lv.font_line_height(FONT_LIGHT_45);
++const SMALL_MER_GAP = 2;
++const SMALL_W = W - WX_BLOCK_W - 14 - 8;
++const STACKED = display.orientation == 'portrait' ||
++		lv.text_width(FONT_LIGHT_45, '00:00', TRACK_SPACE) > SMALL_W;
++const CLOCK_FONT = lv.text_width(FONT_THIN_112, '00:00', TRACK_SPACE) <= W
++	? FONT_THIN_112 : FONT_LIGHT_45;
++const CLOCK_H = lv.font_line_height(CLOCK_FONT);
++
++const WX_COL_X = STACKED ? centre(W, WX_BLOCK_W) : W - 14 - WX_BLOCK_W;
++const WX_SKY_X = WX_COL_X + WX_COL_W + WX_GAP;
++
+ let date, clock_big, clock_small, meridiem;
+ let wx_cond, wx_temp, wx_sky;
+ let down_val, down_unit, up_val, up_unit;
+ let state, clock_24h, wx_shown, sky_shown;
++let clock_y;
++let rates = [];
+ 
+ function rate_cell(parent, x, w, align, text) {
+ 	let cell = text_new(parent, FONT_REG_20, C_TXT_DIM, text);
+ 
+-	cell.obj.set({ x, y: RATE_Y, w });
++	cell.obj.set({ x, w });
+ 	cell.obj.style({ text_align: align });
+ 
++	push(rates, cell.obj);
++
+ 	return cell;
+ }
+ 
+@@ -86,35 +76,52 @@ function clock_text() {
+ }
+ 
+ function clock_place() {
+-	if (wx_shown) {
+-		let small = lv.text_width(FONT_LIGHT_45, clock_text(),
+-					  TRACK_SPACE);
+-
+-		clock_small.obj.set({ x: int((SMALL_W - small) / 2),
+-				      y: clock_24h ? SMALL_Y : SMALL_Y_MER });
+-
+-		return;
+-	}
+-
+-	let digits = lv.text_width(FONT_THIN_112, clock_text(), TRACK_SPACE);
++	let compact = wx_shown && !STACKED;
++	let clock = compact ? clock_small : clock_big;
++	let font = compact ? FONT_LIGHT_45 : CLOCK_FONT;
++	let width = compact ? SMALL_W : W;
+ 
+-	clock_big.obj.set({ x: int((W - digits) / 2), y: CLOCK_Y });
++	clock.obj.set({ x: centre(width, lv.text_width(font, clock_text(), TRACK_SPACE)),
++			y: clock_y });
+ }
+ 
+ function layout_set(weather) {
+-	if (wx_shown == weather)
++	if (wx_shown === weather)
+ 		return;
+ 
+ 	wx_shown = weather;
+ 
+-	clock_big.obj.hidden(weather);
+-	clock_small.obj.hidden(!weather);
++	let compact = weather && !STACKED;
++	let weather_h = weather && STACKED ? WX_BLOCK_H : 0;
++	let mer_h = clock_24h || compact ? 0 : MER_H;
++	let free = H - DATE_H - CLOCK_H - mer_h - weather_h - RATES_H;
++	let gap = max(0, min(32, int(free / (weather_h ? 5 : 4))));
++	let top = centre(H, H - free + gap * (weather_h ? 3 : 2));
++	let middle = top + DATE_H + gap;
++	let weather_y = STACKED ? middle + CLOCK_H + mer_h + gap
++				: middle + centre(CLOCK_H, WX_BLOCK_H);
++	let rate_y = middle + CLOCK_H + mer_h + gap + (weather_h ? weather_h + gap : 0);
++
++	date.obj.set({ y: top });
++	clock_big.obj.hidden(compact);
++	clock_small.obj.hidden(!compact);
++	clock_y = compact ? middle + centre(CLOCK_H, SMALL_H +
++			  (clock_24h ? 0 : SMALL_MER_GAP + MER_H)) : middle;
++	meridiem.obj.set({ x: 0, w: compact ? SMALL_W : W,
++			   y: compact ? clock_y + SMALL_H + SMALL_MER_GAP : middle + CLOCK_H });
++
+ 	wx_cond.obj.hidden(!weather);
+ 	wx_temp.obj.hidden(!weather);
+ 	wx_sky.hidden(!weather);
++	wx_cond.obj.set({ y: weather_y });
++	wx_temp.obj.set({ y: weather_y + WX_COND_H + WX_STACK });
++	wx_sky.set({ y: weather_y + centre(WX_BLOCK_H, WX_SKY) });
++
++	for (let row in rates)
++		row.set({ y: rate_y });
+ 
+-	meridiem.obj.set(weather ? { x: 0, y: SMALL_MER_Y, w: SMALL_W }
+-				 : { x: 0, y: MER_Y, w: W });
++	if (RATE_STACK)
++		up_val.obj.set({ y: rate_y + RATE_H + RATE_ROW_GAP });
+ 
+ 	clock_place();
+ }
+@@ -146,10 +153,10 @@ function page_build(parent, ctx) {
+ 	clock_24h = ctx.clock_24h;
+ 
+ 	date = text_new(parent, FONT_REG_20, C_TXT_DIM, '');
+-	date.obj.set({ x: 0, y: DATE_Y, w: W });
++	date.obj.set({ x: 0, w: W });
+ 	date.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });
+ 
+-	clock_big = text_new(parent, FONT_THIN_112, C_TXT, '');
++	clock_big = text_new(parent, CLOCK_FONT, C_TXT, '');
+ 	clock_big.obj.style({ text_letter_space: TRACK_SPACE });
+ 
+ 	clock_small = text_new(parent, FONT_LIGHT_45, C_TXT, '');
+@@ -157,24 +164,31 @@ function page_build(parent, ctx) {
+ 	clock_small.obj.hidden(true);
+ 
+ 	wx_cond = text_new(parent, FONT_REG_15, C_TXT_DIM, '');
+-	wx_cond.obj.set({ x: WX_COL_X, y: WX_COND_Y, w: WX_COL_W });
++	wx_cond.obj.set({ x: WX_COL_X, w: WX_COL_W, h: WX_COND_H });
+ 	wx_cond.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });
++	wx_cond.obj.long_mode(lv.LABEL_LONG_DOTS);
+ 	wx_cond.obj.hidden(true);
+ 
+ 	wx_temp = text_new(parent, FONT_REG_26, C_TXT, '');
+-	wx_temp.obj.set({ x: WX_COL_X, y: WX_TEMP_Y, w: WX_COL_W });
++	wx_temp.obj.set({ x: WX_COL_X, w: WX_COL_W });
+ 	wx_temp.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });
+ 	wx_temp.obj.hidden(true);
+ 
+ 	wx_sky = icon_new(parent, IMAGE_WX_CLOUD_LG, C_SKY);
+-	wx_sky.set({ x: WX_SKY_X, y: WX_SKY_Y });
++	wx_sky.set({ x: WX_SKY_X });
+ 	wx_sky.hidden(true);
+ 
+ 	meridiem = text_new(parent, FONT_REG_15, C_TXT_DIM, '');
+-	meridiem.obj.set({ x: 0, y: MER_Y, w: W });
+ 	meridiem.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });
+ 	meridiem.obj.hidden(clock_24h);
+ 
++	if (RATE_STACK) {
++		down_val = rate_cell(parent, 0, W, lv.TEXT_ALIGN_CENTER, '');
++		up_val = rate_cell(parent, 0, W, lv.TEXT_ALIGN_CENTER, '');
++
++		return;
++	}
++
+ 	rate_cell(parent, RATE_DOT_X, RATE_DOT_W, lv.TEXT_ALIGN_CENTER, '·');
+ 
+ 	rate_cell(parent, RATE_L_AT[0], RATE_ARROW_W, lv.TEXT_ALIGN_CENTER, '↓');
+@@ -193,8 +207,15 @@ function page_build(parent, ctx) {
+ function page_update(source) {
+ 	let now = clock_text();
+ 	let moved = clock_big.last != now;
++	let date_text = state.date;
++
++	if (lv.text_width(FONT_REG_20, date_text) > W) {
++		let calendar = localtime(time());
+ 
+-	text_set(date, state.date);
++		date_text = sprintf('%d/%02d', calendar.mday, calendar.mon);
++	}
++
++	text_set(date, date_text);
+ 	text_set(clock_big, now);
+ 	text_set(clock_small, now);
+ 
+@@ -209,6 +230,13 @@ function page_update(source) {
+ 	let down = rate_fmt(state.rx[-1] ?? 0);
+ 	let up = rate_fmt(state.tx[-1] ?? 0);
+ 
++	if (RATE_STACK) {
++		text_set(down_val, sprintf('↓ %s %s', down.value, down.unit));
++		text_set(up_val, sprintf('↑ %s %s', up.value, up.unit));
++
++		return;
++	}
++
+ 	text_set(down_val, down.value);
+ 	text_set(down_unit, down.unit);
+ 	text_set(up_val, up.value);

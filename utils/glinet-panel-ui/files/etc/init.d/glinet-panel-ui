@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 
-# The boot applet from /lib/preinit/01_glinet-panel-boot owns the panel until this runs.
+# The boot applet from /lib/preinit/03_glinet-panel-boot owns the panel until this runs.
 START=99
 USE_PROCD=1
 
@@ -38,6 +38,9 @@ boot_release() {
 
 start_service() {
 	local touch
+
+	. /lib/functions/glinet-panel.sh
+	glinet_panel_supported || return 0
 
 	touch="$(touch_device)"
 

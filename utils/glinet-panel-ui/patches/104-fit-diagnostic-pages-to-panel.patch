@@ -1,0 +1,116 @@
+From 8beae6ce695f17cf511ac54cf750a711d407ded7 Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:42:36 +0800
+Subject: [PATCH 5/5] glinet-panel-ui: fit diagnostic pages to the panel
+
+Use the available card height on the colour, font and touch pages.
+Narrow the colour swatches and put font names below their samples
+when they cannot share a row.
+
+Link: https://github.com/blogic/glinet-panel-ui/pull/6
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode/pages/colours.uc
++++ b/ucode/pages/colours.uc
+@@ -3,22 +3,22 @@
+ import * as lv from 'lv';
+ import { C_RAISED, C_IDLE, C_DOWN, C_RULE, C_TXT_DIM, C_FILL, C_TXT, C_SERIES,
+ 	 C_SERIES_ALT, C_ACTION, C_OK, C_WARN, C_ALERT, C_SKY, CARD_W,
+-	 CARD_PAD, SEP_H } from 'lvgl.theme';
++	 CARD_PAD, SEP_H, LIST_H } from 'lvgl.theme';
+ import { card_new, label_new, box_new, scroll_new } from 'lvgl.widget';
+ import { flow_new, flow_set, grow_set } from 'lvgl.layout';
+ import { FONT_REG_13 } from 'lvgl.assets';
+ 
+ const CARD_Y	= 0;
+-const CARD_H	= 214;
++const CARD_H	= LIST_H - 14;
+ 
+ const CONTENT_Y	= CARD_PAD;
+ const CONTENT_H	= CARD_H - 2 * CARD_PAD;
+ 
+ const ROW_H	= 26;
+-const SWATCH_W	= 30;
++const SWATCH_W	= min(30, int(CARD_W / 8));
+ const SWATCH_H	= 16;
+ const SWATCH_R	= 3;
+-const SWATCH_GAP = 10;
++const SWATCH_GAP = min(10, int(CARD_W / 24));
+ const HEX_W	= 60;
+ 
+ const SWATCHES = [
+--- a/ucode/pages/fonts.uc
++++ b/ucode/pages/fonts.uc
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_TXT, C_RULE, CARD_W, CARD_PAD, SEP_H } from 'lvgl.theme';
++import { C_TXT, C_RULE, CARD_W, CARD_PAD, SEP_H, LIST_H } from 'lvgl.theme';
+ import { card_new, label_new, box_new, scroll_new } from 'lvgl.widget';
+ import { flow_set, flow_new, grow_set } from 'lvgl.layout';
+ import { FONT_TNUM_10, FONT_SEMI_10, FONT_REG_11, FONT_TNUM_12, FONT_REG_13,
+@@ -9,13 +9,12 @@ import { FONT_TNUM_10, FONT_SEMI_10, FON
+ 	 FONT_LIGHT_27, FONT_LIGHT_45, FONT_THIN_112 } from 'lvgl.assets';
+ 
+ const CARD_Y	= 0;
+-const CARD_H	= 214;
++const CARD_H	= LIST_H - 14;
+ 
+ const CONTENT_Y	= CARD_PAD;
+ const CONTENT_H	= CARD_H - 2 * CARD_PAD;
+ 
+ const ROW_PAD	= 6;
+-const NAME_W	= 96;
+ 
+ /*
+  * Ordered by size, one row per face. The sample is the same word wherever it
+@@ -43,16 +42,27 @@ const ROWS = [
+ ];
+ 
+ function row_build(column, font, sample, name) {
+-	let row = flow_new(column, { dir: 'row', cross: 'centre',
+-				     h: lv.font_line_height(font) + 2 * ROW_PAD });
++	let available = CARD_W - 2 * CARD_PAD;
++	let name_w = lv.text_width(FONT_REG_11, name);
++	let stack = lv.text_width(font, sample) + name_w + ROW_PAD > available;
++	let row = flow_new(column, { dir: stack ? 'column' : 'row', cross: 'centre',
++				     h: lv.font_line_height(font) + 2 * ROW_PAD +
++					(stack ? lv.font_line_height(FONT_REG_11) : 0) });
+ 
+ 	row.style({ pad_left: CARD_PAD, pad_right: CARD_PAD });
+ 
+-	grow_set(label_new(row, font, C_TXT, sample));
++	let text = label_new(row, font, C_TXT, sample);
++
++	if (stack) {
++		text.set({ w: available });
++		text.long_mode(lv.LABEL_LONG_SCROLL);
++	}
++	else
++		grow_set(text);
+ 
+ 	let label = label_new(row, FONT_REG_11, C_TXT, name);
+ 
+-	label.set({ w: NAME_W });
++	label.set({ w: name_w });
+ 	label.style({ text_align: lv.TEXT_ALIGN_RIGHT });
+ }
+ 
+--- a/ucode/pages/touch.uc
++++ b/ucode/pages/touch.uc
+@@ -3,13 +3,13 @@
+ import * as lv from 'lv';
+ import * as uloop from 'uloop';
+ import { FONT_LIGHT_27 } from 'lvgl.assets';
+-import { C_TXT, C_RULE, C_SERIES, W, TRACK_SPACE } from 'lvgl.theme';
++import { C_TXT, C_RULE, C_SERIES, W, LIST_H, TRACK_SPACE } from 'lvgl.theme';
+ import { card_new, text_new, text_set, box_new,
+ 	 outline_new } from 'lvgl.widget';
+ import { flow_new } from 'lvgl.layout';
+ 
+ const CARD_Y	= 0;
+-const CARD_H	= 214;
++const CARD_H	= LIST_H - 14;
+ 
+ /* The box the readout sits in, not a line height: FONT_LIGHT_27 stands 21. */
+ const READ_H	= 34;
