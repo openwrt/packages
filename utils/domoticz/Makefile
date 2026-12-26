@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=domoticz
 PKG_VERSION:=2026.4
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 # The codeload tarball lacks the extern/ submodules (libwebem); use the
 # source asset from the release, which bundles them.
