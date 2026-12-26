@@ -346,6 +346,15 @@ start_instance() {
 		return 1
 	fi
 
+	# It also goes to the dnsmasq config, where a line break adds more options
+	case "$listen_addr" in
+		*[[:space:]]*)
+			logger -t "$packageName" "Skipping instance $cfg, listen_addr contains a space"
+			output_fail
+			return 1
+		;;
+	esac
+
 	append_parm "$cfg" 'resolver_url'       '-r'
 	append_parm "$cfg" 'listen_addr'        '-a' "$global_listen_addr"        '127.0.0.1'
 	append_parm "$cfg" 'listen_port'        '-p' "$port"
