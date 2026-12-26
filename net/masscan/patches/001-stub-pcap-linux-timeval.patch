@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jane Doe <daanbiere@gmail.com>
+Date: Fri, 26 Dec 2026 04:50:00 +0100
+Subject: [PATCH] stub-pcap: use system timeval on Linux for time64 layouts
+
+masscan hand-defines pcap_timeval as two longs to avoid a libpcap-dev
+build dependency. On 32-bit Linux with 64-bit time_t (musl 1.2+, glibc
+with _TIME_BITS=64), struct timeval is 16 bytes while the hand definition
+is 8 bytes. A libpcap built against time64 returns struct pcap_pkthdr
+with caplen at offset 16, but masscan reads it at offset 8, yielding a
+garbage caplen (about 630k in our test) and dropping all received packets.
+
+Use <sys/time.h>'s timeval on Linux so the layout matches the libpcap
+loaded at runtime. On x86_64 Linux the layout is unchanged.
+
+Upstream: https://github.com/robertdavidgraham/masscan/pull/866
+Signed-off-by: Jane Doe <daanbiere@gmail.com>
+---
+--- a/src/stub-pcap.h
++++ b/src/stub-pcap.h
+@@ -23,6 +23,13 @@
+ #if __NetBSD__
+ #include <sys/time.h>
+ #define pcap_timeval timeval
++#elif defined(__linux__)
++/* libpcap's struct pcap_pkthdr embeds the system struct timeval. On 32-bit
++ * Linux with 64-bit time_t (musl 1.2+, glibc with _TIME_BITS=64) that is a
++ * 16-byte struct, not two 32-bit longs; use the real system type so the
++ * layout matches the libpcap copy we load at runtime. */
++#include <sys/time.h>
++#define pcap_timeval timeval
+ #else
+ struct pcap_timeval {
+         long    tv_sec;         /* seconds */
