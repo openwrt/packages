@@ -1,0 +1,23 @@
+#!/bin/sh
+# fw4 flushes dynamic rules even when /etc/config/firewall is unchanged.
+# Leave custom configurations and stopped services alone.
+case "$(uci -q get upnpd.config.enabled)" in
+	0|off|no|false|disabled) exit 0 ;;
+esac
+[ -z "$(uci -q get upnpd.config.config_file)" ] || exit 0
+[ -s "$(uci -q get upnpd.config.upnp_lease_file)" ] ||
+	[ -s "$(uci -q get upnpd.config.upnp_lease_file6)" ] || exit 0
+
+# miniupnpd can itself call fw4 while starting with the procd lock held.
+# Share the lock with rc.common and never wait for it from inside fw4.
+exec 1000>/var/lock/procd_miniupnpd.lock
+flock -n 1000 || exit 0
+/etc/init.d/miniupnpd running || exit 0
+
+# Do not recurse into fw4 if the nftables include files are missing.
+nft list chain inet fw4 upnp_forward >/dev/null 2>&1 || exit 0
+
+# fw4 holds its lock until this include returns. With external_zone set,
+# restart calls "fw4 zone" and needs that lock. Keep the procd lock in
+# the background child while letting fw4 finish.
+/etc/init.d/miniupnpd restart </dev/null >/dev/null 2>&1 &
