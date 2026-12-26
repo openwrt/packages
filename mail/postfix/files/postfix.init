@@ -10,11 +10,15 @@ extra_command "flush" "Force delivery: attempt to deliver every message in the d
 extra_command "postinst" "Force running a script that checks for users, group, configuration, permissions, etc"
 
 postinst() {
+	local hostname domain
+
 	if [ -z "$(postconf -nh myhostname)" ]; then
-		postconf -e "myhostname = $(uci get system.@system[0].hostname)"
+		hostname="$(uci -q get system.@system[0].hostname)"
+		postconf -e "myhostname = ${hostname:-$(cat /proc/sys/kernel/hostname)}"
 	fi
 	if [ -z "$(postconf -nh mydomain)" ]; then
-		postconf -e "mydomain = $(uci get dhcp.@dnsmasq[0].domain)"
+		domain="$(uci -q get dhcp.@dnsmasq[0].domain)"
+		[ -n "$domain" ] && postconf -e "mydomain = $domain"
 	fi
 	if [ -z "$(postconf -nh mynetworks_style)" ]; then
 		postconf -e "mynetworks_style = subnet"
@@ -28,7 +32,8 @@ postinst() {
 	postfix set-permissions
 	postfix post-install upgrade-source
 	postfix upgrade-configuration
-	newaliases
+	# the newaliases link may not exist yet on first install
+	/usr/sbin/sendmail.postfix -bi
 	postmap $(postconf -h config_directory)/virtual
 	postfix check
 }
