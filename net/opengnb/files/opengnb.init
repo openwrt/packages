@@ -1,0 +1,127 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Charles Chan <hollidgelongsun157@gmail.com>
+
+START=80
+STOP=20
+USE_PROCD=1
+
+PROG=/usr/sbin/gnb
+
+append_index_addr() {
+	[ -n "$1" ] && index_csv="${index_csv:+$index_csv,}$1"
+}
+
+append_node_addr() {
+	[ -n "$1" ] && node_addr_csv="${node_addr_csv:+$node_addr_csv,}$1"
+}
+
+append_node_route() {
+	[ -n "$1" ] && node_route_csv="${node_route_csv:+$node_route_csv,}$1"
+}
+
+append_extra_arg() {
+	[ -n "$1" ] && procd_append_param command "$1"
+}
+
+start_instance() {
+	local cfg="$1"
+	local enabled mode conf_dir nodeid passcode ifname listen mtu crypto
+	local ctl_block console_log_level
+	local multi_socket ipv4_only ipv6_only quiet log_stdout log_stderr
+	local index_csv="" node_addr_csv="" node_route_csv=""
+
+	config_get_bool enabled "$cfg" 'enabled' 0
+	[ "$enabled" -gt 0 ] || return 0
+
+	config_get mode "$cfg" 'mode' 'full'
+	case "$mode" in
+	full)
+		config_get conf_dir "$cfg" 'conf_dir' "/etc/opengnb/$cfg"
+		if [ ! -f "$conf_dir/node.conf" ]; then
+			logger -t opengnb -p daemon.err "Skipping instance '$cfg': $conf_dir/node.conf not found"
+			return 1
+		fi
+		;;
+	lite)
+		config_get nodeid "$cfg" 'nodeid'
+		if [ -z "$nodeid" ]; then
+			logger -t opengnb -p daemon.err "Skipping lite instance '$cfg': missing option 'nodeid'"
+			return 1
+		fi
+		config_list_foreach "$cfg" 'index_address' append_index_addr
+		config_list_foreach "$cfg" 'node_address' append_node_addr
+		config_list_foreach "$cfg" 'node_route' append_node_route
+		config_get passcode "$cfg" 'passcode'
+		;;
+	index)
+		;;
+	*)
+		logger -t opengnb -p daemon.err "Skipping instance '$cfg': unknown mode '$mode'"
+		return 1
+		;;
+	esac
+
+	config_get ifname "$cfg" 'ifname'
+	config_get listen "$cfg" 'listen'
+	config_get mtu "$cfg" 'mtu'
+	config_get crypto "$cfg" 'crypto'
+	config_get ctl_block "$cfg" 'ctl_block'
+	config_get console_log_level "$cfg" 'console_log_level' '0'
+
+	config_get_bool multi_socket "$cfg" 'multi_socket' 0
+	config_get_bool ipv4_only "$cfg" 'ipv4_only' 0
+	config_get_bool ipv6_only "$cfg" 'ipv6_only' 0
+	config_get_bool quiet "$cfg" 'quiet' 1
+	config_get_bool log_stdout "$cfg" 'log_stdout' 0
+	config_get_bool log_stderr "$cfg" 'log_stderr' 1
+
+	procd_open_instance "$cfg"
+	procd_set_param command "$PROG" --systemd
+
+	case "$mode" in
+	full)
+		procd_append_param command -c "$conf_dir"
+		procd_set_param file "$conf_dir/node.conf"
+		[ -f "$conf_dir/route.conf" ] && procd_append_param file "$conf_dir/route.conf"
+		[ -f "$conf_dir/address.conf" ] && procd_append_param file "$conf_dir/address.conf"
+		;;
+	lite)
+		procd_append_param command -n "$nodeid"
+		[ -n "$index_csv" ] && procd_append_param command -I "$index_csv"
+		[ -n "$node_addr_csv" ] && procd_append_param command -a "$node_addr_csv"
+		[ -n "$node_route_csv" ] && procd_append_param command -r "$node_route_csv"
+		[ -n "$passcode" ] && procd_append_param command -p "$passcode"
+		;;
+	index)
+		procd_append_param command -P
+		;;
+	esac
+
+	[ "$mode" != "index" ] && [ -n "$ifname" ] && procd_append_param command -i "$ifname"
+	[ -n "$listen" ] && procd_append_param command -l "$listen"
+	[ -n "$mtu" ] && procd_append_param command --mtu="$mtu"
+	[ -n "$crypto" ] && procd_append_param command --crypto="$crypto"
+	[ -n "$ctl_block" ] && procd_append_param command -b "$ctl_block"
+	[ "$multi_socket" -gt 0 ] && procd_append_param command --multi-socket=on
+	[ "$ipv4_only" -gt 0 ] && procd_append_param command -4
+	[ "$ipv6_only" -gt 0 ] && procd_append_param command -6
+	[ "$quiet" -gt 0 ] && procd_append_param command -q
+	[ -n "$console_log_level" ] && procd_append_param command --console-log-level="$console_log_level"
+
+	config_list_foreach "$cfg" 'extra_args' append_extra_arg
+
+	procd_set_param respawn
+	procd_set_param stdout "$log_stdout"
+	procd_set_param stderr "$log_stderr"
+	procd_close_instance
+}
+
+start_service() {
+	config_load 'opengnb'
+	config_foreach start_instance 'instance'
+}
+
+service_triggers() {
+	procd_add_reload_trigger 'opengnb'
+}
