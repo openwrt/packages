@@ -2695,13 +2695,25 @@ function allow(string) {
 		if (!c) continue;
 		output.verbose('  ' + c + ' ');
 		let escaped = replace(c, /\./g, '\\.');
+		// Allowing a domain removes the block for that exact name AND every
+		// subdomain of it (a left boundary of start-of-field or a literal '.'),
+		// while leaving unrelated names that merely share the suffix as a
+		// substring (myDOMAIN, DOMAIN.evil.com) untouched. Each mode's on-disk
+		// format needs its own boundary anchors.
 		switch (split(cfg.dns, '.')[0]) {
 		case 'dnsmasq':
-			sed_inplace(sprintf('\\:/\\(/%s\\|.%s\\):d', escaped, escaped), dns_output.file);
+			// Domain sits between '/' (or a space, for addnhosts) and '/' (or
+			// end-of-line): server=/d/, local=/d/, ipset=/d/adb, '127.0.0.1 d'.
+			sed_inplace(sprintf('\\:[/. ]%s\\(/\\|$\\):d', escaped), dns_output.file);
 			break;
 		case 'smartdns':
+			// Bare domain, one per line.
+			sed_inplace(sprintf('/\\(^\\|\\.\\)%s$/d', escaped), dns_output.file);
+			break;
 		case 'unbound':
-			sed_inplace(sprintf('\\:\\("%s\\|.%s"\\):d', escaped, escaped), dns_output.file);
+			// local-zone: "d." always_nxdomain — domain between '"' and the
+			// trailing '."'.
+			sed_inplace(sprintf('\\:[."]%s\\.":d', escaped), dns_output.file);
 			break;
 		}
 		output.ok();
