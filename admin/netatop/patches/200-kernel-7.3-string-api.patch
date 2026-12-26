@@ -1,0 +1,32 @@
+From 37d5542fb973e84f937173b74960465baada2c5f Mon Sep 17 00:00:00 2001
+From: gongzi miao <miaogongzi0227@gmail.com>
+Date: Thu, 8 Oct 2026 08:43:34 +0800
+Subject: [PATCH] netatop: preserve the fixed-width command on Linux 7.3
+
+The kernel no longer provides strncpy(). The command field exported
+to userspace is COMLEN bytes wide. Copy up to that many bytes and
+zero-pad shorter names without reserving a byte for a terminator.
+
+Upstream-Status: Pending
+Signed-off-by: gongzi miao <miaogongzi0227@gmail.com>
+
+--- a/module/netatop.c
++++ b/module/netatop.c
+@@ -89,6 +89,7 @@
+ #include <linux/sched.h>
+ #include <linux/skbuff.h>
+ #include <linux/types.h>
++#include <linux/string.h>
+ #include <linux/file.h>
+ #include <linux/kthread.h>
+ #include <linux/seq_file.h>
+@@ -994,7 +995,8 @@ get_taskinfo(pid_t id, char type)
+ 		tip->btime++;
+ #endif
+ 
+-	strncpy(tip->command, current->comm, COMLEN);
++	memcpy_and_pad(tip->command, COMLEN, current->comm,
++		       strnlen(current->comm, COMLEN), 0);
+ 
+ 	return tip;
+ }
