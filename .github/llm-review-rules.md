@@ -110,6 +110,7 @@ a version bump has to fix.
 
 - **Generic version check.** The CI automatically runs generic runtime checks on all package executables, executing them with version/help flags (e.g. `--version`, `--help`) and expecting the output to contain `PKG_VERSION`.
 - **Add `test-version.sh` for overrides.** If the package executables do not support these flags or do not output the version string, the generic test will fail. To override/bypass this check, a `test-version.sh` script must be added to the package's directory (e.g. checking the package name and returning 0).
+- **No hidden crashes.** `test-version.sh` is for programs that cannot print their version. When a PR adds one that does not start the program, for example because it reads the version with `strings`, and does not say why, ask what happens when the program is started.
 - **Add `test.sh` for custom tests.** A `test.sh` script can be added for custom runtime tests. Note that because generic tests are forced by default in CI, `test-version.sh` is still required if the executables fail the generic version check.
 - **Avoid quiet mode in grep.** Do not use `grep -q` (or `--quiet`) in `test.sh` or `test-version.sh` scripts when checking output or version strings. Leaving the matched lines in the output ensures that the printed version or status is logged and visible in CI/CD build logs.
 
@@ -131,6 +132,8 @@ a version bump has to fix.
 - **Use procd.** Service/init scripts (installed to `/etc/init.d/`) must use the procd process management system. They must include `USE_PROCD=1` and define `start_service()`.
 - **Avoid legacy backgrounding.** Do not use manually written daemon management (e.g. backgrounding with `&`, custom `stop()` loops, manual PID files) unless there is a strong, explicitly stated reason.
 - **Shebang.** All init scripts must use the shebang `#!/bin/sh /etc/rc.common`.
+- **Dedicated user for network services.** A new service that listens on the network should run as its own user, as described in [Network services](../CONTRIBUTING.md#network-services). When it runs as root and the PR does not say why, ask. Do not ask for this on a version bump of an existing package.
+- **Not open before it is set up.** When a new service has to be set up first, for example with a password, it must not accept connections on all addresses (`0.0.0.0` or `::`) right after the installation. Suggest shipping it disabled or letting it listen only on localhost.
 
 ## Configuration Files (`conffiles`)
 
@@ -144,6 +147,11 @@ a version bump has to fix.
 ## Maintainer Info
 
 - **New packages require a maintainer.** When a new package is introduced, a `PKG_MAINTAINER` field must be defined in the Makefile, formatted as `Name <email>`.
+
+## New network services
+
+- **Maintained upstream.** Look at the last release and the last commits. When nothing has happened there for years, ask whether upstream still fixes bugs, and say that unmaintained projects are not accepted.
+- **`PKG_CPE_ID`.** Suggest it when the software has a CPE name. Look the name up in the [CPE search of the NVD](https://nvd.nist.gov/products/cpe/search) and never guess it.
 
 ## Backports / cherry-picks
 

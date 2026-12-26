@@ -134,6 +134,49 @@ exempt, because OpenWrt developers can change the files there. Existing
 packages that install these files from the archive should move them to
 `files/` when they are next updated.
 
+### Services
+
+A service needs an init script that uses
+[procd](https://openwrt.org/docs/guide-developer/procd-init-scripts). Set
+`USE_PROCD=1` and describe the service in `start_service`.
+
+- Keep the program in the foreground, so that procd can watch and stop it. PID
+  files, `&` and a `stop` function of your own are not needed. With
+  `procd_set_param respawn` it is started again after a crash.
+- Add `service_triggers` with `procd_add_reload_trigger`, so that the service
+  notices when its UCI config changes. procd restarts a running service only
+  if something in its description changed, so list the files that it reads
+  with `procd_set_param file`.
+- Send the output to the system log with `procd_set_param stdout 1` and
+  `procd_set_param stderr 1`.
+
+### Network services
+
+A bug in a service that listens on the network can be used from outside, so
+these packages need a bit more care.
+
+- Run the service as its own user. Create the user with `USERID` in the
+  Makefile and set it with `procd_set_param user` in the init script. A
+  service that needs a single privilege, such as a port below 1024, can keep
+  it with `procd_set_param capabilities` and a JSON file in
+  `/etc/capabilities/`, which only works together with `procd_add_jail`. The
+  `adguardhome` package shows all of this. If the service has to run as root,
+  say why in the pull request.
+- A service starts as soon as its package is installed. If it has to be set up
+  first, for example with a password, do not let it accept connections from
+  everywhere before that. Ship it disabled or let it listen only on localhost.
+  `netstat -lntup` shows the addresses it listens on, `0.0.0.0` and `::` mean
+  all of them.
+- Before you propose a new service, look at how it checks the data that it
+  gets from the network. Do not add one whose upstream no longer fixes bugs.
+- Set `PKG_CPE_ID` if the software has a
+  [CPE name](https://nvd.nist.gov/products/cpe/search), so that the
+  [uscan report](https://sdwalker.github.io/uscan/index.html) lists its known
+  CVEs.
+- If you find a vulnerability, read the
+  [security policy](https://github.com/openwrt/openwrt/blob/main/SECURITY.md)
+  first. It says what to report in private.
+
 ### Patches
 
 Patches live in `<package>/patches/`, are managed with quilt, and are expected
@@ -350,9 +393,13 @@ package:
 - **Version check** — attempts to detect the package version by running each
   executable with common flags (`--version`, `-V`, `--help`, etc.) and checking
   the output for `PKG_VERSION`.
+- **Crash check** — fails if a program crashes with every one of these flags.
+  It is skipped if the package has a `test-version.sh`.
 - **Hardcoded path check** — scans ELF binaries for leftover build directory
   paths (`/build_dir/`).
 - **Strip check** — warns if ELF binaries are not stripped.
+- **Text relocation check** — fails if a program has text relocations, because
+  musl can't start such a program. For a library it is only a warning.
 - **Linked library check** — verifies that all shared library dependencies are
   present on the system.
 - **SONAME check** — for libraries in standard library paths, verifies that the
@@ -394,6 +441,19 @@ case "$1" in
 esac
 ```
 
+The version check does not notice a service that crashes after its start. A
+package with a service can use `test.sh` to start it with the config that it
+ships and to check that it keeps running:
+
+```shell
+#!/bin/sh
+
+food --foreground --config /etc/food.conf &
+pid=$!
+sleep 5
+kill "$pid" || { echo "food did not keep running"; exit 1; }
+```
+
 #### `test-version.sh` — Version check override
 
 When the generic version check cannot detect the version automatically (e.g.
@@ -401,6 +461,9 @@ the binary does not support `--version` or reports it in a non-standard way),
 a `test-version.sh` script can override the version check logic. When this
 script is present, the generic version detection is skipped entirely and the
 script is responsible for verifying the version.
+
+If a program crashes in the test, find out why before you add this script. QEMU
+can be the reason, but so can a bug in the package.
 
 The script receives `PKG_NAME` and `PKG_VERSION` as environment variables and
 should use a `case` statement to handle individual sub-packages. Packages that
