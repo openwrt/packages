@@ -8,16 +8,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=librespeed-cli-rust
-PKG_VERSION:=1.2.0
-PKG_RELEASE:=3
+PKG_VERSION:=1.3.0
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION)-vendor.tar.zst
 PKG_SOURCE_URL:=@OPENWRT
 PKG_SOURCE_PROTO:=cargo-vendor-github
 PKG_VENDOR_REPO:=librespeed/speedtest-cli-rust
 PKG_VENDOR_TAG:=v$(PKG_VERSION)
-PKG_VENDOR_HASH:=14362549f3f210b6aa6cd1f06bf00e115f9f82519cff756264718f8f1bd53b2b
-PKG_HASH:=1d5cedb116373fb8e686b42d66d3c4250e5ef7b79567a2d69c1e72eb7759403b
+PKG_VENDOR_HASH:=8fc9a9b760db3c450d9c2038bcbd2b415c0c316abc43389500885a5d42f0b67b
+PKG_HASH:=f7e70698cccc43d329c6f8d3f8c4335b577bb472036ef3c1d482db258702415b
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
 PKG_LICENSE:=LGPL-3.0-only
@@ -48,10 +48,9 @@ define Package/librespeed-cli-rust/description
   /usr/bin/librespeed-cli, hence the conflict.
 endef
 
-# rustls' default crypto backend, ring, does build here, but it has no assembly
-# for big-endian PowerPC and falls back to its portable C: on mpc85xx its
-# AES-GCM measured under half of libopenssl's throughput. libopenssl is in the
-# image anyway, so linking against it is both faster and one TLS stack fewer.
+# The default, rustls with AWS-LC, has no assembly for big-endian PowerPC and
+# would run portable C there. libopenssl has it and other packages share it, so
+# link against that. HTTP/2 is a default feature too and is left out with it.
 RUST_PKG_FEATURES:=native-tls
 CARGO_PKG_ARGS+= --no-default-features
 
