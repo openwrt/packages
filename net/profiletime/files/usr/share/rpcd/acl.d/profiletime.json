@@ -1,0 +1,37 @@
+{
+	"profiletime": {
+		"description": "Grant access to ProfileTime parental control",
+		"read": {
+			"ubus": {
+				"uci": [
+					"get"
+				],
+				"profiletime": [
+					"capabilities",
+					"devices",
+					"edit_snapshot",
+					"status",
+					"validate"
+				]
+			},
+			"uci": [
+				"profiletime"
+			]
+		},
+		"write": {
+			"ubus": {
+				"profiletime": [
+					"add_time",
+					"profile_apply",
+					"profile_create",
+					"profile_delete",
+					"profiles_reorder",
+					"set_enabled",
+					"set_block",
+					"refresh",
+					"reset"
+				]
+			}
+		}
+	}
+}
