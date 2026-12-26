@@ -22,7 +22,7 @@ define Package/bsbf-bonding
   CATEGORY:=Network
   TITLE:=bsbf-bonding
   URL:=https://github.com/bondingshouldbefree/
-  DEPENDS:=+bsbf-client-web +bsbf-mptcp +bsbf-rate-limiting +xray-core
+  DEPENDS:=+bsbf-client-web +bsbf-mptcp +bsbf-rate-limiting +PACKAGE_bsbf-bonding:xray-core
 endef
 
 define Package/bsbf-bonding/description
