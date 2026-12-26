@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=samba
-PKG_VERSION:=4.24.5
+PKG_VERSION:=4.25.2
 PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
@@ -11,7 +11,7 @@ PKG_SOURCE_URL:= \
 		https://ftp.riken.jp/net/samba/samba/stable/ \
 		https://www.nic.funet.fi/index/samba/pub/samba/stable/ \
 		https://download.samba.org/pub/samba/stable/
-PKG_HASH:=6d5d7ee82f5ce9da4135086c9b184e47a58b4b023565f58abbb1f8c8a922306b
+PKG_HASH:=d9b01dace5cadbc39f103eec4def471edce9af6c84f5ade95ecf47ddf0509f26
 
 PKG_BUILD_FLAGS:=gc-sections
 
