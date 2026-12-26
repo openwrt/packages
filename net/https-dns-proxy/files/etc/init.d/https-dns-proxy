@@ -214,7 +214,27 @@ append_parm() {
 	local skip_value="$5"
 	local _loctmp
 	config_get _loctmp "$section" "$option" "$default"
-	[ -n "$_loctmp" ] && [ "$_loctmp" != "$skip_value" ] && xappend "$switch $_loctmp"
+	case "$_loctmp" in
+		''|"$skip_value") return 0;;
+		*[[:space:]]*) logger -t "$packageName" "Ignoring $option of $section, it contains a space"; return 1;;
+	esac
+	xappend "$switch $_loctmp"
+}
+
+# The proxy opens this file as root, before it drops its rights. An instance
+# with a logfile elsewhere uses the global one, if that is allowed.
+append_logfile() {
+	local _loctmp i
+	config_get _loctmp "$1" 'logfile'
+	for i in "$_loctmp" "$global_logfile"; do
+		case "$i" in
+			'') continue;;
+			*[[:space:]]*|*/../*) ;;
+			/var/log/?*|/tmp/log/?*|/mnt/?*) xappend "-l $i"; return 0;;
+		esac
+		logger -t "$packageName" "Ignoring a logfile of $1, it has to be under /var/log or /mnt, without spaces"
+	done
+	return 0
 }
 
 append_cnt() {
@@ -239,7 +259,7 @@ append_boot() {
 	local _loctmp _newtmp i
 	config_get _loctmp "$section" "$option" "$default"
 	[ -z "$_loctmp" ] && return 0
-	IFS=" ,"
+	IFS="$(printf '\n\t ,')"
 	for i in $_loctmp; do
 		case "$force_ip_family" in
 			ipv4) is_ipv4 "$i" || continue;;
@@ -339,7 +359,7 @@ start_instance() {
 	append_parm "$cfg" 'ca_certs_file'      '-C' "$global_ca_certs_file"
 	append_parm "$cfg" 'user'               '-u' "$global_user"
 	append_parm "$cfg" 'group'              '-g' "$global_group"
-	append_parm "$cfg" 'logfile'            '-l' "$global_logfile"
+	append_logfile "$cfg"
 	append_parm "$cfg" 'statistic_interval' '-s' "$global_statistic_interval" '0'
 	append_parm "$cfg" 'log_limit'          '-F' "$global_log_limit"          '0'
 	append_cnt  "$cfg" 'verbosity'          '-v' "$global_verbosity"
