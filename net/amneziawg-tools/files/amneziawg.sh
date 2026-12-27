@@ -65,12 +65,8 @@ proto_amneziawg_setup() {
 	local private_key listen_port mtu fwmark addresses ip6prefix nohostroute tunlink
 
 	# AmneziaWG specific parameters
-	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 \
-		awg_s3 awg_s4 awg_h1 awg_h2 awg_h3 \
-		awg_h4 awg_i1 awg_i2 awg_i3 awg_i4 \
-		awg_i5 awg_header_protection_key awg_content_padding_addition awg_rekey_after_time awg_rekey_timeout \
-		awg_reject_after_time awg_keepalive_timeout awg_max_handshake_attempts awg_random_trailers awg_disable_cookies \
-		awg_opt awg_setting awg_name
+	local awg_opt awg_setting awg_name awg_value awg_random_trailers \
+		awg_disable_cookies
 
 	ensure_key_is_generated "${config}"
 
@@ -85,36 +81,9 @@ proto_amneziawg_setup() {
 	config_get tunlink "${config}" "tunlink"
 
 	# AmneziaWG specific parameters
-	for awg_opt in awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_s3 \
-		awg_s4 awg_h1 awg_h2 awg_h3 awg_h4 awg_i1 \
-		awg_i2 awg_i3 awg_i4 awg_i5 awg_header_protection_key awg_content_padding_addition \
-		awg_rekey_after_time awg_rekey_timeout awg_reject_after_time awg_keepalive_timeout awg_max_handshake_attempts; do
-		config_get "${awg_opt}" "${config}" "${awg_opt}"
-	done
-
 	for awg_opt in awg_random_trailers awg_disable_cookies; do
 		config_get_bool "${awg_opt}" "${config}" "${awg_opt}" ""
 	done
-
-	# AmneziaWG specific parameters
-	if [ -n "${awg_jmin}" ] && [ -n "${awg_jmax}" ] && [ "${awg_jmin}" -gt "${awg_jmax}" ]; then
-		logger -t "amneziawg" "error: awg_jmin (${awg_jmin}) must not be greater than awg_jmax (${awg_jmax})"
-		proto_setup_failed "${config}"
-		exit 1
-	fi
-
-	local awg_padding awg_value
-	if [ -n "${awg_header_protection_key}" ]; then
-		for awg_padding in awg_s1 awg_s2 awg_s3 awg_s4; do
-			config_get awg_value "${config}" "${awg_padding}"
-
-			if [ -z "${awg_value}" ] || [ "${awg_value}" -lt 12 ]; then
-				logger -t "amneziawg" "error: ${awg_padding} must be at least 12 when awg_header_protection_key is set"
-				proto_setup_failed "${config}"
-				exit 1
-			fi
-		done
-	fi
 
 	# Add the link only if it didn't already exist
 	ip -br link show "${config}" >/dev/null 2>&1 || ip link add dev "${config}" type amneziawg
