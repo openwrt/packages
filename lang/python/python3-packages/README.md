@@ -28,7 +28,7 @@ Why should it be so
 
 1. Installing target cryptography requires host installation of cffi module
 2. cryptography requires setuptools and pip will install its own copy with
-   --ignore-installed.  When PACKAGE_python3-setuptools is also selected, opkg
+   --ignore-installed.  When PACKAGE_python3-setuptools is also selected, apk
    will complain of data file clashes if it was not removed here.
 
 Pip will handle dependency requirements of python3 modules, but external
@@ -69,4 +69,3 @@ the setup.py hardcoding host include directory
 	CONFIG_PACKAGE_python3-packages-list="https://github.com/dlitz/pycrypto/archive/v2.7a1.tar.gz"
 	CONFIG_PACKAGE_python3-packages-envs="ac_cv_header_wmmintrin_h=no build_alias=$(GNU_HOST_NAME) host_alias=$(GNU_TARGET_NAME) target_alias=$(GNU_TARGET_NAME)"
 	CONFIG_PACKAGE_python3-packages-extra-deps="libgmp.so.10"
-

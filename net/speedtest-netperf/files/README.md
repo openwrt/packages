@@ -31,16 +31,9 @@ After running `speedtest-netperf.sh`, if latency is seen to increase much during
 ## Installation
 
 This package and its dependencies should be installed from the official OpenWrt software repository with the command:
-`opkg install speedtest-netperf`
+`apk add speedtest-netperf`
 
 If unavailable, search for and try to directly download the same package for a newer OpenWrt release, since it is architecture-independent and very portable.
-
-As a last resort, you may download and install the latest version directly from the author's personal repo: e.g.
-```
-cd /tmp
-uclient-fetch https://github.com/guidosarducci/papal-repo/raw/master/speedtest-netperf_1.0.0-1_all.ipk
-opkg install speedtest-netperf_1.0.0-1_all.ipk
-```
 
 ## Usage
 

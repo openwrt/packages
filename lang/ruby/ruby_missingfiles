@@ -51,12 +51,6 @@ function list_staging_files {
 		-print | sort | sed -e 's,^\./,/,'
 }
 
-function list_ipkg_files {
-	for OPKG; do
-		tar --to-stdout -xzf "$OPKG" ./data.tar.gz | tar tzv | grep -v ^d | sed -e 's,.* \./,./,;s/ -> .*//'
-	done | sort -u | grep -v ./usr/lib/ruby/ruby...-bin
-}
-
 function list_apk_file {
 	local pkg
 	$HOST_STAGING_DIR/bin/apk adbdump --allow-untrusted "$@" |
@@ -79,6 +73,4 @@ if ! [ -e "$1" ]; then
 	exit 1
 fi
 printf '%-62s %-62s\n' "Installed in Staging" "From Packages Files"
-#diff -d -y <(list_staging_files "$STAGING_DIR") <(list_ipkg_files "$@") -W $COLUMNS
 diff -d -y <(list_staging_files "$STAGING_DIR") <(list_apk_file "$@") -W $COLUMNS
-

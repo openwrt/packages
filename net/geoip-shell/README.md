@@ -116,7 +116,7 @@ _<details><summary>Example</summary>_
 
 **To update or re-install geoip-shell:** run the -install script from the (updated) distribution directory. It will first run the -uninstall script of the older/existing version, then install the new version.
 
-On OpenWrt, if installed via an ipk package: `opkg uninstall <geoip-shell|geoip-shell-iptables>`
+On OpenWrt, if installed via an apk package: `apk del <geoip-shell|geoip-shell-iptables>`
 
 ## **Pre-requisites**
 - **Linux**. Tested on Debian-like systems and on OpenWrt, should work on any desktop/server distribution and possibly on some other embedded distributions.
@@ -141,4 +141,3 @@ For information about OpenWrt support, read the [OpenWrt README](OpenWrt-README.
 ## **Privacy**
 geoip-shell does not share your data with anyone.
 If you are using the ipdeny source then note that they are a 3rd party which has its own data privacy policy.
-

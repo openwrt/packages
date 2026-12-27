@@ -21,8 +21,8 @@ Stubby](https://dnsprivacy.org/wiki/display/DP/About+Stubby) page.
 
 ## Installation
 
-Installation of this package can be achieved at the command line using `opkg
-install stubby`, or via the LUCI Web Interface. Installing the stubby package
+Installation of this package can be achieved at the command line using `apk add
+stubby`, or via the LUCI Web Interface. Installing the stubby package
 will also install the required dependency packages, including the
 `ca-bundle` package.
 
@@ -51,7 +51,7 @@ server forward to stubby.
 ### Upstream resolvers
 
 The default package configuration uses the CloudFlare resolvers, configured for
-both IPv4 and IPv6. 
+both IPv4 and IPv6.
 
 CloudFlare have not published SPKI pinsets, and even though they are available,
 they have made no commitment to maintaining them. Using the currently known SPKI
@@ -104,7 +104,7 @@ the OpenWrt device is first brought up, there is a possibility that DNS queries
 can go to ISP provided DNS servers ahead of dnsmasq and stubby being active. In
 order to mitigate this leakage, it's necessary to ensure that upstream resolvers
 aren't available, and the only DNS resolver used by the system is
-dnsmasq+stubby. 
+dnsmasq+stubby.
 
 This requires setting the option `peerdns` to `0` and the option `dns` to the
 loopback address for both the `wan` and `wan6` interfaces in the
@@ -126,7 +126,7 @@ The same outcome can also be achieved using the LUCI web interface as follows:
 5. Enter `127.0.0.1` in the "Use custom DNS servers" dialogue box.
 6. Repeat the above steps for the WAN6 interface, but use the address `0::1`
    instead of `127.0.0.1`.
-   
+
 ### Enabling DNSSEC
 
 The configuration described above ensures that DNS queries are executed over TLS
@@ -148,7 +148,9 @@ configure in the LUCI web interface. Both options are detailed below, and both
 require that the `dnsmasq` package on the OpenWrt device is replaced with the
 `dnsmasq-full` package. That can be achieved by running the following command:
 
-    opkg install dnsmasq-full --download-only && opkg remove dnsmasq && opkg install dnsmasq-full --cache . && rm *.ipk
+```
+apk update && apk fetch dnsmasq-full && apk del dnsmasq && apk add --allow-untrusted ./dnsmasq-full-*.apk && rm *.apk
+```
 
 #### DNSSEC by stubby
 
@@ -158,7 +160,7 @@ which can be done by editing the file directly or by executing the commands:
 
     uci set stubby.global.dnssec_return_status=1
     uci commit && reload_config
-    
+
 With stubby performing DNSSEC validation, dnsmasq needs to be configured to
 proxy the DNSSEC data to clients. This requires setting the option `proxydnssec`
 to 1 in the dnsmasq configuration in `/etc/config/dhcp`. That can be achieved by
@@ -191,7 +193,7 @@ Having configured DNSSEC validation using one of the two approaches above, it's
 important to check it's actually working. The following command can be used:
 
     dig dnssectest.sidn.nl +dnssec +multi @192.168.1.1
-    
+
 This command should return output like the following:
 
     ; <<>> DiG 9.11.4-P1-RedHat-9.11.4-5.P1.fc28 <<>> dnssectest.sidn.nl +dnssec +multi @192.168.1.1
@@ -243,7 +245,7 @@ will be managed through UCI.
 
 This specifies an interface to trigger stubby start up on; stubby startup will
 be triggered by a procd signal associated with this interface being ready. If
-this interface is restarted, stubby will also be restarted. 
+this interface is restarted, stubby will also be restarted.
 
 This option can also be set to `'timed'`, in which case a time, specified by the
 option `triggerdelay`, will be waited before starting stubby.
@@ -252,7 +254,7 @@ option `triggerdelay`, will be waited before starting stubby.
 #### `option triggerdelay`
 
 If the `trigger` option specifies an interface, this option sets the time that
-is waited after the procd signal is received before starting stubby. 
+is waited after the procd signal is received before starting stubby.
 
 If `trigger` is set to `'timed'` then this is the delay before starting stubby.
 This option is specified in seconds and defaults to the value `'2'`.

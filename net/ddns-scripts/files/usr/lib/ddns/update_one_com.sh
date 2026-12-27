@@ -2,7 +2,7 @@
 
 # ONE.COM DDNS SCRIPT
 # REQUIRES CURL
-# $ opkg install curl
+# $ apk add curl
 
 # SCRIPT BY LUGICO
 # CONTACT: main@lugico.de

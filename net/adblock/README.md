@@ -138,7 +138,7 @@ Support of the following fully pre-configured domain blocklist feeds (free for p
 
 <a id="installation-and-usage"></a>
 ## Installation & Usage
-* Make a backup and update your local opkg/apk repository
+* Make a backup and update your local apk repository
 * Install the LuCI companion package `luci-app-adblock` which also installs the main `adblock` package as a dependency
 * Enable the adblock system service (System -> Startup) and enable adblock itself (adblock -> General Settings)
 * It's strongly recommended to use the LuCI frontend to easily configure all aspects of adblock, the application is located in LuCI under the `Services` menu

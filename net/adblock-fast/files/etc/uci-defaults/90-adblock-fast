@@ -16,11 +16,10 @@ old_compat="$(uci -q get "${pkg}.config.config_compat")"
 # ── Transition to list names ─────────────────────────────────────────
 # Adds 'name' to file_url sections that lack one, using the pristine default config
 
-# Find pristine default: apk uses .apk-new, opkg uses -opkg
+# Find pristine default: apk uses .apk-new
 pristine=''
-for f in "/etc/config/${pkg}.apk-new" "/etc/config/${pkg}-opkg"; do
-	[ -s "$f" ] && pristine="$f" && break
-done
+f="/etc/config/${pkg}.apk-new"
+[ -s "$f" ] && pristine=$f
 
 _find_name() { grep -B1 "$1" "$pristine" 2>/dev/null | head -1 | cut -d "'" -f2; }
 

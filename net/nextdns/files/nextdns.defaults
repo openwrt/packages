@@ -1,7 +1,7 @@
 #!/bin/sh
 
 /usr/sbin/nextdns install
-# opkg automatically enables each service, but not image builder,
+# apk automatically enables each service, but not image builder,
 #   so enable it here to cover both cases
 /etc/init.d/nextdns enable
 
