@@ -1,9 +1,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=perl-mail-spamassassin
-PKG_RELEASE:=2
-PKG_VERSION:=4.0.1
-PKG_HASH:=5c6bb222e18405f1a276816d04e1ffc5cc90785e1265714b4506c2b541d6d5e5
+PKG_RELEASE:=1
+PKG_VERSION:=4.0.2
+PKG_HASH:=c521be978cef3d49b1e139477ca60a0bd498345fc98274796e44161fae49a17f
 
 PKG_SOURCE_NAME:=Mail-SpamAssassin
 PKG_SOURCE_URL:=@APACHE/spamassassin/source
@@ -14,7 +14,7 @@ PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 PKG_CPE_ID:=cpe:/a:apache:spamassassin
 
-PKG_BUILD_DEPENDS:=perl-dbi/host perl-html-parser/host perl-net-dns/host perl-netaddr-ip/host
+PKG_BUILD_DEPENDS:=perl-dbi/host perl-html-parser/host perl-net-dns/host perl-netaddr-ip/host openssl
 PKG_INSTALL:=1
 PKG_SOURCE_VERSION:=$(PKG_VERSION)
 
@@ -28,10 +28,11 @@ define Package/spamassassin
   CATEGORY:=Mail
   TITLE:=SpamAssassin
   URL:=https://spamassassin.apache.org/
-  DEPENDS:=perl +perlbase-autoloader +perlbase-config +perlbase-data +perlbase-digest \
-          +perlbase-encode +perlbase-essential +perlbase-file +perlbase-getopt \
-          +perlbase-hash +perlbase-mime +perlbase-net +perlbase-socket \
-          +perl-dbi +perl-html-parser +perl-net-dns +perl-netaddr-ip
+  DEPENDS:=perl +perlbase-autoloader +perlbase-config +perlbase-data \
+          +perlbase-digest +perlbase-encode +perlbase-essential +perlbase-file \
+          +perlbase-getopt +perlbase-hash +perlbase-mime +perlbase-net \
+          +perlbase-socket +perl-dbi +perl-html-parser +perl-net-dns \
+          +perl-netaddr-ip
   VARIANT:=ssl
 endef
 
