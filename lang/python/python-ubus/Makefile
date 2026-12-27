@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-ubus
 PKG_VERSION:=0.1.3
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PYPI_NAME:=ubus
 PKG_HASH:=e737ae171b38836c26bc3e50e9c468afd47d9cc8bc01f33a5b569a05e1d8567f
@@ -20,7 +20,8 @@ PKG_LICENSE_FILES:=LICENSE
 
 PKG_BUILD_DEPENDS:=python-setuptools/host
 
-PYTHON3_PKG_FORCE_DISTUTILS_SETUP:=1
+# setup.py asks for pytest-runner, which only runs the tests
+PYTHON3_PKG_BUILD_ARGS:=--skip-dependency-check
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
