@@ -1,0 +1,24 @@
+From d9758cf31989a63eab67b502bd0d0143bab4b41d Mon Sep 17 00:00:00 2001
+From: Teemu Toivola <git@humdi.net>
+Date: Sun, 29 Nov 2026 19:55:32 +0200
+Subject: [PATCH] fix daemon --initdb from updating the stored system boot time
+ before exiting (closes #296)
+
+The CHANGES hunk is dropped, it does not apply to 2.14.
+
+Upstream-Status: Backport [https://github.com/vergoh/vnstat/commit/d9758cf31989a63eab67b502bd0d0143bab4b41d]
+
+--- a/src/vnstatd.c
++++ b/src/vnstatd.c
+@@ -88,7 +88,10 @@ int main(int argc, char *argv[])
+ 		exit(EXIT_FAILURE);
+ 	}
+ 
+-	detectboot(&s);
++	/* leave the stored boot time untouched when only initializing the database so that the next daemon start can still detect a reboot */
++	if (!s.initdb) {
++		detectboot(&s);
++	}
+ 	preparedatabase(&s);
+ 
+ 	if (s.initdb) {
