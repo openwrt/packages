@@ -73,8 +73,8 @@
 		"flag": "tcp udp 53 853"
 	},
 	"doh":{
-		"url_4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4.txt",
-		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6.txt",
+		"url_4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4_confirmed.txt",
+		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6_confirmed.txt",
 		"rule": "feed 1",
 		"chain": "out",
 		"descr": "public DoH-Server",

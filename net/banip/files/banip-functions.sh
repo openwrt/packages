@@ -1402,6 +1402,22 @@ f_etag() {
 	return "${out_rc}"
 }
 
+# remove the stored etag ids after a failed download, so that the next reload tries again,
+# the placeholder ids of missing country/asn items (404) are kept
+#
+f_etagdrop() {
+	local feed="${1}" feed_suffix="${2}"
+
+	if [ -n "${ban_etagparm}" ] && [ -s "${ban_backupdir}/banIP.etag" ]; then
+		{
+			"${ban_flockcmd}" -x 9
+			"${ban_awkcmd}" -v f="${feed}" -v s="${feed_suffix}" '$1 != f || $NF == "404" || (s != "" && $2 != s)' \
+				"${ban_backupdir}/banIP.etag" >"${ban_backupdir}/banIP.etag.new"
+			"${ban_mvcmd}" -f "${ban_backupdir}/banIP.etag.new" "${ban_backupdir}/banIP.etag"
+		} 9>"${ban_etaglock}"
+	fi
+}
+
 # load file in nftset
 #
 f_nftload() {
@@ -2022,6 +2038,7 @@ f_down() {
 						fi
 					elif [ -n "${fetch_rc}" ] && f_hoststat "fail" "${url}" "${fetch_rc}"; then
 						f_log "info" "download for feed '${feed}/${country}' failed, rc: ${fetch_rc}, skip this country"
+						f_etagdrop "${feed}" ".${country}"
 					else
 						f_log "info" "download for feed '${feed}/${country}' failed, skip the remaining downloads of this feed"
 						feed_rc="4"
@@ -2064,6 +2081,7 @@ f_down() {
 						fi
 					elif [ -n "${fetch_rc}" ] && f_hoststat "fail" "${url}" "${fetch_rc}"; then
 						f_log "info" "download for feed '${feed}/${asn}' failed, rc: ${fetch_rc}, skip this asn"
+						f_etagdrop "${feed}" ".${asn}"
 					else
 						f_log "info" "download for feed '${feed}/${asn}' failed, skip the remaining downloads of this feed"
 						feed_rc="4"
@@ -2118,6 +2136,7 @@ f_down() {
 		f_backup "${feed}" "${tmp_load}"
 		feed_rc="${?}"
 	elif [ -z "${restore_rc}" ] && [ "${feed_rc}" != "0" ] && [ "${feed_url}" != "local" ] && [ ! -s "${tmp_nft}" ]; then
+		f_etagdrop "${feed}"
 		f_restore "${feed}" "${feed_url}" "${tmp_load}" "${feed_rc}"
 		feed_rc="${?}"
 	fi

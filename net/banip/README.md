@@ -638,8 +638,8 @@ A feed is a single JSON object, keyed by a unique feed name (no spaces, no speci
 ```json
 	[...]
 	"doh":{
-		"url_4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4.txt",
-		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6.txt",
+		"url_4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4_confirmed.txt",
+		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6_confirmed.txt",
 		"rule": "feed 1",
 		"chain": "out",
 		"descr": "public DoH-Server",
@@ -647,6 +647,8 @@ A feed is a single JSON object, keyed by a unique feed name (no spaces, no speci
 	},
 	[...]
 ```
+
+The `doh` feed uses the `_confirmed` lists by default. They only contain addresses that actually answered a DoH or DNSCrypt request, which keeps false positives on shared hosting addresses low. If you prefer broader coverage, override the `doh` feed in your custom feeds with the complete lists `doh-ipv4.txt` and `doh-ipv6.txt`.  
 
 The object supports the following fields:
 
