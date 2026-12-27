@@ -14,6 +14,16 @@ export const BODY_MAX = 1048576;
 const LINE_MAX = 4096;
 const LINE_LEAD = 256;
 
+// what the shipped probe urls answer with, by host: the start of the body,
+// '' for no content at all
+const REPLIES = {
+	'detectportal.firefox.com': 'success',
+	'captive.apple.com': '<html><head><title>success</title>',
+	'www.msftncsi.com': 'microsoft ncsi',
+	'connectivity-check.ubuntu.com': '',
+	'connectivitycheck.android.com': ''
+};
+
 // lowercased host, port stripped (the host ends up in the dnsmasq rebind
 // allowlist), an IPv6 literal keeps its brackets
 function host(h) {
@@ -125,6 +135,27 @@ export function hostname(h) {
 	return true;
 };
 
+// true if a html page came in place of the known reply of a probe host: a
+// portal that answers the probe itself, without any redirect. Any other
+// unexpected reply is no proof, neither is a html page of an unknown host
+function foreign_page(phost, body) {
+	let want = REPLIES[phost];
+
+	if (want == null)
+		return false;
+
+	body = lc(ltrim(substr(body, 0, LINE_MAX)));
+
+	if (length(want) && index(body, want) == 0)
+		return false;
+
+	for (let tag in [ '<!doctype html', '<html', '<head', '<body', '<form' ])
+		if (index(body, tag) >= 0)
+			return true;
+
+	return false;
+}
+
 export function classify(raw, probe_url, captive) {
 	let i = rindex(raw, MARKER);
 	let json_raw = (i >= 0) ? substr(raw, i + length(MARKER)) : raw;
@@ -161,6 +192,8 @@ export function classify(raw, probe_url, captive) {
 					r.result = sprintf("net cp '%s'", r.html);
 				else if (length(r.js))
 					r.result = sprintf("net cp '%s'", r.js);
+				else if (foreign_page(r.probe_host, html_raw))
+					r.result = sprintf("net cp '%s'", r.probe_host);
 				else
 					r.result = 'net ok';
 			}

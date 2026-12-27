@@ -1095,7 +1095,8 @@ export function create(io, files) {
 				if (access('/etc/init.d/dnsmasq', 'x') != true || !is_file('/etc/config/dhcp') || !length(domain))
 					break;
 
-				if (!rebind_allow(domain))
+				// a portal that answers in place of the probe host needs no entry
+				if (domain == r.probe_host || !rebind_allow(domain))
 					break;
 
 				r = net();

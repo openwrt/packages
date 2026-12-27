@@ -268,6 +268,7 @@ For automated captive portal logins you can reference an external ucode script p
 * 'wifibahn.uc' for german DB railway hotspots
 * 'telekom.uc' for telekom hotspots (DE)
 * 'vodafone.uc' for vodafone hotspots (DE)
+* 'generic-click.uc' for all hotspots that only want a click on 'accept', see below
 * 'generic-user-pass.uc' a template to demonstrate the optional parameter handling in login scripts
 
 A typical and successful captive portal login looks like this:
@@ -279,6 +280,10 @@ user.info trm-3.0.0-r1[26222]: captive portal login script for 'www.wifibahn.de'
 user.info trm-3.0.0-r1[26222]: connected to uplink 'radio1/WIFI@DB/-' with mac 'B2:9D:F5:96:86:A4' (1/3)
 [...]
 ```
+
+**Generic click login**  
+Many hotel and train hotspots only want you to accept their terms. 'generic-click.uc' loads the portal page, ticks the boxes (except those for newsletters and advertising) and sends the form like a browser would do, thereby it accepts the terms in your name. It's never used automatically, select it as auto login script of the uplink. A portal that asks for some input (e.g. a name, a room number, a code or a selection), that needs JavaScript or that has an invalid certificate is left to you. The exit code in the system log tells the reason: `1` a page doesn't load, `2` the portal wants some input, `3` nothing to click on the page, `255` the form has been sent but there is still no internet.
+
 **Building your own login script**  
 The fastest way to a working script is to record the login once by hand and then replay it with curl. Any browser's developer tools can do the recording:
 
@@ -328,7 +333,7 @@ Whenever you encounter travelmate related processing problems, please enable `tr
 
 Typical symptoms:
 * No uplink is found although it is in range: compare the reported signal quality in the debug log against `trm_minquality`, and make sure the uplink is still enabled in the travelmate config - the retry limit may have disabled it (log line `uplink has been disabled`, see 'Retry behaviour' above)
-* An uplink connects but has no internet: the debug output of `f_net` shows the probe host, the effective url and the resulting state (`net ok`, `net cp '<domain>'` or `net nok`). A `net cp` state means a captive portal was detected and is waiting for a login
+* An uplink connects but has no internet: the debug output of `f_net` shows the probe host, the effective url and the resulting state (`net ok`, `net cp '<domain>'` or `net nok`). A `net cp` state means a captive portal was detected and is waiting for a login. If the domain is the probe host itself, the portal answers the probe with its own page instead of a redirect - this is only detected with the pre-configured captive portal urls, the reply of a custom url is unknown
 * A captive portal login script doesn't run: it has to be an executable ucode script located in `/etc/travelmate` with the extension `.uc`, everything else is rejected for security reasons
 * The connection drops right after connecting: check for a subnet conflict warning between the uplink network and your router LAN network
 
