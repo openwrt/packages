@@ -20,7 +20,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
 
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -975,6 +975,12 @@ df_la_LDFLAGS = $(PLUGIN_LDFLAGS)
+@@ -978,6 +978,12 @@ df_la_LDFLAGS = $(PLUGIN_LDFLAGS)
  df_la_LIBADD = libignorelist.la libmount.la
  endif
  
@@ -65,7 +65,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_MSG_RESULT([    dpdkevents. . . . . . $enable_dpdkevents])
 --- a/src/collectd.conf.in
 +++ b/src/collectd.conf.in
-@@ -119,6 +119,7 @@
+@@ -118,6 +118,7 @@
  #@BUILD_PLUGIN_DBI_TRUE@LoadPlugin dbi
  #@BUILD_PLUGIN_DCPMM_TRUE@LoadPlugin dcpmm
  #@BUILD_PLUGIN_DF_TRUE@LoadPlugin df
@@ -73,7 +73,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  #@BUILD_PLUGIN_DISK_TRUE@LoadPlugin disk
  #@BUILD_PLUGIN_DNS_TRUE@LoadPlugin dns
  #@BUILD_PLUGIN_DPDKEVENTS_TRUE@LoadPlugin dpdkevents
-@@ -696,6 +697,10 @@
+@@ -614,6 +615,10 @@
  #	SelectNumericQueryTypes true
  #</Plugin>
  

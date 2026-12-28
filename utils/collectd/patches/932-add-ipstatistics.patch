@@ -117,7 +117,7 @@
  ipt_packets             value:DERIVE:0:U
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -1270,6 +1270,12 @@ ipstats_la_SOURCES = src/ipstats.c
+@@ -1273,6 +1273,12 @@ ipstats_la_SOURCES = src/ipstats.c
  ipstats_la_LDFLAGS = $(PLUGIN_LDFLAGS)
  endif
  
@@ -150,7 +150,7 @@
  AC_MSG_RESULT([    iwinfo  . . . . . . . $enable_iwinfo])
 --- a/src/collectd.conf.in
 +++ b/src/collectd.conf.in
-@@ -146,6 +146,7 @@
+@@ -145,6 +145,7 @@
  #@BUILD_PLUGIN_IPC_TRUE@LoadPlugin ipc
  #@BUILD_PLUGIN_IPMI_TRUE@LoadPlugin ipmi
  #@BUILD_PLUGIN_IPSTATS_TRUE@LoadPlugin ipstats
