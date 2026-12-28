@@ -8,6 +8,9 @@ glinet_panel_boot_preinit() {
 
 	[ -f "$conf" ] || return 0
 
+	. /lib/functions/glinet-panel.sh
+	glinet_panel_supported || return 0
+
 	. "$conf"
 
 	for module in $GLINET_PANEL_MODULES; do
@@ -43,5 +46,6 @@ glinet_panel_boot_failsafe() {
 	rm -f "$GLINET_PANEL_BOOT_PID"
 }
 
-boot_hook_add preinit_essential glinet_panel_boot_preinit
+# Run after 02_sysinfo has populated board_name.
+boot_hook_add preinit_main glinet_panel_boot_preinit
 boot_hook_add failsafe glinet_panel_boot_failsafe

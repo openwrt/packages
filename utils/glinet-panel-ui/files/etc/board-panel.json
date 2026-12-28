@@ -1,0 +1,16 @@
+{
+	"boards": {
+		"glinet,gl-be10000": "320x240",
+		"glinet,gl-be10000-ubootmod": "320x240",
+		"glinet,gl-be14000": "320x240",
+		"glinet,gl-vb7200be": "gl-vb7200be"
+	},
+	"profiles": {
+		"320x240": {
+			"display": { "width": 320, "height": 240, "orientation": "landscape" }
+		},
+		"gl-vb7200be": {
+			"display": { "width": 172, "height": 320, "orientation": "portrait" }
+		}
+	}
+}

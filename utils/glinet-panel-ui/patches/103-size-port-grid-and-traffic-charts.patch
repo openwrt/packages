@@ -1,0 +1,114 @@
+From 53a7b222515cb460a485f4181da70d5fcddff3ce Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:42:36 +0800
+Subject: [PATCH 4/5] glinet-panel-ui: size the port grid and traffic charts dynamically
+
+Use the space below the header to choose the port icon size, column
+count and chart height. Allow long port lists to scroll and use a
+smaller font for rates on narrow displays.
+
+Link: https://github.com/blogic/glinet-panel-ui/pull/6
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode/pages/ports.uc
++++ b/ucode/pages/ports.uc
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_TXT, C_TXT_DIM, C_OK, C_DOWN, W } from 'lvgl.theme';
++import { C_TXT, C_TXT_DIM, C_OK, C_DOWN, W, BODY_H } from 'lvgl.theme';
+ import { label_new, icon_new, header_new } from 'lvgl.widget';
+ import { body_new, flow_new, pct } from 'lvgl.layout';
+ import { FONT_REG_15, FONT_SEMI_10, FONT_REG_11,
+@@ -14,13 +14,12 @@ const GAP_X	= 6;
+ const GAP_Y	= 7;
+ const LABEL_GAP	= 2;
+ 
+-const LARGE_MAX	= 8;
+ const LARGE = {
+-	per_row: 4, jack: IMAGE_JACK_LG, cage: IMAGE_CAGE_LG,
++	jack: IMAGE_JACK_LG, cage: IMAGE_CAGE_LG, icon_w: 60,
+ 	icon_h: 46, name: FONT_REG_15, speed: FONT_REG_13
+ };
+ const SMALL = {
+-	per_row: 5, jack: IMAGE_JACK_SM, cage: IMAGE_CAGE_SM,
++	jack: IMAGE_JACK_SM, cage: IMAGE_CAGE_SM, icon_w: 30,
+ 	icon_h: 23, name: FONT_SEMI_10, speed: FONT_REG_11
+ };
+ 
+@@ -29,6 +28,13 @@ function tier_height(tier) {
+ 	       LABEL_GAP + lv.font_line_height(tier.speed);
+ }
+ 
++function columns(tier) {
++	let width = max(tier.icon_w, lv.text_width(tier.name, 'LAN 10'),
++			lv.text_width(tier.speed, '100M'), 44);
++
++	return max(1, int((W - 2 * PAD + GAP_X) / (width + GAP_X)));
++}
++
+ let state, activity, open;
+ let parent_obj, holder;
+ let shown;
+@@ -113,15 +119,23 @@ function view_build(list) {
+ 	if (!count)
+ 		return;
+ 
+-	let tier = count <= LARGE_MAX ? LARGE : SMALL;
++	let rows = int((BODY_H + GAP_Y) / (tier_height(LARGE) + GAP_Y));
++	let tier = count <= columns(LARGE) * rows ? LARGE : SMALL;
++	let per_row = columns(tier);
+ 	/* Remainder on the earlier rows, which flex wrap cannot express. */
+-	let split = rows_split(count, tier.per_row);
+-	let tw = int((W - 2 * PAD - (tier.per_row - 1) * GAP_X) / tier.per_row);
++	let split = rows_split(count, per_row);
++	let tw = int((W - 2 * PAD - (per_row - 1) * GAP_X) / per_row);
+ 	let th = tier_height(tier);
++	let scroll = length(split) * (th + GAP_Y) - GAP_Y > BODY_H;
+ 
+-	holder = body_new(parent_obj, { dir: 'column', main: 'centre',
++	holder = body_new(parent_obj, { dir: 'column', main: scroll ? 'start' : 'centre',
+ 					cross: 'centre', gap: GAP_Y });
+ 
++	if (scroll) {
++		holder.scrollable(true);
++		holder.scroll_dir(lv.DIR_VER);
++	}
++
+ 	let taken = 0;
+ 
+ 	for (let row = 0; row < length(split); row++) {
+--- a/ucode/pages/traffic.uc
++++ b/ucode/pages/traffic.uc
+@@ -1,9 +1,9 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { FONT_REG_26 } from 'lvgl.assets';
++import { FONT_REG_20, FONT_REG_26 } from 'lvgl.assets';
+ import { C_TXT, C_SERIES, C_SERIES_ALT, C_RULE, W, SEP_H,
+-	 RULE_PAD } from 'lvgl.theme';
++	 RULE_PAD, BODY_H } from 'lvgl.theme';
+ import { text_new, text_set, bars_new, bar_scaled, box_new,
+ 	 header_new } from 'lvgl.widget';
+ import { body_new, flow_new, cell_set } from 'lvgl.layout';
+@@ -16,7 +16,9 @@ const BARS_W	= W - 2 * PAD;
+    pixels so a quiet link looks alive rather than broken. Changing it changes
+    the data mapping and not only the geometry, so the chart is given this
+    height rather than taking one from the layout. */
+-const BARS_H	= 68;
++const BARS_H	= max(1, int((BODY_H - SEP_H) * 3 / 8));
++const RATE_FONT = lv.text_width(FONT_REG_26, '↓ 88.8 MB') <= BARS_W
++	? FONT_REG_26 : FONT_REG_20;
+ 
+ const DOWN	= '↓';
+ const UP	= '↑';
+@@ -35,7 +37,7 @@ function meter_new(grid, row, colour, ar
+ 
+ 	/* One label, so the arrow, the reading and the unit stay together as the
+ 	   number gains a digit. */
+-	let label = text_new(bars, FONT_REG_26, C_TXT, '');
++	let label = text_new(bars, RATE_FONT, C_TXT, '');
+ 
+ 	label.obj.set({ align: lv.ALIGN_CENTER, w: BARS_W });
+ 	label.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });

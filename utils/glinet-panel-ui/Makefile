@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=glinet-panel-ui
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/blogic/glinet-panel-ui.git
@@ -26,8 +26,8 @@ define Package/glinet-panel-ui
 endef
 
 define Package/glinet-panel-ui/description
-  An LVGL based user interface for the TFT panels on the GL.iNet GL-BE10000
-  and GL-BE14000.
+  An LVGL based user interface for the TFT panels on the GL.iNet GL-BE10000,
+  GL-BE14000 and GL-VB7200BE.
 endef
 
 define Build/Compile
@@ -35,17 +35,21 @@ endef
 
 define Package/glinet-panel-ui/conffiles
 /etc/config/glinet_panel
+/etc/board-panel.json
 endef
 
 define Package/glinet-panel-ui/install
 	$(INSTALL_DIR) $(1)/usr/share/ucode/glinet-panel-ui $(1)/usr/share/glinet-panel-ui
 	$(CP) $(PKG_BUILD_DIR)/ucode/. $(1)/usr/share/ucode/glinet-panel-ui/
 	$(CP) $(PKG_BUILD_DIR)/assets/. $(1)/usr/share/glinet-panel-ui/
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/glinet-panel-ui $(1)/lib/preinit
+	$(INSTALL_DIR) $(1)/lib/functions $(1)/etc/glinet-panel-ui
+	$(INSTALL_DATA) ./files/lib/functions/glinet-panel.sh $(1)/lib/functions/
+	$(INSTALL_DATA) ./files/etc/board-panel.json $(1)/etc/
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/lib/preinit
 	$(INSTALL_BIN) ./files/etc/init.d/glinet-panel-ui $(1)/etc/init.d/
 	$(INSTALL_CONF) ./files/etc/config/glinet_panel $(1)/etc/config/
 	$(INSTALL_DATA) ./files/etc/glinet-panel-ui/preinit.conf $(1)/etc/glinet-panel-ui/
-	$(INSTALL_DATA) ./files/lib/preinit/01_glinet-panel-boot $(1)/lib/preinit/
+	$(INSTALL_DATA) ./files/lib/preinit/03_glinet-panel-boot $(1)/lib/preinit/
 endef
 
 $(eval $(call BuildPackage,glinet-panel-ui))

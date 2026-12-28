@@ -1,0 +1,210 @@
+From c45d88dab8f68ba5b3b6f1423fcfca64da27e831 Mon Sep 17 00:00:00 2001
+From: Shi Jiayang <shi05275@163.com>
+Date: Mon, 21 Dec 2026 13:29:19 +0800
+Subject: [PATCH 1/5] lvgl: load display profiles from board-panel.json
+
+Select a profile by the OpenWrt board ID. Boards with the same
+panel can share dimensions, orientation and widget defaults.
+Applications can also supply one panel without a board map.
+Export the selected profile so applications can read their own
+settings without repeating the board lookup.
+
+Use the active screen when the display size is incomplete. Let
+lv.screen() return null quietly before DRM opens so applications
+that load the theme early keep the 320x240 fallback.
+
+Load the shared fonts from the library's own directory.
+
+Link: https://github.com/blogic/ucode-mod-lvgl/pull/1
+Signed-off-by: Shi Jiayang <shi05275@163.com>
+--- a/ucode-lv.c
++++ b/ucode-lv.c
+@@ -789,6 +789,9 @@ uc_lv_screen(uc_vm_t *vm, size_t nargs)
+ 		return NULL;
+ 	}
+ 
++	if (!display)
++		return NULL;
++
+ 	return uclv_widget_wrap(vm, lv_screen_active());
+ }
+ 
+--- a/ucode/lvgl/assets.uc
++++ b/ucode/lvgl/assets.uc
+@@ -9,7 +9,7 @@ lv.init();
+ const FONT_DIR	= '/usr/share/lvgl/fonts';
+ const ICON_DIR	= '/usr/share/lvgl/icons';
+ 
+-function face(name) {
++export function face(name) {
+ 	return lv.font_load(sprintf('%s/%s.bin', FONT_DIR, name));
+ }
+ 
+--- /dev/null
++++ b/ucode/lvgl/board.uc
+@@ -0,0 +1,165 @@
++// SPDX-License-Identifier: GPL-2.0-only
++'use strict';
++
++import { readfile } from 'fs';
++import * as lv from 'lv';
++import { face } from 'lvgl.assets';
++
++function object_or_empty(value) {
++	return type(value) == 'object' ? value : {};
++}
++
++function read_profile() {
++	let data = readfile('/etc/board-panel.json');
++	let config;
++
++	if (!data)
++		return {};
++
++	try {
++		config = object_or_empty(json(data));
++	}
++	catch (e) {
++		return {};
++	}
++
++	if (type(config.panel) == 'object')
++		return config.panel;
++
++	let board = trim(readfile('/tmp/sysinfo/board_name') ?? '');
++	let name = config.boards?.[board];
++
++	if (!board || type(name) != 'string' || !name)
++		return {};
++
++	return object_or_empty(config.profiles?.[name]);
++}
++
++function pixels(value, fallback, minimum) {
++	return type(value) == 'int' && value >= minimum && value <= 32767
++		? value : fallback;
++}
++
++function choice(value, choices, fallback) {
++	return type(value) == 'string' && index(choices, value) >= 0 ? value : fallback;
++}
++
++function display_from(config) {
++	let width = pixels(config.width, null, 1);
++	let height = pixels(config.height, null, 1);
++
++	/* Keep both axes from one mode when the configured size is incomplete. */
++	if (!width || !height) {
++		let screen = lv.screen();
++
++		width = screen?.width() ?? 320;
++		height = screen?.height() ?? 240;
++	}
++
++	return {
++		width, height,
++		orientation: choice(config.orientation, [ 'landscape', 'portrait' ],
++				    width < height ? 'portrait' : 'landscape')
++	};
++}
++
++export const profile = read_profile();
++export const display = display_from(object_or_empty(profile.display));
++
++const config = object_or_empty(profile.layout);
++const narrow = display.width < 240;
++const lock_hit = pixels(config.lock?.hit_size, 44, 1);
++const direction = choice(config.gauge?.direction, [ 'row', 'column' ],
++			 display.orientation == 'portrait' || narrow ? 'column' : 'row');
++const column = direction == 'column';
++
++const defaults = {
++	card: { padding: 10, radius: 12, separator: 1, bottom: 12, rule_inset: 14 },
++	group: { inset: 10, radius: 9 },
++	header: {
++		top: 11, left: 12, bottom: 7, subpage_left: narrow ? 38 : 40,
++		right_inset: lock_hit, subpage_right_inset: lock_hit,
++		count_width: 0, count_gap: 5, count_bottom: 2
++	},
++	lock: { right: 12, top: 15, hit_size: lock_hit },
++	back: { size: 28, left: 6, top: 6, icon_x: -1 },
++	dots: { size: 5, gap: narrow ? 9 : 10, bottom: 5 },
++	row: {
++		height: 48, root_height: 60, padding: narrow ? 7 : 11, gap: narrow ? 5 : 9,
++		line_gap: 1, status_size: 7, icon_slot: 22, accessory_gap: 5
++	},
++	keylist: { row_height: 44, title_top: 5, line_gap: 1 },
++	dialog: {
++		inset: min(34, max(8, int((display.width - 180) / 2))),
++		radius: 13, padding: 15, bottom: 13, gap: 5, button_padding: 10
++	},
++	switch: { width: 38, height: 22, knob_size: 18, knob_padding: 2 },
++	signal: { bar_width: 3, gap: 2, height_step: 3 },
++	chart: { gap: 2, radius: 1, min_bar_height: 2 },
++	gauge: {
++		size: max(1, min(72, int(display.width / 2))), stroke: 5,
++		gap: column ? 4 : 10, edge: column ? 0 : 20
++	},
++	qr: { size: 112, padding: 10, radius: 6, caption_gap: 10 },
++	typography: { tracking: -2 }
++};
++
++const font_defaults = {
++	header: narrow ? 'inter_semibold_15' : 'inter_semibold_21',
++	header_count: 'inter_regular_13',
++	empty: 'inter_regular_13',
++	row_title: 'inter_regular_13',
++	row_detail: 'inter_regular_11',
++	root_row_title: 'inter_regular_15',
++	root_row_detail: 'inter_regular_13',
++	stacked_caption: 'inter_regular_11',
++	stacked_value: 'inter_regular_12_tnum',
++	stacked_small_value: 'inter_regular_10_tnum',
++	keylist_title: 'inter_regular_20',
++	keylist_two_line_title: 'inter_regular_15',
++	keylist_detail: 'inter_regular_13',
++	dialog_title: 'inter_semibold_15',
++	dialog_body: 'inter_regular_11',
++	dialog_button: 'inter_regular_15',
++	gauge_caption: 'inter_regular_15',
++	gauge_reading: 'inter_semibold_15'
++};
++
++function layout_from(config) {
++	let layout = {};
++
++	for (let section, fields in defaults) {
++		let overrides = object_or_empty(config[section]);
++		let values = {};
++
++		for (let key, fallback in fields) {
++			let minimum = fallback < 0 ? -32767 : 0;
++
++			if (match(key, /(^|_)(width|height|size)$/) && fallback > 0)
++				minimum = 1;
++
++			values[key] = pixels(overrides[key], fallback, minimum);
++		}
++
++		layout[section] = values;
++	}
++
++	let fonts = object_or_empty(config.fonts);
++
++	layout.gauge.direction = direction;
++	layout.fonts = {};
++
++	for (let key, fallback in font_defaults) {
++		let name = fonts[key];
++		let font = null;
++
++		if (type(name) == 'string' && match(name, /^[a-zA-Z0-9_-]+$/))
++			font = face(name);
++
++		layout.fonts[key] = font ?? face(fallback);
++	}
++
++	return layout;
++}
++
++export const layout = layout_from(config);

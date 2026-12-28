@@ -13,8 +13,8 @@ config panel
 	# 10 to 100. the brightness page writes this back
 	option brightness '100'
 
-	# 1 to 8, the gradients in /usr/share/glinet-panel-ui/backgrounds. 0 or
-	# absent leaves the panel black
+	# Background number 1 to 8. A board profile can override the image.
+	# Use 0 or omit this option for a black background.
 	option background '7'
 
 	# where the panel is, in degrees. needs both, and without them the
