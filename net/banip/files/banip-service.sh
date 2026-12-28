@@ -40,7 +40,7 @@ f_getup
 f_mkdir "${ban_backupdir}"
 f_mkfile "${ban_allowlist}"
 f_mkfile "${ban_blocklist}"
-f_rmdir "${ban_errordir}"
+"${ban_rmcmd}" -f "${ban_errordir}"/err.tmp.*
 
 # firewall/fw4 pre-check
 #
