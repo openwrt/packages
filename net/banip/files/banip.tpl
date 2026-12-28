@@ -29,22 +29,22 @@ mail_text="$(
 	printf '\n%s\n' "<strong>++
 ++ System Information ++
 ++</strong>"
-	printf '%s\n' "${system_info:-"-"}"
+	f_html "${system_info:-"-"}"
 	printf '\n%s\n' "<strong>++
 ++ banIP Status ++
 ++</strong>"
-	printf '%s\n' "${banip_info:-"-"}"
+	f_html "${banip_info:-"-"}"
 	[ -n "${report_info}" ] && {
 		printf '\n%s\n' "<strong>++
 ++ banIP Report ++
 ++</strong>"
-		printf '%s\n' "${report_info}"
+		f_html "${report_info}"
 	}
 	[ -n "${log_info}" ] && {
 		printf '\n%s\n' "<strong>++
 ++ Logfile Information ++
 ++</strong>"
-		printf '%s\n' "${log_info}"
+		f_html "${log_info}"
 	}
 	printf '%s\n' "</pre></body></html>"
 )"
