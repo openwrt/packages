@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gophish
 PKG_VERSION:=0.12.1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/gophish/gophish/tar.gz/v$(PKG_VERSION)?
@@ -26,7 +26,7 @@ define Package/gophish
   CATEGORY:=Mail
   TITLE:=Gophish phishing framework
   URL:=https://getgophish.com/
-  DEPENDS:=$(GO_ARCH_DEPENDS)
+  DEPENDS:=$(GO_ARCH_DEPENDS) @!(mips||mipsel||mips64||mips64el)
   USERID:=gophish:gophish
 endef
 
