@@ -393,9 +393,13 @@ package:
 - **Version check** — attempts to detect the package version by running each
   executable with common flags (`--version`, `-V`, `--help`, etc.) and checking
   the output for `PKG_VERSION`.
+- **Crash check** — fails if a program crashes with every one of these flags.
+  It is skipped if the package has a `test-version.sh`.
 - **Hardcoded path check** — scans ELF binaries for leftover build directory
   paths (`/build_dir/`).
 - **Strip check** — warns if ELF binaries are not stripped.
+- **Text relocation check** — fails if a program has text relocations, because
+  musl can't start such a program. For a library it is only a warning.
 - **Linked library check** — verifies that all shared library dependencies are
   present on the system.
 - **SONAME check** — for libraries in standard library paths, verifies that the
