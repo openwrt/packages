@@ -810,7 +810,7 @@ f_rmdns() {
 	fi
 	f_rmtemp
 	if [ -d "${adb_backupdir}" ] && { [ "${adb_action}" = "stop" ] || [ "${adb_enabled}" = "0" ]; }; then
-		"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f -name '*.gz' -exec "${adb_rmcmd}" -f {} +
+		"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f \( -name 'adb_list.*.gz' -o -name 'safesearch.*.gz' -o -name 'adblock.allowurl.gz' \) -exec "${adb_rmcmd}" -f {} +
 	fi
 }
 
@@ -1517,7 +1517,7 @@ f_list() {
 			files="${files} ! -name safesearch.google.gz"
 		fi
 		[ -n "${adb_allowurl}" ] && files="${files} ! -name adblock.allowurl.gz"
-		"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f -name '*.gz' ${files} -print0 2>>"${adb_errorlog}" | "${adb_xargscmd}" -0r "${adb_rmcmd}" -f
+		"${adb_findcmd}" "${adb_backupdir}" -maxdepth 1 -type f \( -name 'adb_list.*.gz' -o -name 'safesearch.*.gz' -o -name 'adblock.allowurl.gz' \) ${files} -print0 2>>"${adb_errorlog}" | "${adb_xargscmd}" -0r "${adb_rmcmd}" -f
 
 		# merge files
 		#
