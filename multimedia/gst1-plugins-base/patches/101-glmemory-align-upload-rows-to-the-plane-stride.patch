@@ -1,0 +1,57 @@
+From c7a3aed6b5b99fcd94d33ddb5cb02ab3755bbee5 Mon Sep 17 00:00:00 2001
+From: Daniel Golle <daniel@makrotopia.org>
+Date: Wed, 2 Dec 2026 02:19:49 +0000
+Subject: [PATCH] glmemory: align upload rows to the plane stride
+
+On desktop GL and GLES 3, gst_gl_memory_texsubimage() passes the plane
+stride as GL_UNPACK_ROW_LENGTH and leaves GL_UNPACK_ALIGNMENT at its
+default of 4. GL starts every source row at a multiple of the unpack
+alignment, so a plane whose stride is not a multiple of 4, such as the
+427 byte chroma rows of a tightly packed 854x480 I420 frame, is read
+with a rounded-up stride and past its end, and the texture shows
+garbage. Set the unpack alignment to the largest power of two up to 8
+that divides the stride, as the GLES 2 path does with its alignment.
+
+Fixes: d84bb0b3b2b5 ("[875/906] upload: support for arbitrary strides")
+Signed-off-by: Daniel Golle <daniel@makrotopia.org>
+---
+ gst-libs/gst/gl/gstglmemory.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+--- a/gst-libs/gst/gl/gstglmemory.c
++++ b/gst-libs/gst/gl/gstglmemory.c
+@@ -163,6 +163,18 @@ _get_mem_stride (GstGLMemory * gl_mem)
+       GST_VIDEO_FORMAT_INFO_TILE_STRIDE (finfo, gl_mem->plane);
+ }
+ 
++static guint
++_get_mem_stride_alignment (GstGLMemory * gl_mem)
++{
++  guint stride = GL_MEM_STRIDE (gl_mem);
++  guint j = 8;
++
++  while (j > 1 && stride % j)
++    j >>= 1;
++
++  return j;
++}
++
+ static inline void
+ _calculate_unpack_length (GstGLMemory * gl_mem, GstGLContext * context)
+ {
+@@ -604,6 +616,7 @@ gst_gl_memory_texsubimage (GstGLMemory *
+   if (USING_OPENGL (context) || USING_GLES3 (context)
+       || USING_OPENGL3 (context)) {
+     gl->PixelStorei (GL_UNPACK_ROW_LENGTH, gl_mem->unpack_length);
++    gl->PixelStorei (GL_UNPACK_ALIGNMENT, _get_mem_stride_alignment (gl_mem));
+   } else if (USING_GLES2 (context)) {
+     gl->PixelStorei (GL_UNPACK_ALIGNMENT, gl_mem->unpack_length);
+   }
+@@ -628,6 +641,7 @@ gst_gl_memory_texsubimage (GstGLMemory *
+   if (USING_OPENGL (context) || USING_GLES3 (context)
+       || USING_OPENGL3 (context)) {
+     gl->PixelStorei (GL_UNPACK_ROW_LENGTH, 0);
++    gl->PixelStorei (GL_UNPACK_ALIGNMENT, 4);
+   } else if (USING_GLES2 (context)) {
+     gl->PixelStorei (GL_UNPACK_ALIGNMENT, 4);
+   }
