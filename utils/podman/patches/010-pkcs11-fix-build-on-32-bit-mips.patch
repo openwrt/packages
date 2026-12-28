@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alexandru Ardelean <alex@shruggie.ro>
+Date: Mon, 28 Dec 2026 12:00:00 +0200
+Subject: [PATCH] vendor: pkcs11: fix build on 32-bit mips
+
+Go limits the address space on 32-bit mips to 2 GiB, so the array type
+in memBytes() does not fit:
+
+  vendor/github.com/miekg/pkcs11/types.go:69:6: type [2147483647]byte larger than address space
+
+Use an array of 1 GiB; memBytes() only slices small attribute values.
+
+Upstream-Status: Inappropriate [vendored code; miekg/pkcs11 fixed it in
+e0ca3850707b with unsafe.Slice, which needs a newer go version than the
+vendored module declares]
+
+Signed-off-by: Alexandru Ardelean <alex@shruggie.ro>
+---
+ vendor/github.com/miekg/pkcs11/types.go | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/vendor/github.com/miekg/pkcs11/types.go
++++ b/vendor/github.com/miekg/pkcs11/types.go
+@@ -67,7 +67,7 @@ func cBBool(x bool) C.CK_BBOOL {
+ 
+ // memBytes returns a byte slice that references an arbitrary memory area
+ func memBytes(p unsafe.Pointer, len uintptr) []byte {
+-	const maxIndex int32 = (1 << 31) - 1
++	const maxIndex int32 = 1 << 30
+ 	return (*([maxIndex]byte))(p)[:len:len]
+ }
+ 
