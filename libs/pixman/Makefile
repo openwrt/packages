@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2018 Yousong Zhou <yszhou4tech@gmail.com>
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 

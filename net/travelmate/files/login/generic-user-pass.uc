@@ -1,7 +1,8 @@
 #!/usr/bin/ucode
 // captive portal auto-login script template with credentials as parameters
 // Copyright (c) 2020-2026 Dirk Brenken (dev@brenken.org)
-// This is free software, licensed under the GNU General Public License v3.
+//
+// SPDX-License-Identifier: GPL-3.0-only
 
 import { fetch, lookup, urlencode } from 'travelmate.login';
 

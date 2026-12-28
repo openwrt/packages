@@ -1,6 +1,6 @@
 # Copyright (C) 2022 Almaz Gaifullin <gargargar@yandex.com>
 #
-# This is free software, licensed under the MIT
+# SPDX-License-Identifier: MIT
 #
 
 include $(TOPDIR)/rules.mk

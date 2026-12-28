@@ -1,6 +1,4 @@
-#
-# This is free software, licensed under your choice of the following SPDX identifiers:
-# Apache-2.0, BSD-2-Clause, CC-BY-4.0, ISC, MIT, X11 or GPL-2.0-or-later
+# SPDX-License-Identifier: Apache-2.0 OR BSD-2-Clause OR CC-BY-4.0 OR GPL-2.0-or-later OR ISC OR MIT OR X11
 
 include $(TOPDIR)/rules.mk
 

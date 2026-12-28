@@ -1,6 +1,8 @@
 # banIP shared function library/include - ban incoming and outgoing IPs via named nftables Sets
+#
 # Copyright (c) 2018-2026 Dirk Brenken (dev@brenken.org)
-# This is free software, licensed under the GNU General Public License v3.
+#
+# SPDX-License-Identifier: GPL-3.0-only
 
 # (s)hellcheck exceptions
 # shellcheck disable=all
@@ -3776,7 +3778,7 @@ f_monitor() {
 						#
 						if [ "${rdap_jobs}" -lt "${ban_cores}" ]; then
 							: >"${rdap_lock}"
-							( 
+							(
 								# rate limiting via shared timestamp file
 								#
 								(

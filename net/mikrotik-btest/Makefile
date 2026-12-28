@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2017 Roger Pueyo Centelles <roger.pueyo@guifi.net>
 #
-# This is free software, licensed under the GNU General Public License v3
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 

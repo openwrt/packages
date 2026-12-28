@@ -1,8 +1,6 @@
-#
 # Copyright (C) 2006-2017 OpenWrt.org
 #
-# This is free software, licensed under the GPL 2 license.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 

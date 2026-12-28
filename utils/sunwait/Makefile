@@ -1,5 +1,6 @@
 # Copyright 2024 MOSSDeF, Stan Grishin (stangri@melmac.ca).
-# This is free software, licensed under the GPL-3.0 License.
+#
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 
@@ -27,7 +28,7 @@ define Package/sunwait
 endef
 
 define Package/sunwait/description
-	Calculate sunrise and sunset, as well as civil, nautical, and astronomical twilights. 
+	Calculate sunrise and sunset, as well as civil, nautical, and astronomical twilights.
 	Has features that make it useful for home automation tasks.
 endef
 

@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2022 Alexander E. Patrakov
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 # Special thanks to the Debian and Fedora projects for their hping3
 # packaging, elements of which (patches, list of dependencies, etc.) are
 # reused here.

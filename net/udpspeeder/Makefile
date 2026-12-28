@@ -1,9 +1,7 @@
-#
 # Copyright (c) 2017 Yu Wang <wangyucn@gmail.com>
 # Copyright (c) 2020 Nishant Sharma <nishant@hopbox.in>
 #
-# This is free software, licensed under MIT
-#
+# SPDX-License-Identifier: MIT
 
 include $(TOPDIR)/rules.mk
 

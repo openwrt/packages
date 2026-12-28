@@ -1,11 +1,8 @@
-#
 # Copyright (C) 2006-2011 Openwrt.org
 # Copyright (C) 2011 SMBPhone Inc.
 # Copyright (C) 2019, 2023 Jeffery To
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 

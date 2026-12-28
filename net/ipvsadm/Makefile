@@ -1,11 +1,7 @@
-#
 # Copyright (C) 2016-2017 Mauro Mozzarelli
 #
-# This is free software, licensed under the GNU General Public License
-# See /LICENSE for more information.
-#
-# AUTHOR: Mauro Mozzarelli <mauro@ezplanet.org>
-#
+# SPDX-License-Identifier: GPL-2.0-only
+
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ipvsadm

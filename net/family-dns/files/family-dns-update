@@ -1,8 +1,9 @@
 #!/bin/sh
 #
 # Copyright (c) 2020 Gregory L. Dietsche <Gregory.Dietsche@cuw.edu>
-# This is free software, licensed under the MIT License
 #
+# SPDX-License-Identifier: MIT
+
 . /lib/functions.sh
 
 config_load 'family-dns'
@@ -92,4 +93,3 @@ EOT
 /etc/init.d/network reload
 /etc/init.d/dnsmasq reload
 /etc/init.d/firewall reload 2>/dev/null
-

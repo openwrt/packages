@@ -1,8 +1,7 @@
-#
 # Copyright (C) Peter Liedholm
 #
-# This is free software, licensed under the GNU General Public License v2.
-#
+# SPDX-License-Identifier: GPL-2.0-only
+
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=telldus-mqtt
