@@ -12,7 +12,8 @@ PKG_VERSION:=1.2.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://downloads.xiph.org/releases/speex/
+PKG_SOURCE_URL:=https://downloads.xiph.org/releases/speex/ \
+		https://deb.debian.org/debian/pool/main/s/speexdsp/$(PKG_NAME)_$(PKG_VERSION).orig.tar.gz?
 PKG_HASH:=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d
 
 PKG_FIXUP:=autoreconf
