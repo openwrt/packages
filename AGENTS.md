@@ -23,6 +23,16 @@ before you change anything.
 - Keep the init script, the UCI config and other OpenWrt integration files in
   `files/` next to the Makefile. Never install them from the upstream source
   archive, unless the OpenWrt project hosts that upstream.
+- Use procd in every init script you write and keep the program in the
+  foreground.
+- Run a service that listens on the network as its own user. If that does not
+  work, tell the human, because the pull request has to say why.
+- If a service has to be set up first, for example with a password, do not let
+  it accept connections from everywhere right after the installation.
+- When a program crashes in the CI or in your own test, find the cause and tell
+  the human. Never add a `test-version.sh` just to get past the crash.
+- When you find a vulnerability, tell the human and do not write about it in a
+  commit, a pull request or an issue. The human decides how to report it.
 - Give every patch you add or change in `<package>/patches/` a `git am`
   compatible header and a description that says where it stands upstream.
   Suggest sending the fix upstream where possible.
