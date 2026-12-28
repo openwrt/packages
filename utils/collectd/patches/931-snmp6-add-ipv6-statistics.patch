@@ -20,7 +20,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
 
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -2033,6 +2033,14 @@ TESTS += test_plugin_snmp_agent
+@@ -2053,6 +2053,14 @@ TESTS += test_plugin_snmp_agent
  
  endif
  
@@ -68,7 +68,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  AC_MSG_RESULT([    synproxy  . . . . . . $enable_synproxy])
 --- a/src/collectd.conf.in
 +++ b/src/collectd.conf.in
-@@ -208,6 +208,7 @@
+@@ -207,6 +207,7 @@
  #@BUILD_PLUGIN_SMART_TRUE@LoadPlugin smart
  #@BUILD_PLUGIN_SNMP_TRUE@LoadPlugin snmp
  #@BUILD_PLUGIN_SNMP_AGENT_TRUE@LoadPlugin snmp_agent
@@ -76,7 +76,7 @@ Signed-off-by: Nick Hainke <vincent@systemli.org>
  #@BUILD_PLUGIN_STATSD_TRUE@LoadPlugin statsd
  #@BUILD_PLUGIN_SWAP_TRUE@LoadPlugin swap
  #@BUILD_PLUGIN_SYSEVENT_TRUE@LoadPlugin sysevent
-@@ -1746,6 +1747,11 @@
+@@ -1664,6 +1665,11 @@
  #  </Table>
  #</Plugin>
  

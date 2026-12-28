@@ -25,7 +25,7 @@ Signed-off-by: David Woodhouse <dwmw2@infradead.org>
 
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -843,9 +843,8 @@ if BUILD_PLUGIN_CONNECTIVITY
+@@ -846,9 +846,8 @@ if BUILD_PLUGIN_CONNECTIVITY
  pkglib_LTLIBRARIES += connectivity.la
  connectivity_la_SOURCES = src/connectivity.c
  connectivity_la_CFLAGS = $(AM_CFLAGS) $(BUILD_WITH_LIBMNL_CFLAGS)

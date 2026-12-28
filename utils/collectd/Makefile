@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
-PKG_VERSION:=5.13.2
-PKG_RELEASE:=2
+PKG_VERSION:=5.13.4
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
-PKG_HASH:=f037bb5d2d7c42b6659c6c2802ebe04a16e4ddf33d3db3239f1453d9d61d5e0e
+PKG_HASH:=fb203a8ca242e815a31470abbe19e3f0dd9e0bb53300ba6c485a6d5a32016de6
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
