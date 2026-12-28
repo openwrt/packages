@@ -328,6 +328,9 @@ CONFIGURE_ARGS += \
 	--disable-qcow1 \
 	--disable-qed \
 	--disable-vdi \
+	--disable-vhdx \
+	--disable-vmdk \
+	--disable-vpc \
 	--disable-vvfat
 
 # system/user-mode emulation
@@ -342,6 +345,8 @@ CONFIGURE_ARGS += \
 	--enable-kvm \
 	--enable-tcg \
 	--disable-hvf \
+	--disable-mshv \
+	--disable-nitro \
 	--disable-whpx \
 	--disable-xen
 
@@ -401,6 +406,8 @@ CONFIGURE_ARGS += \
 	--disable-fuzzing \
 	--disable-gnutls \
 	--disable-guest-agent-msi \
+	--disable-hv-balloon \
+	--disable-libcbor \
 	--disable-libdw \
 	--disable-libiscsi \
 	--disable-libnfs \
@@ -420,6 +427,8 @@ CONFIGURE_ARGS += \
 	--disable-opengl \
 	--disable-oss \
 	--disable-pa \
+	--disable-passt \
+	--disable-pipewire \
 	--disable-plugins \
 	--disable-qom-cast-debug \
 	--disable-rbd \
