@@ -1,7 +1,7 @@
 {%
 //------------------------------------------------------------------------------
 // Copyright (c) 2023-2024 Eric Fahlgren <eric.fahlgren@gmail.com>
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //
 // The tables defined using 'config_item' are the source of record for the
 // configuration file, '/etc/config/snort'.  If you wish to add new items,

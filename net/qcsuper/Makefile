@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qcsuper
 PKG_VERSION:=2022.08.11
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/P1sec/QCSuper.git
@@ -12,7 +12,7 @@ PKG_SOURCE_VERSION:=5c4e5295bf336bcce63c8ad7112ac04dee4b04fd
 PKG_MIRROR_HASH:=ad376816025864b6b39bc44e72ac7cdfd603926cf0e53e557b190eb92c96b217
 
 PKG_MAINTAINER:=David Bauer <mail@david-bauer.net>
-PKG_LICENSE:=GPL-3.0
+PKG_LICENSE:=GPL-3.0-only
 
 include $(INCLUDE_DIR)/package.mk
 

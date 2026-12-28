@@ -3,9 +3,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=netatop
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_VERSION:=3.1
-PKG_LICENSE:=GPL-2.0
+PKG_LICENSE:=GPL-2.0-only
 PKG_SOURCE_URL:=https://www.atoptool.nl/download/
 PKG_HASH:=736f43572c31a90748f023f0a5a814bff58d44c0c3f060d776cfd6e6e8435c62
 

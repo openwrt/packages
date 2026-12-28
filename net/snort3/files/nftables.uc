@@ -1,7 +1,7 @@
 # Do not edit, automatically generated.  See /usr/share/snort/templates.
 {%
 // Copyright (c) 2023-2024 Eric Fahlgren <eric.fahlgren@gmail.com>
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 
 let queues     = `${nfq.queue_start}-${int(nfq.queue_start)+int(nfq.queue_count)-1}`;
 let chain_type = nfq.chain_type;

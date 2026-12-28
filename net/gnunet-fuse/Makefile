@@ -3,12 +3,12 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=gnunet-fuse
 
 PKG_VERSION:=0.26.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=@GNU/gnunet
 PKG_HASH:=94d4982d1357f2d41edf6d5edaa7e51adbccd9b919cd49ff04c6bbd568cdec25
 
-PKG_LICENSE:=GPL-3.0
+PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=COPYING
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 
