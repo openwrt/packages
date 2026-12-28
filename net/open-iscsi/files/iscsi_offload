@@ -7,7 +7,8 @@
 #    iscsi_offload [-d | -f | -i <ipaddr> | -t ] <nic>
 #
 # Copyright (c) 2011 Hannes Reinecke, SUSE Labs
-# This script is licensed under the GPL.
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The script creates an open-iscsi interface definition
 # in the style <nic>-<module>, where <nic> matches the
@@ -375,4 +376,3 @@ fi
 ip link set dev $IFNAME up
 
 exit 0
-

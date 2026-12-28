@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2016 Toke Høiland-Jørgensen
 #
-# This is free software, licensed under the GNU General Public License v3 or
-# later.
-#
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 include $(TOPDIR)/rules.mk
 

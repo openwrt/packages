@@ -1,5 +1,4 @@
-#
-# This software is licensed under the CC0-1.0 license.
+# SPDX-License-Identifier: CC0-1.0
 #
 include $(TOPDIR)/rules.mk
 

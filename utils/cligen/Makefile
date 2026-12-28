@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2020-2023 Olof Hagsand and Rubicon Communications, LLC(Netgate)
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cligen

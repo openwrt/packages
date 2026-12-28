@@ -1,10 +1,7 @@
-#
 # Copyright (C) 2009-2012 OpenWrt.org
 # Copyright (C) 2009-2014 Thomas Heil <heil@terminal-consulting.de>
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 

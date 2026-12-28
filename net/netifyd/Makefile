@@ -1,7 +1,6 @@
-#
 # Copyright (C) 2016-2022 eGloo Incorporated
 #
-# This is free software, licensed under the GNU General Public License v2.
+# SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 

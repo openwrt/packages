@@ -1,11 +1,8 @@
-#
 # Copyright (C) 2017-2020 Ian Leonard <antonlacon@gmail.com>
 # Copyright (C) 2018 Ted Hess <thess@kitschensync.net>
 # Copyright (C) 2026 Mirko Vogt <mirko-openwrt@nanl.de>
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 # Packaging principles:
 #
 #  * every build option is set explicitly - the build result only depends

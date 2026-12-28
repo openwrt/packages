@@ -1,7 +1,9 @@
 #!/bin/sh
+#
 # Copyright 2016-2017 Dan Luedtke <mail@danrl.com>
 # Copyright (C) 2026 Karen Khachatryan <karen0734@gmail.com>
-# Licensed to the public under the Apache License 2.0.
+# SPDX-License-Identifier: Apache-2.0
+#
 # shellcheck disable=SC2317
 
 AWG=/usr/bin/awg

@@ -1,8 +1,6 @@
 #!/bin/sh
 # Copyright 2015 OpenWrt.org
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 fsck_hfsfsck() {
 	hfsfsck "$device" 2>&1 | logger -t "fstab: hfsfsck ($device)"

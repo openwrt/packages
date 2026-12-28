@@ -1,5 +1,5 @@
 # Copyright 2024 friendly-bits, antonk (antonk.d3v@gmail.com)
-# This is free software, licensed under the GNU General Public License v3.
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 

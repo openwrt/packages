@@ -1,19 +1,8 @@
 #!/usr/bin/perl
 
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-# 
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-# 
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <http://www.gnu.org/licenses/>.
-# 
 # Copyright 2015 Marcel Denia
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 =head1 NAME
 
@@ -209,18 +198,7 @@ Marcel Denia <naoir@gmx.net>
 
 Copyright 2015 Marcel Denia
 
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program.  If not, see <http://www.gnu.org/licenses/>.
+SPDX-License-Identifier: GPL-3.0-or-later
 
 =cut
 
@@ -235,19 +213,19 @@ my %config;
 sub interpolate {
 	my $string = shift;
 	my %options = @_;
-	
+
 	# First, convert $foo into ${foo}
 	$string =~ s/(?<!\\)\$$symbol_name_regex/\${$1}/gs;
-	
+
 	# Make ${foo} into $config{'foo'}->{value}
 	$string =~ s/\$\{$symbol_name_regex\}/\$config{\'$1\'}->{value}/g;
-	
+
 	# Un-escape \$foo
 	$string =~ s/\\\$/\$/g;
-	
+
 	# Turn \qq into "
 	$string =~ s/\\qq/\\"/g;
-	
+
 	return $string;
 }
 
@@ -268,16 +246,16 @@ for my $file (@ARGV) {
 	open(my $fh, '<', $file) or die "Can't open $file: $!\n";
 	while (my $line = <$fh>) {
 		chomp($line);
-		
+
 		if ($line =~ /^\s*$symbol_name_regex=(.*)$/) { # A symbol definition
 			if (all {$_ == 1} @condition_stack) {
 				my $symbol = $1;
 				(my $quote_begin, my $value, my $quote_end) = $2 =~ /^(['|"])?([^'"]*)(['|"])?$/;
-				
+
 				$quote_begin = '' unless defined $quote_begin;
 				$quote_end = '' unless defined $quote_end;
 				die "$file:$.: Unmatched quotes in \"$line\"\n" unless $quote_begin eq $quote_end;
-				
+
 				if ($quote_begin eq '"') {
 					$config{$symbol} = { value => eval('"' . interpolate($2) . '"'), quoted => 1 };
 				}

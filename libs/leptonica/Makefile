@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2019 Valentín Kivachuk <vk18496@gmail.com>
 #
-# This is free software, licensed under the GNU General Public License v3.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 

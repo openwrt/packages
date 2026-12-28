@@ -3,7 +3,7 @@
 # Copyright (C) 2010 segal.di.ubi.pt
 # Copyright (C) 2020 nbembedded.com
 #
-# This is free software, licensed under the GNU General Public License v2.
+# SPDX-License-Identifier: GPL-2.0-only
 #
 
 # In recent (relevant) versions of shellcheck busybox is a valid shell type

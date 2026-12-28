@@ -1,6 +1,6 @@
 -- Copyright 2019 Florian Eckert <fe@dev.tdt.de>
 -- Copyright 2021 Jeroen Peelaerts <jeroen@steganos.dev>
--- Licensed to the public under the GNU General Public License v2.
+-- SPDX-License-Identifier: GPL-2.0-only
 
 local ubus = require("ubus")
 
@@ -19,7 +19,7 @@ local line_vars = {
 		name = "bitswap",
 		type = "bool"
 	},
-	{  
+	{
 		name = "retx",
 		type = "bool"
 	},
@@ -98,7 +98,7 @@ local function build_metric(name, direction)
 	if direction ~= '' then
 		return string.format("%s_%s", name, direction)
 	else
-		return name 
+		return name
 	end
 end
 

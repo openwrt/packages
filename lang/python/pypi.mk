@@ -1,9 +1,7 @@
 #
 # Copyright (C) 2019 Jeffery To <jeffery.to@gmail.com>
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 ifndef DUMP
   ifdef __package_mk

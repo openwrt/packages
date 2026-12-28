@@ -2,7 +2,8 @@
 // captive portal auto-login script for all hotspots that only want a click on
 // 'accept': sends the form of the portal page like a browser, boxes ticked
 // Copyright (c) 2026 Dirk Brenken (dev@brenken.org)
-// This is free software, licensed under the GNU General Public License v3.
+//
+// SPDX-License-Identifier: GPL-3.0-only
 
 import { unlink } from 'fs';
 import { RUNDIR } from 'travelmate.common';

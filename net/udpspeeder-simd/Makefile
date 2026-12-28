@@ -1,8 +1,6 @@
-#
 # Copyright (c) 2026 David Connolly <david@connol.ly>
 #
-# This is free software, licensed under MIT
-#
+# SPDX-License-Identifier: MIT
 
 include $(TOPDIR)/rules.mk
 

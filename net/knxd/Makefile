@@ -1,9 +1,6 @@
-#
 # Copyright (C) 2008-2017 OpenWrt.org
 #
-# This is free software, licensed under the GNU General Public License v2.
-# See /LICENSE for more information.
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
 ### Remarks
 ### 'python pascal ruby lua' need to be deleted in src/clients/Makefile.am

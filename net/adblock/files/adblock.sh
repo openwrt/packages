@@ -1,7 +1,8 @@
 #!/bin/sh
 # dns based ad/abuse domain blocking
 # Copyright (c) 2015-2026 Dirk Brenken (dev@brenken.org)
-# This is free software, licensed under the GNU General Public License v3.
+#
+# SPDX-License-Identifier: GPL-3.0-only
 
 # (s)hellcheck exceptions
 # shellcheck disable=all

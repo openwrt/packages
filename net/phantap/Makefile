@@ -1,8 +1,7 @@
 # Copyright (C) 2019 Diana Dragusin <diana.dragusin@nccgroup.com>
 # Copyright (C) 2019 Etienne Champetier <champetier.etienne@gmail.com>
 #
-# This is free software, licensed under the GNU General Public License v3.
-# See <https://www.gnu.org/licenses/> for more information.
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 

@@ -1,7 +1,8 @@
 #!/usr/bin/ucode
 // captive portal auto-login script for bahn/ICE hotspots (DE)
 // Copyright (c) 2020-2026 Dirk Brenken (dev@brenken.org)
-// This is free software, licensed under the GNU General Public License v3.
+//
+// SPDX-License-Identifier: GPL-3.0-only
 
 import { readfile, unlink } from 'fs';
 import { fetch, lookup } from 'travelmate.login';

@@ -1,7 +1,6 @@
-#
 # Copyright (c) 2021 Gregory L. Dietsche <Gregory.Dietsche@cuw.edu>
-# This is free software, licensed under the MIT License
 #
+# SPDX-License-Identifier: MIT
 
 include $(TOPDIR)/rules.mk
 

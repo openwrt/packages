@@ -1,7 +1,8 @@
 #!/bin/sh /etc/rc.common
+#
 # Copyright (C) 2014 Noah Meyerhans <frodo@morgul.net>
-# Licensed under the terms of the GNU General Public License version 2
-# or (at your discretion) any later later version
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 # shellcheck disable=SC2034
 USE_PROCD=1
