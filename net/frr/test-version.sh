@@ -9,6 +9,7 @@ frr|\
 frr-watchfrr|\
 frr-zebra|\
 frr-pythontools|\
+frr-snmp|\
 frr-babeld|\
 frr-bfdd|\
 frr-bgpd|\

@@ -40,6 +40,24 @@ case "$1" in
 			exit 1
 		}
 		;;
+	frr-snmp)
+		[ -e /usr/lib/libfrrsnmp.so.0 ] || {
+			echo "libfrrsnmp.so.0 not found" >&2
+			exit 1
+		}
+		[ -e /usr/lib/frr/modules/zebra_snmp.so ] || {
+			echo "zebra_snmp.so not found" >&2
+			exit 1
+		}
+		# These daemons provide SNMP modules in FRR 10.7.1.
+		for _daemon in bgpd isisd ldpd ospfd ospf6d ripd; do
+			[ ! -x "/usr/sbin/${_daemon}" ] || \
+			[ -e "/usr/lib/frr/modules/${_daemon}_snmp.so" ] || {
+				echo "${_daemon}_snmp.so not found" >&2
+				exit 1
+			}
+		done
+		;;
 	*)
 		echo "Unsupported test target: $1" >&2
 		exit 1

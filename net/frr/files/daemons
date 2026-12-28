@@ -26,6 +26,9 @@ vrrpd=no
 # Check /etc/pam.d/frr if you intend to use "vtysh"!
 #
 vtysh_enable=yes
+# With frr-snmp installed, append -M snmp to the options of each daemon
+# to monitor, e.g. bgpd_options="-A 127.0.0.1 -M snmp". Also enable
+# agentx in frr.conf and configure an AgentX master agent.
 zebra_options="  -A 127.0.0.1 -s 90000000"
 mgmtd_options="  -A 127.0.0.1"
 bgpd_options="   -A 127.0.0.1"
