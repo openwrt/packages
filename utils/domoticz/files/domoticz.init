@@ -23,7 +23,7 @@ start_domoticz() {
 	config_get www "$section" "www"
 	config_get syslog "$section" "syslog"
 	config_get vhostname "$section" "vhostname"
-	config_get userdata "$section" "userdata" userdata /var/lib/domoticz
+	config_get userdata "$section" "userdata" /var/lib/domoticz/
 
 	procd_open_instance
 	procd_set_param command "$PROG"
@@ -40,8 +40,10 @@ start_domoticz() {
 	[ -d "${userdata}" ] || {
 		mkdir -p "${userdata}"
 		chmod 0770 "$userdata"
-		chown domoticz:domoticz "$userdata"
 	}
+	# Domoticz runs as the domoticz user and creates its database here,
+	# also when the directory was there already
+	chown domoticz:domoticz "$userdata"
 
 	# By default, ${userdata}/scripts is a symlink to /etc/domoticz/scripts
 	# and the two dzVents directories under there which Domoticz will actually
