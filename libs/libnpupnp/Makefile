@@ -4,9 +4,10 @@ PKG_NAME:=libnpupnp
 PKG_VERSION:=6.3.3
 PKG_RELEASE:=1
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://www.lesbonscomptes.com/upmpdcli/downloads
-PKG_HASH:=4cbe4fcb1c4e44c3d1124ed75ec0c201adb4c332fd79a969f2eef94c109bfa8e
+PKG_SOURCE:=npupnp-libnpupnp-v$(PKG_VERSION).tar.gz
+PKG_SOURCE_URL:=https://framagit.org/medoc92/npupnp/-/archive/libnpupnp-v$(PKG_VERSION)
+PKG_HASH:=65550310dec5752c5a029c9b16982d728a53af40973ef7d0929360cdae94618e
+PKG_BUILD_DIR:=$(BUILD_DIR)/npupnp-libnpupnp-v$(PKG_VERSION)
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=LGPL-2.1-or-later
