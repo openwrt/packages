@@ -1104,7 +1104,7 @@ f_etag() {
 # add adblock-related nft rules
 #
 f_nftadd() {
-	local devices device port file="${adb_tmpdir}/adb_nft.add"
+	local devices device exceptions port file="${adb_tmpdir}/adb_nft.add"
 
 	# only proceed if at least one feature is enabled
 	#
@@ -1209,7 +1209,9 @@ f_nftadd() {
 
 			# device/vlan exceptions
 			#
-			for device in ${adb_nftdevallow} ${adb_nftdevblock}; do
+			[ "${adb_nftallow}" = "1" ] && exceptions="${adb_nftdevallow}"
+			[ "${adb_nftblock}" = "1" ] && exceptions="${exceptions} ${adb_nftdevblock}"
+			for device in ${exceptions}; do
 				case " ${devices} " in
 				*" ${device} "*) ;;
 
@@ -1451,9 +1453,9 @@ f_list() {
 			elif [ "${adb_action}" != "boot" ] && [ "${adb_action}" != "start" ]; then
 				f_log "info" "preparation of '${src_name}' failed, rc: ${out_rc}"
 				[ "${adb_action}" = "reload" ] && f_etag "${src_name}" "" "" "" "1"
+				: >"${src_tmpfile}"
 				f_list restore
 				out_rc="${?}"
-				: >"${src_tmpfile}"
 			fi
 		else
 			f_log "info" "download of '${src_name}' failed, url: ${src_url}, rule: ${src_rset:-"-"}, categories: ${src_cat:-"-"}, rc: ${src_rc}"
@@ -1645,6 +1647,18 @@ f_switch() {
 	json_init
 	json_load_file "${adb_rtfile}" >/dev/null 2>&1
 	json_get_var status "adblock_status"
+
+	# nothing to do if the current status doesn't match the requested mode
+	#
+	case "${status}:${mode}" in
+	"enabled:suspend" | "paused:resume") ;;
+
+	*)
+		f_log "info" "nothing to ${mode}, current adblock status: ${status:-"-"}"
+		f_rmtemp
+		return
+		;;
+	esac
 	f_env
 
 	# suspend adblock processing
@@ -1684,22 +1698,20 @@ f_switch() {
 	#
 	elif [ "${status}" = "paused" ] && [ "${mode}" = "resume" ]; then
 
-		# resume via external DNS bridge
-		#
-		if [ "${adb_nftbridge}" = "1" ] && "${adb_nftcmd}" list chain inet adblock dns-bridge >/dev/null 2>&1; then
-			if "${adb_nftcmd}" flush chain inet adblock dns-bridge 2>>"${adb_errorlog}"; then
-				switch="nft"
-			fi
-
 		# resume via local DNS
 		#
-		else
-			if [ "${adb_dnsshift}" = "0" ] && [ -f "${adb_backupdir}/${adb_dnsfile}" ]; then
-				"${adb_mvcmd}" -f "${adb_backupdir}/${adb_dnsfile}" "${adb_finaldir}/${adb_dnsfile}"
-				switch="dns"
-			elif [ "${adb_dnsshift}" = "1" ] && [ ! -L "${adb_dnsdir}/${adb_dnsfile}" ]; then
-				"${adb_lncmd}" -fs "${adb_finaldir}/${adb_dnsfile}" "${adb_dnsdir}/${adb_dnsfile}"
-				switch="dns"
+		if [ "${adb_dnsshift}" = "0" ] && [ -f "${adb_backupdir}/${adb_dnsfile}" ]; then
+			"${adb_mvcmd}" -f "${adb_backupdir}/${adb_dnsfile}" "${adb_finaldir}/${adb_dnsfile}"
+			switch="dns"
+		elif [ "${adb_dnsshift}" = "1" ] && [ ! -L "${adb_dnsdir}/${adb_dnsfile}" ]; then
+			"${adb_lncmd}" -fs "${adb_finaldir}/${adb_dnsfile}" "${adb_dnsdir}/${adb_dnsfile}"
+			switch="dns"
+
+		# resume via external DNS bridge
+		#
+		elif "${adb_nftcmd}" list chain inet adblock dns-bridge >/dev/null 2>&1; then
+			if "${adb_nftcmd}" flush chain inet adblock dns-bridge 2>>"${adb_errorlog}"; then
+				switch="nft"
 			fi
 		fi
 	fi
@@ -1713,6 +1725,8 @@ f_switch() {
 		f_dnsup
 		f_jsnup "${mode}"
 		f_log "info" "${mode} adblock service via local DNS"
+	elif [ "${status}" = "enabled" ]; then
+		f_jsnup "resume"
 	else
 		f_jsnup "${status}"
 	fi
