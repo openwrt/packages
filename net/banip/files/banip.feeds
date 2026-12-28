@@ -77,8 +77,8 @@
 		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6_confirmed.txt",
 		"rule": "feed 1",
 		"chain": "out",
-		"descr": "public DoH-Server",
-		"flag": "tcp udp 80 443"
+		"descr": "public DoH/DNSCrypt-Server",
+		"flag": "tcp udp 443 5443 8443"
 	},
 	"dshield":{
 		"url_4": "https://feeds.dshield.org/block.txt",

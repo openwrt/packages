@@ -61,7 +61,7 @@ For a typical setup these few steps are enough to get banIP up and running — s
 | cinsscore           | suspicious attacker IPs        |    x    |          |                   | [Link](https://cinsscore.com/#list)                          |
 | debl                | fail2ban IP blacklist          |    x    |          |                   | [Link](https://www.blocklist.de)                             |
 | dns                 | public DNS-Server              |         |    x     | tcp, udp: 53, 853 | [Link](https://public-dns.info)                              |
-| doh                 | public DoH-Server              |         |    x     | tcp, udp: 80, 443 | [Link](https://github.com/dibdot/DoH-IP-blocklists)          |
+| doh                 | public DoH/DNSCrypt-Server     |         |    x     | tcp, udp: 443, 5443, 8443 | [Link](https://github.com/dibdot/DoH-IP-blocklists)          |
 | dshield             | dshield IP blocklist           |    x    |          |                   | [Link](https://www.dshield.org)                              |
 | etcompromised       | ET compromised hosts           |    x    |          |                   | [Link](https://iplists.firehol.org/?ipset=et_compromised)    |
 | feodo               | feodo tracker                  |    x    |    x     |                   | [Link](https://feodotracker.abuse.ch)                        |
@@ -282,25 +282,25 @@ The `report` sub-command accepts an output mode: `text` (default, human-readable
     auto-added IPs to allowlist: 0
     auto-added IPs to blocklist: 0
 
-    Set                  | Count        | Inbound (packets)     | Outbound (packets)    | Port/Protocol         | Elements (max. 50)
-    ---------------------+--------------+-----------------------+-----------------------+-----------------------+------------------------
-    allowlist.v4         | 1            | ON: 0                 | ON: 0                 | -                     |
-    allowlist.v4MAC      | 0            | -                     | ON: 0                 | -                     |
-    allowlist.v6         | 1            | ON: 0                 | ON: 0                 | -                     |
-    allowlist.v6MAC      | 0            | -                     | ON: 0                 | -                     |
-    blocklist.v4         | 7            | ON: 358               | ON: 812               | -                     | 5.187.35.0, 20.160.0.0,
-                         |              |                       |                       |                       | 45.135.232.0, 91.202.233
-                         |              |                       |                       |                       | .0
-    blocklist.v4MAC      | 0            | -                     | ON: 0                 | -                     |
-    blocklist.v6         | 0            | ON: 4                 | ON: 0                 | -                     |
-    blocklist.v6MAC      | 0            | -                     | ON: 0                 | -                     |
-    dns.v4               | 95493        | -                     | ON: 2039              | tcp, udp: 53, 853     | 8.8.8.8
-    dns.v6               | 251          | -                     | ON: 0                 | tcp, udp: 53, 853     |
-    doh.v4               | 1663         | -                     | ON: 0                 | tcp, udp: 80, 443     |
-    doh.v6               | 1204         | -                     | ON: 0                 | tcp, udp: 80, 443     |
-    hagezi.v4            | 39535        | -                     | ON: 0                 | -                     |
-    ---------------------+--------------+-----------------------+-----------------------+-----------------------+------------------------
-    13                   | 138155       | 4 (362)               | 13 (2851)             | 8                     | 5
+    Set                  | Count        | Inbound (packets)     | Outbound (packets)    | Port/Protocol             | Elements (max. 50)
+    ---------------------+--------------+-----------------------+-----------------------+---------------------------+------------------------
+    allowlist.v4         | 1            | ON: 0                 | ON: 0                 | -                         |
+    allowlist.v4MAC      | 0            | -                     | ON: 0                 | -                         |
+    allowlist.v6         | 1            | ON: 0                 | ON: 0                 | -                         |
+    allowlist.v6MAC      | 0            | -                     | ON: 0                 | -                         |
+    blocklist.v4         | 7            | ON: 358               | ON: 812               | -                         | 5.187.35.0, 20.160.0.0,
+                         |              |                       |                       |                           | 45.135.232.0, 91.202.233
+                         |              |                       |                       |                           | .0
+    blocklist.v4MAC      | 0            | -                     | ON: 0                 | -                         |
+    blocklist.v6         | 0            | ON: 4                 | ON: 0                 | -                         |
+    blocklist.v6MAC      | 0            | -                     | ON: 0                 | -                         |
+    dns.v4               | 95493        | -                     | ON: 2039              | tcp, udp: 53, 853         | 8.8.8.8
+    dns.v6               | 251          | -                     | ON: 0                 | tcp, udp: 53, 853         |
+    doh.v4               | 1663         | -                     | ON: 0                 | tcp, udp: 443, 5443, 8443 |
+    doh.v6               | 1204         | -                     | ON: 0                 | tcp, udp: 443, 5443, 8443 |
+    hagezi.v4            | 39535        | -                     | ON: 0                 | -                         |
+    ---------------------+--------------+-----------------------+-----------------------+---------------------------+------------------------
+    13                   | 138155       | 4 (362)               | 13 (2851)             | 10                        | 5
 ```
 
 **banIP runtime information**  
@@ -642,8 +642,8 @@ A feed is a single JSON object, keyed by a unique feed name (no spaces, no speci
 		"url_6": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv6_confirmed.txt",
 		"rule": "feed 1",
 		"chain": "out",
-		"descr": "public DoH-Server",
-		"flag": "tcp udp 80 443"
+		"descr": "public DoH/DNSCrypt-Server",
+		"flag": "tcp udp 443 5443 8443"
 	},
 	[...]
 ```
@@ -707,7 +707,7 @@ A space separated list of extra options:
 * `gz`: the source is gzip-compressed and will be decompressed before parsing (e.g. `backscatterer`, `ipthreat`, `uceprotect*`)
 * protocol/port limitation — one or both of `tcp` / `udp` followed by one or more destination ports or port ranges. This restricts the feed's rules to those destination ports, which is mainly useful for outbound feeds to cut false positives.  
 Examples:  
-  * `tcp udp 80 443`: limit to HTTP/HTTPS (e.g. `doh`)
+  * `tcp udp 443 5443 8443`: limit to DNS-over-HTTPS and DNSCrypt (e.g. `doh`)
   * `tcp udp 53 853`: limit to plain DNS and DNS-over-TLS (e.g. `dns`)
   * `tcp 22`: limit to SSH
   * `tcp 5060-5061 udp 5060`: mix of single ports and ranges

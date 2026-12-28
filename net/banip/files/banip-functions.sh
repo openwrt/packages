@@ -3003,8 +3003,8 @@ f_report() {
 					json_get_keys table_sets >/dev/null 2>&1
 					table_sets="$(printf '%s\n' ${table_sets} | "${ban_sortcmd}")"
 					if [ -n "${table_sets}" ]; then
-						printf '%-25s%-15s%-24s%-24s%-24s%-24s\n' "    Set" "| Count   " "| Inbound (packets)" "| Outbound (packets)" "| Port/Protocol      " "| Elements (max. 50) "
-						printf '%s\n' "    ---------------------+--------------+-----------------------+-----------------------+-----------------------+------------------------"
+						printf '%-25s%-15s%-24s%-24s%-28s%-24s\n' "    Set" "| Count   " "| Inbound (packets)" "| Outbound (packets)" "| Port/Protocol      " "| Elements (max. 50) "
+						printf '%s\n' "    ---------------------+--------------+-----------------------+-----------------------+---------------------------+------------------------"
 						for item in ${table_sets}; do
 							printf '    %-21s' "${item//_/.}"
 							json_select "${item}"
@@ -3019,13 +3019,17 @@ f_report() {
 									json_get_var jsnval "${detail}" >/dev/null 2>&1
 									[ -n "${jsnval}" ] && tmp_val=": ${jsnval}"
 									;;
+								"port")
+									json_get_var jsnval "${detail}" >/dev/null 2>&1
+									printf '%-28s' "| ${jsnval}"
+									;;
 								"set_elements")
 									json_get_values jsnval "${detail}" >/dev/null 2>&1
 									jsnval="${jsnval// /, }"
 									printf '%-24s' "| ${jsnval:0:24}"
 									jsnval="${jsnval:24}"
 									while [ -n "${jsnval}" ]; do
-										printf '\n%-25s%-15s%-24s%-24s%-24s%-24s' "" "|" "|" "|" "|" "| ${jsnval:0:24}"
+										printf '\n%-25s%-15s%-24s%-24s%-28s%-24s' "" "|" "|" "|" "|" "| ${jsnval:0:24}"
 										jsnval="${jsnval:24}"
 									done
 									;;
@@ -3039,8 +3043,8 @@ f_report() {
 							printf '\n'
 							json_select ".."
 						done
-						printf '%s\n' "    ---------------------+--------------+-----------------------+-----------------------+-----------------------+------------------------"
-						printf '%-25s%-15s%-24s%-24s%-24s%-24s\n' "    ${sum_sets}" "| ${sum_cntelements}" "| ${sum_setinbound} (${sum_cntinbound})" "| ${sum_setoutbound} (${sum_cntoutbound})" "| ${sum_setports}" "| ${sum_setelements}"
+						printf '%s\n' "    ---------------------+--------------+-----------------------+-----------------------+---------------------------+------------------------"
+						printf '%-25s%-15s%-24s%-24s%-28s%-24s\n' "    ${sum_sets}" "| ${sum_cntelements}" "| ${sum_setinbound} (${sum_cntinbound})" "| ${sum_setoutbound} (${sum_cntoutbound})" "| ${sum_setports}" "| ${sum_setelements}"
 					fi
 				} >>"${report_txt}"
 			fi
