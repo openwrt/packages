@@ -15,15 +15,16 @@ write_upstream() {
 	config_get "type" "$1" "type"
 	config_get via "$1" via
 	config_get target "$1" target
-	[ -n "$target" ] && target=' "'"$target"'"'
+	[ -n "$target" ] && target='"'"$target"'"'
 
-	[ "$type" = "proxy" ] && [ -n "$via" ] && \
-		echo "upstream http $via$target" && return
+	[ "$type" = "proxy" ] && \
+		type="http"
 
 	[ "$type" = "reject" ] && [ -n "$target" ] && \
-		echo "upstream none$target" && return
+		echo "upstream none $target" && return
 
-	echo "upstream $type $via$target"
+	[ -n "$type" ] && [ -n "$target" ] && [ -n "$via" ] && \
+		echo "upstream $type $via $target"
 }
 
 proxy_atom() {
@@ -87,7 +88,7 @@ start_instance() {
 	local cfg="$1"
 	local enabled
 
-	config_get_bool enabled "$cfg" 'enabled' 1
+	config_get_bool enabled "$cfg" 'enabled' 0
 	[ $enabled -gt 0 ] || return
 
 	mkdir -p /var/etc
@@ -132,6 +133,7 @@ start_instance() {
 		proxy_list "$cfg" Allow
 
 		proxy_string "$cfg" ViaProxyName
+		proxy_flag "$cfg" DisableViaHeader Yes No
 		proxy_string "$cfg" Filter
 
 		proxy_flag "$cfg" FilterURLs
@@ -146,7 +148,7 @@ start_instance() {
 		config_foreach write_upstream upstream # Just a backup so users current configs will not break, this will add same upstreams to all instances
 	} > "${CFGFILE}.${cfg}.cfg"
 
-	procd_open_instance
+	procd_open_instance "$cfg"
 	procd_set_param command "$PROG"
 	procd_append_param command -c "${CFGFILE}.${cfg}.cfg"
 	procd_append_param command -d
