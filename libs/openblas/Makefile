@@ -105,6 +105,12 @@ MAKE_FLAGS += \
 	ONLY_CBLAS=1 \
 	TARGET=$(call qstrip,$(OPENBLAS_TARGET))
 
+# The 24K, 74K and 1004K cores have no MSA, which OpenBLAS enables
+# whenever the compiler supports it.
+ifeq ($(OPENBLAS_TARGET),MIPS24K)
+MAKE_FLAGS += NO_MSA=1 MSA_FLAGS=""
+endif
+
 ifneq ($(CONFIG_INSTALL_GFORTRAN),y)
 MAKE_FLAGS += NOFORTRAN=1
 endif
