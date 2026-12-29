@@ -44,8 +44,8 @@ define Package/gophish/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/gophish $(1)/usr/sbin/
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/gophish.init $(1)/etc/init.d/gophish
-	$(INSTALL_DIR) $(1)/usr/libexec/gophish
-	$(CP) $(PKG_BUILD_DIR)/db/* $(1)/usr/libexec/gophish/
+	$(INSTALL_DIR) $(1)/usr/libexec/gophish $(1)/usr/share/gophish
+	$(CP) $(PKG_BUILD_DIR)/db/* $(1)/usr/share/gophish/
 	$(INSTALL_DIR) $(1)/www/gophish
 	$(CP) $(PKG_BUILD_DIR)/static $(1)/www/gophish/
 	$(CP) $(PKG_BUILD_DIR)/templates $(1)/www/gophish/
