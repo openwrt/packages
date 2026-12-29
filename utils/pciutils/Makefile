@@ -48,6 +48,7 @@ TARGET_CFLAGS += $(FPIC)
 MAKE_FLAGS += \
 	CFLAGS="$(TARGET_CFLAGS) $(TARGET_CPPFLAGS)" \
 	PREFIX="/usr" \
+	IDSDIR="/usr/share/hwdata" \
 	HOST="Linux" \
 	HWDB="no" \
 	ZLIB="no" \
