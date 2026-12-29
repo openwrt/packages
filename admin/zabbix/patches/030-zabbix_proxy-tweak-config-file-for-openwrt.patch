@@ -67,7 +67,7 @@ Created 2026-07-16.
  
  ### Option: SocketDir
  #	IPC socket directory.
-@@ -613,6 +616,7 @@ Timeout=4
+@@ -621,6 +624,7 @@ Timeout=4
  # Mandatory: no
  # Default:
  # FpingLocation=/usr/sbin/fping
@@ -75,7 +75,7 @@ Created 2026-07-16.
  
  ### Option: Fping6Location
  #	Location of fping6.
-@@ -622,6 +626,7 @@ Timeout=4
+@@ -630,6 +634,7 @@ Timeout=4
  # Mandatory: no
  # Default:
  # Fping6Location=/usr/sbin/fping6
@@ -83,7 +83,7 @@ Created 2026-07-16.
  
  ### Option: SSHKeyLocation
  #	Location of public and private keys for SSH checks and actions.
-@@ -667,6 +672,7 @@ LogSlowQueries=3000
+@@ -675,6 +680,7 @@ LogSlowQueries=3000
  # Mandatory: no
  # Default:
  # User=zabbix
@@ -91,7 +91,7 @@ Created 2026-07-16.
  
  ### Option: SSLCertLocation
  #	Location of SSL client certificates.
-@@ -1051,3 +1057,4 @@ StatsAllowedIP=127.0.0.1
+@@ -1059,3 +1065,4 @@ StatsAllowedIP=127.0.0.1
  # Include=/usr/local/etc/zabbix_proxy.general.conf
  # Include=/usr/local/etc/zabbix_proxy.conf.d/
  # Include=/usr/local/etc/zabbix_proxy.conf.d/*.conf
