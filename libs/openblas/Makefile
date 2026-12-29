@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=OpenBLAS
 PKG_VERSION:=0.3.34
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=OpenBLAS-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/OpenMathLib/OpenBLAS/releases/download/v$(PKG_VERSION)/
@@ -98,6 +98,7 @@ MAKE_FLAGS += \
 	BINARY=$(OPENBLAS_BINARY) \
 	MAKE_NB_JOBS=-1 \
 	NUM_THREADS=2 \
+	USE_OPENMP=0 \
 	PREFIX=/usr \
 	COMMON_OPT="" \
 	ONLY_CBLAS=1 \
