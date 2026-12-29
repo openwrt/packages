@@ -1,0 +1,49 @@
+#!/bin/sh
+
+# Installation enables AgentX and grants the network group socket access.
+# These settings are kept when frr-snmp is removed.
+# Retry at boot if snmpd is installed later. Reject existing pending edits.
+[ -f /etc/config/snmpd ] || exit 1
+uci -q show snmpd >/dev/null || exit 1
+pending="$(uci -q changes snmpd)" || exit 1
+[ -z "$pending" ] || exit 1
+
+(
+	savedir="$(mktemp -d "${TMPDIR:-/tmp}/frr-snmp.XXXXXX")" || exit 1
+	trap 'rm -f "$savedir/snmpd"; rmdir "$savedir"' EXIT
+	trap 'exit 1' HUP INT TERM
+
+	uci() {
+		command uci -t "$savedir" "$@"
+	}
+
+	changed=0
+	if ! uci -q get 'snmpd.@agentx[0]' >/dev/null; then
+		section="$(uci add snmpd agentx)" || exit 1
+		uci set "snmpd.$section.agentxsocket=/var/run/agentx.sock" || exit 1
+		changed=1
+	fi
+
+	i=0
+	while uci -q get "snmpd.@agentx[$i]" >/dev/null; do
+		section="snmpd.@agentx[$i]"
+		socket="$(uci -q get "$section.agentxsocket")"
+		case "$socket" in
+			/var/run/agentx.sock|unix:/var/run/agentx.sock)
+				if ! uci -q get "$section.agentxperms" >/dev/null; then
+					uci set "$section.agentxperms=0660 0750 root network" || exit 1
+					changed=1
+				fi
+				;;
+		esac
+		i=$((i + 1))
+	done
+
+	if [ "$changed" -eq 1 ]; then
+		# -t still reads standard deltas; this check is not atomic with commit.
+		pending="$(command uci -q changes snmpd)" || exit 1
+		[ -z "$pending" ] || exit 1
+		uci commit snmpd || exit 1
+	fi
+	exit 0
+)

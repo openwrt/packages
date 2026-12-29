@@ -41,6 +41,10 @@ case "$1" in
 		}
 		;;
 	frr-snmp)
+		[ -r /etc/snmp/frr.conf ] || {
+			echo "FRR Net-SNMP configuration not found" >&2
+			exit 1
+		}
 		[ -e /usr/lib/libfrrsnmp.so.0 ] || {
 			echo "libfrrsnmp.so.0 not found" >&2
 			exit 1

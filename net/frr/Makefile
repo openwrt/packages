@@ -122,8 +122,16 @@ endef
 
 define Package/frr-snmp/description
   SNMP AgentX library and modules for the FRR routing daemons.
-  Add -M snmp to the relevant daemon options in /etc/frr/daemons and
+  Set snmp_enable=yes in /etc/frr/daemons and
   enable agentx in /etc/frr/frr.conf. An AgentX master agent is required.
+  For a custom AgentX socket, adjust /etc/snmp/frr.conf to match.
+  Configure SNMP access, then restart snmpd and FRR.
+  If snmpd is installed after frr-snmp, reboot or run
+  /etc/uci-defaults/80-frr-snmp manually.
+endef
+
+define Package/frr-snmp/conffiles
+/etc/snmp/frr.conf
 endef
 
 ##Migrate from quagga
@@ -261,6 +269,9 @@ define Package/frr-snmp/install
 	$(INSTALL_DIR) $(1)/usr/lib $(1)/usr/lib/frr/modules
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libfrrsnmp.so* $(1)/usr/lib/
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/lib/frr/modules/*_snmp.so $(1)/usr/lib/frr/modules/
+	$(INSTALL_DIR) $(1)/etc/snmp $(1)/etc/uci-defaults
+	$(INSTALL_DATA) ./files/snmp/frr.conf $(1)/etc/snmp/frr.conf
+	$(INSTALL_BIN) ./files/frr-snmp.defaults $(1)/etc/uci-defaults/80-frr-snmp
 endef
 
 $(eval $(call HostBuild))
