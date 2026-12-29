@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alexandru Ardelean <alex@shruggie.ro>
+Date: Tue, 29 Dec 2026 23:00:00 +0200
+Subject: [PATCH] photo-meta-reader-vips: use g_strlcpy instead of vips_strncpy
+
+libvips 8.19 no longer declares vips_strncpy in its public headers, so
+the build stops with an implicit declaration error. g_strlcpy copies the
+same way: at most n - 1 characters, always terminated.
+
+Upstream-Status: Pending
+Signed-off-by: Alexandru Ardelean <alex@shruggie.ro>
+---
+--- a/src/photo-meta-reader-vips.c
++++ b/src/photo-meta-reader-vips.c
+@@ -498,7 +498,7 @@ _read (PhotoMetaReader *reader, DmapImag
+ 		} else {
+ 			char buf[10];
+ 
+-			vips_strncpy (buf, str, 10);
++			g_strlcpy (buf, str, 10);
+ 			buf[4] = 0x00;	// Cut off year.
+ 			errno = 0;
+ 			long l = strtol (buf, NULL, 10);
