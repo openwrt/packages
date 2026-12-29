@@ -4,8 +4,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=radicale3
-PKG_VERSION:=3.9.3
-PKG_RELEASE:=2
+PKG_VERSION:=3.9.4
+PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=COPYING.md
@@ -13,7 +13,7 @@ PKG_CPE_ID:=cpe:/a:radicale:radicale
 
 PYPI_NAME:=Radicale
 PYPI_SOURCE_NAME:=radicale
-PKG_HASH:=fade97e4d474152f6797f10bdcbedc3f9a9be28176056cf987bc5f3e864d1371
+PKG_HASH:=3242ffc62fbb1ce267022b95326584360ce66af40cdade009ee5798706ccde36
 
 PKG_MAINTAINER:=Daniel F. Dickinson <dfdpublic@wildtechgarden.ca>
 
