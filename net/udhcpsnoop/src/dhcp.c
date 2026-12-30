@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2022 Felix Fietkau <nbd@nbd.name>
  */
 
@@ -107,5 +107,3 @@ const char *dhcpsnoop_parse_ipv6(const void *buf, size_t len, uint16_t port)
 		return NULL;
 	}
 }
-
-
