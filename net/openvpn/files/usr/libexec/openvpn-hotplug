@@ -45,6 +45,13 @@ parse_cidr6() {
 	echo "$addr $plen"
 }
 
+add_openvpn_data() {
+	proto_add_data
+	[ -n "$daemon_pid" ] && json_add_string daemon_pid "$daemon_pid"
+	[ -n "$dev" ] && json_add_string ifname "$dev"
+	proto_close_data
+}
+
 # OpenVPN exports route_redirect_gateway_* when redirect-gateway requests
 # default route handling; 1 means redirect-gateway and 2 includes block-local.
 redirect_gateway_ipv4_enabled() {
@@ -271,6 +278,8 @@ case "$script_type" in
 
 			add_openvpn_ipv6_routes
 		fi
+
+		add_openvpn_data
 
 		[ -n "$tun_mtu" ] && json_add_int mtu "$tun_mtu"
 
