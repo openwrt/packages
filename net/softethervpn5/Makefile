@@ -4,10 +4,10 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=softethervpn5
 PKG_VERSION:=5.2.5188
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
-PKG_LICENSE:=GPL-2.0
-PKG_LICENSE_FILES:=COPYING
+PKG_LICENSE:=Apache-2.0
+PKG_LICENSE_FILES:=LICENSE
 
 PKG_SOURCE_URL:=https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/$(PKG_VERSION)/
 PKG_SOURCE:=SoftEtherVPN-$(PKG_VERSION).tar.xz
@@ -60,7 +60,7 @@ endef
 define Package/softethervpn5-bridge
   $(call Package/softethervpn5/Default)
   TITLE+= bridge
-  DEPENDS:= +softethervpn5-libs  
+  DEPENDS:= +softethervpn5-libs
 endef
 define Package/softethervpn5-bridge/description
   $(call Package/softethervpn5/Default/description)
@@ -71,7 +71,7 @@ endef
 define Package/softethervpn5-client
   $(call Package/softethervpn5/Default)
   TITLE+= client
-  DEPENDS:= +softethervpn5-libs  
+  DEPENDS:= +softethervpn5-libs
 endef
 define Package/softethervpn5-client/description
   $(call Package/softethervpn5/Default/description)
@@ -127,7 +127,7 @@ define Package/softethervpn5-libs/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/libexec/softether/vpncmd/vpncmd $(1)/usr/libexec/softethervpn/
 	$(INSTALL_DIR) $(1)/usr/bin
 	if [ -f $(PKG_INSTALL_DIR)/usr/bin/list_cpu_features ]; then \
-		$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/list_cpu_features $(1)/usr/bin/ ; fi 
+		$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/list_cpu_features $(1)/usr/bin/ ; fi
 	$(INSTALL_BIN) files/launcher.sh $(1)/usr/libexec/softethervpn/
 	$(INSTALL_DATA) files/dummy $(1)/usr/libexec/softethervpn/lang.config
 	$(INSTALL_DIR) $(1)/usr/bin
