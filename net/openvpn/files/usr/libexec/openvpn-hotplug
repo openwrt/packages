@@ -45,11 +45,29 @@ parse_cidr6() {
 	echo "$addr $plen"
 }
 
+routefix_is_uint() {
+	case "$1" in
+		''|*[!0-9]*)
+			return 1
+		;;
+	esac
+
+	return 0
+}
+
 add_openvpn_data() {
 	proto_add_data
 	[ -n "$daemon_pid" ] && json_add_string daemon_pid "$daemon_pid"
 	[ -n "$dev" ] && json_add_string ifname "$dev"
 	proto_close_data
+}
+
+apply_tun_mtu() {
+	[ -n "$dev" ] || return 0
+	[ -n "$tun_mtu" ] || return 0
+	routefix_is_uint "$tun_mtu" || return 0
+
+	/sbin/ip link set dev "$dev" mtu "$tun_mtu"
 }
 
 # OpenVPN exports route_redirect_gateway_* when redirect-gateway requests
@@ -261,6 +279,7 @@ case "$script_type" in
 		add_ipv6_server_dependency
 
 		proto_init_update "$dev" 1
+		apply_tun_mtu
 
 		# Keep netifd's interface state in sync even when OpenVPN configured the
 		# address itself; otherwise netifd may flush it before OpenVPN adds routes.
@@ -280,8 +299,6 @@ case "$script_type" in
 		fi
 
 		add_openvpn_data
-
-		[ -n "$tun_mtu" ] && json_add_int mtu "$tun_mtu"
 
 		i=0
 		while :; do
@@ -305,6 +322,7 @@ case "$script_type" in
 		route_update=1
 		proto_init_update "$dev" 1
 		proto_set_keep 1
+		apply_tun_mtu
 		add_openvpn_ipv4_routes && route_update=0
 		if [ "$IPV6" = "1" ]; then
 			add_openvpn_ipv6_routes && route_update=0
