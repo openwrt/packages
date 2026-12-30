@@ -292,6 +292,16 @@ case "$script_type" in
 		proto_send_update "$INTERFACE"
 	;;
 
+	route-up)
+		route_update=1
+		proto_init_update "$dev" 1
+		proto_set_keep 1
+		add_openvpn_ipv4_routes && route_update=0
+		if [ "$IPV6" = "1" ]; then
+			add_openvpn_ipv6_routes && route_update=0
+		fi
+		[ "$route_update" = 0 ] && proto_send_update "$INTERFACE"
+	;;
 
 	down)
 		proto_init_update "$dev" 0
