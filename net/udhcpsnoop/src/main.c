@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2022 Felix Fietkau <nbd@nbd.name>
  */
 #include <sys/wait.h>
@@ -81,4 +81,3 @@ int main(int argc, char **argv)
 
 	return 0;
 }
-
