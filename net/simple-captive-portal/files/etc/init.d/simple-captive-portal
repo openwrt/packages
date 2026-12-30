@@ -67,7 +67,6 @@ start_service() {
     procd_set_param command /usr/sbin/uhttpd -f -c /dev/null -k0 -h /etc/simple-captive-portal/ -l /connect -L /usr/share/simple-captive-portal/portal.lua -p "${PORT_PORTAL}"
     procd_add_jail simple-captive-portal-portal log procfs sysfs ronly
     procd_add_jail_mount /etc/simple-captive-portal/
-    procd_add_jail_mount /usr/lib/lua/luci/ip.so
     procd_add_jail_mount /usr/share/simple-captive-portal/portal.lua
     procd_add_jail_mount /usr/lib/uhttpd_lua.so
     procd_add_jail_mount /usr/sbin/nft

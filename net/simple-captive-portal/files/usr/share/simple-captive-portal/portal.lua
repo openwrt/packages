@@ -1,8 +1,34 @@
-require "luci.ip"
+
+function get_mac(ip)
+    local file = io.open("/proc/net/arp", "r")
+    if not file then
+        return nil, "Unable to open /proc/net/arp"
+    end
+
+    -- Skip header
+    file:read("*l")
+
+    for line in file:lines() do
+        local entry_ip, hw_type, flags, mac, mask, device =
+            line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+
+        if entry_ip == ip and flags == "0x2" then
+            file:close()
+
+            if mac == "00:00:00:00:00:00" then
+                return nil, "MAC address not resolved"
+            end
+
+            return mac
+        end
+    end
+
+    file:close()
+    return nil, "IP not found in ARP table"
+end
 
 function handle_request(env)
-    local mac = nil
-    luci.ip.neighbors({ dest = env.REMOTE_ADDR }, function(n) mac = n.mac end)
+    local mac, err = get_mac(env.REMOTE_ADDR)
     if mac == nil then
         uhttpd.send("Status: 500 Internal Server Error\r\n")
         uhttpd.send("Server: simple-captive-portal\r\n")

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=simple-captive-portal
 PKG_VERSION:=2026.08.06
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=Etienne CHAMPETIER <champetier.etienne@gmail.com>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -17,7 +17,7 @@ define Package/simple-captive-portal
   CATEGORY:=Network
   TITLE:=Simple captive portal
   PKGARCH:=all
-  DEPENDS:=+uhttpd +uhttpd-mod-lua +luci-lib-ip
+  DEPENDS:=+uhttpd +uhttpd-mod-lua
 endef
 
 define Package/simple-captive-portal/install
