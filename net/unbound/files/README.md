@@ -233,6 +233,91 @@ One instance is supported currently.
 | validator_ntp | 1 | boolean | Disable DNSSEC time checks at boot and restart when NTP locks in time. DNSSEC requires time validation and this breaks the chicken and egg. | - |
 | verbosity | 1 |  level | Logging inensity. | verbosity: |
 
+### config local_zone
+
+Each enabled section must enable `authoritative`, set a `policy`, or do both.
+All names in the section share the same settings. Use separate sections for
+different domain lists, default TTLs or enabled states.
+
+```
+config local_zone 'internal'
+  option enabled '1'
+  option authoritative '1'
+  option policy 'block_aaaa'
+  list zone_name 'office.lan'
+  list zone_name 'lab.lan'
+  option ttl '600'
+
+config local_zone 'guest'
+  option enabled '1'
+  option zone_name 'guest.lan'
+  option policy 'refuse'
+```
+
+Unbound stores records for `office.lan` and `lab.lan` in separate authoritative
+zone files and blocks IPv6 address queries for both domains. Omit `policy`
+to serve the zones without an explicit resolution policy. The guest section
+refuses queries without creating an authoritative zone.
+
+The closest authoritative zone owns the records. The closest local policy
+controls responses independently. A domain can have one enabled authoritative
+definition and one enabled policy, even in separate sections. An explicit
+policy takes precedence over automatic local zones at or below its name.
+
+Supported policies are `static`, `transparent`, `typetransparent`, `deny`,
+`refuse`, `redirect`, `inform`, `inform_deny`, `inform_redirect`, `nodefault`,
+`noview`, `block_a`, `block_aaaa`, `block_a_wdata`, `block_aaaa_wdata`,
+`always_transparent`, `always_deny`, `always_refuse`, `always_nxdomain`,
+`always_nodata` and `always_null`. Both redirect policies accept local data
+only at the zone apex. This restriction does not apply to zone files.
+
+| UCI | Default | Units | Description | Unbound |
+| --- | ------- | ----- | ----------- | ------- |
+| enabled | 0 | boolean | Enable or disable all zones in this section. | - |
+| authoritative | 0 | boolean | Store static records in an authoritative zone file for each domain. | auth-zone: |
+| zone_name | (empty) | domain | Required. Use `option zone_name` for one domain or repeat `list zone_name` for multiple domains. | name: or local-zone: |
+| policy | (empty) | state | Optional resolution policy. Choose one of the policies listed above. | local-zone: |
+| ttl | 300 | seconds | Default TTL for records without an explicit TTL. Accepts 0 to 2147483647. The authoritative zone's TTL takes precedence when both types apply. | Zone file or local-data: |
+
+### config record
+
+Use one `config record` section per static DNS record in `/etc/config/unbound`.
+Write the full domain name for the record and any target. The trailing dot
+is optional. The closest matching authoritative zone owns the record.
+Records outside authoritative zones work without a zone declaration.
+
+The following example gives a print server an IPv4 address and advertises
+its IPP service. The address inherits the 600-second TTL from the
+`office.lan` zone above. The service record sets its own TTL.
+
+```
+config record 'printer'
+  option name 'printer.office.lan'
+  option type 'A'
+  option value '192.168.1.25'
+
+config record 'printing'
+  option name '_ipp._tcp.office.lan'
+  option type 'SRV'
+  option value 'printer.office.lan'
+  option port '631'
+  option ttl '120'
+```
+
+| UCI | Default | Units | Description | Unbound |
+| --- | ------- | ----- | ----------- | ------- |
+| name | (empty) | domain | Required. Use the record's full name. For PTR, use a reverse name such as `25.1.168.192.in-addr.arpa`. | Record owner |
+| type | (empty) | record type | Required. Choose `A`, `AAAA`, `CNAME`, `MX`, `PTR`, `SRV` or `TXT`. | Record type |
+| value | (empty) | address, domain or text | Required. Use an IPv4 address for A, an IPv6 address for AAAA, a single string of 1 to 255 bytes for TXT, or a target domain for the other types. | Record data |
+| ttl | Zone TTL or 300 | seconds | Accepts 0 to 2147483647. Records with the same name and type use the lowest TTL in the set. | Record TTL |
+| priority | 10 (MX), 0 (SRV) | integer | MX and SRV only. Lower values take precedence. Accepts 0 to 65535. | MX preference or SRV priority |
+| weight | 0 | integer | SRV only. Sets the relative weight among targets with equal priority. Accepts 0 to 65535. | SRV weight |
+| port | (empty) | port | Required for SRV. Accepts 0 to 65535. | SRV port |
+
+Wildcard names such as `*.office.lan` require an authoritative zone.
+A CNAME cannot occupy the apex of an authoritative zone or share its
+name with another record.
+
 ### config zone
 Confingure any mix of Unbound `forward-zone:`, `stub-zone:`, or `auth-zone:` clauses. These sections are more compact than Unbound and will unroll into Unbound's configuration syntax.
 | UCI | Default | Units | Description | Unbound |

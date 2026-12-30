@@ -36,6 +36,8 @@ domain_ptr_ip6() {
   sub(/.*\//,"",CIDR) ;
   CIDR = (CIDR / 4) ;
   sub(/\/[0-9]+/,"",$0) ;
+  sub(/^::/,"0::",$0) ;
+  sub(/::$/,"::0",$0) ;
   ct_stop = 9 - NF ;
   for(i=1; i<=NF; i++) {
     if(length($i) == 0) {
@@ -56,6 +58,8 @@ host_ptr_ip6() {
   echo "$1" | awk -F: \
   'BEGIN { OFS = "" ; }
   { sub(/\/[0-9]+/,"",$0) ;
+  sub(/^::/,"0::",$0) ;
+  sub(/::$/,"::0",$0) ;
   ct_stop = 9 - NF ;
   for(i=1; i<=NF; i++) {
     if(length($i) == 0) {

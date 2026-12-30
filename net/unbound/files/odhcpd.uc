@@ -18,26 +18,27 @@
  * via ubus and turned into A, AAAA and PTR records. Also lift a function from
  * dnsmasq and use the DHCPv4 MAC to find IPv6 SLAAC hosts.
  *
- * The records are loaded via unbound-control, only the differences to the
- * previous run are applied. They are also written to a configuration file
- * which is included when Unbound is (re)started.
+ * Seed authoritative fragments and local data before Unbound starts.
+ * Lease events reconcile each authoritative zone and local data independently.
  *
  * This is run by a procd trigger on odhcpd's "dhcp.hosts.update" event (see
  * unbound.init), and with "seed" as argument before Unbound is started, to
- * only write the configuration file with the current records.
+ * write the configuration files with the current records.
  */
 
 'use strict';
 
 import { cursor } from 'uci';
 import { connect } from 'ubus';
-import { access, open, popen, readfile, writefile, unlink } from 'fs';
+import { access, open, popen, readfile, writefile, unlink, chmod, rename } from 'fs';
 
 const UB_VARDIR = '/var/lib/unbound';
 const UB_TOTAL_CONF = `${UB_VARDIR}/unbound.conf`;
 const UB_DHCP_CONF = `${UB_VARDIR}/dhcp.conf`;
+const UB_STATIC_RECORDS = `${UB_VARDIR}/dns_static.records`;
+const UB_STATIC_ZONES = `${UB_VARDIR}/dns_static.zones`;
 const UB_CONTROL = '/usr/sbin/unbound-control';
-/* Records loaded by the previous run (removed by unbound_mkdir() on start) */
+/* Records loaded by the previous run */
 const UB_DHCP_RECORDS = `${UB_VARDIR}/dhcp_odhcpd.records`;
 const UB_ODHCPD_LOCK = '/var/lock/unbound_odhcpd.lock';
 const TTL = 300;
@@ -133,8 +134,191 @@ function dns_label(hostname) {
 	return match(label, /^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?$/) ? label : null;
 }
 
-/* Records (and matching config lines) for all DHCP leases of odhcpd */
-function lease_records(opts) {
+/* Compare ownership independently of TTL and address spelling. */
+function record_key(record) {
+	const fields = split(trim(record), /\s+/);
+
+	if (length(fields) == 5)
+		splice(fields, 1, 1);
+
+	if (length(fields) != 4 || fields[1] != 'IN')
+		return null;
+
+	let value = fields[3];
+
+	switch (fields[2]) {
+	case 'AAAA':
+		value = arrtoip(iptoarr(value));
+		break;
+
+	case 'PTR':
+		value = lc(replace(value, /\.$/, ''));
+		break;
+
+	case 'A':
+		break;
+
+	default:
+		return null;
+	}
+
+	return value ? `${lc(fields[0])} IN ${fields[2]} ${value}` : null;
+}
+
+function static_records(manual) {
+	const owned = { exact: {}, ttl: {}, cname: {} };
+	if (manual)
+		return owned;
+
+	const contents = readfile(UB_STATIC_RECORDS);
+	if (contents == null)
+		return null;
+
+	for (let line in split(contents, '\n')) {
+		if (!length(line))
+			continue;
+
+		const fields = split(line, ' ');
+		if (length(fields) < 5 || !match(fields[1], /^\d+$/) || fields[2] != 'IN')
+			return null;
+
+		const name = lc(fields[0]);
+		const type = fields[3];
+		if (type == 'CNAME') {
+			owned.cname[name] = true;
+			continue;
+		}
+
+		if (type in [ 'MX', 'SRV', 'TXT' ])
+			continue;
+
+		const key = record_key(line);
+		if (!key)
+			return null;
+
+		owned.exact[key] = true;
+		owned.ttl[`${name} ${type}`] = fields[1];
+	}
+
+	return owned;
+}
+
+function static_zones(manual) {
+	const zones = { auth: {}, policy: {}, fragments: {} };
+	if (manual)
+		return zones;
+
+	const contents = readfile(UB_STATIC_ZONES);
+	if (contents == null)
+		return null;
+
+	for (let line in split(contents, '\n')) {
+		if (!length(line))
+			continue;
+
+		const fields = split(line, ' ');
+		const name = fields[0];
+		const id = fields[2];
+
+		if (fields[1] == 'local_auth_zone' && length(fields) == 3 &&
+		    match(id, /^[A-Za-z0-9_]+(-[0-9]+)?$/)) {
+			zones.auth[name] = id;
+			zones.fragments[id] = {};
+
+		} else if (fields[1] == 'local_zone' && length(fields) == 4 && length(fields[3])) {
+			if (fields[3] != 'nodefault')
+				zones.policy[name] = fields[3];
+
+		} else
+			return null;
+	}
+
+	return zones;
+}
+
+function write_fragment(path, data) {
+	const tmp = path + '.new';
+
+	unlink(tmp);
+	const file = open(tmp, 'wx');
+	if (!file)
+		return false;
+
+	const written = file.write(data);
+	if (!file.close() || written !== length(data) || !chmod(tmp, 0644) || !rename(tmp, path)) {
+		unlink(tmp);
+		return false;
+	}
+
+	return true;
+}
+
+function zone_control(cmd, name) {
+	return system([ UB_CONTROL, '-c', UB_TOTAL_CONF, cmd, name ]) === 0;
+}
+
+function finish_fragment(name, path) {
+	const reload = path + '.reload_pending';
+	const flush = path + '.flush_pending';
+	const recovery = path + '.recovery_pending';
+	let failed = false;
+
+	if (access(reload)) {
+		failed = !zone_control('auth_zone_reload', name);
+		if (!rename(reload, failed ? recovery : flush))
+			return false;
+	}
+
+	if (access(recovery)) {
+		const previous = readfile(recovery);
+		if (previous == null || !write_fragment(path, previous) ||
+		    !zone_control('auth_zone_reload', name) || !zone_control('flush_zone', name))
+			return false;
+
+		/* Report the rejected update even when rollback succeeded. */
+		return unlink(recovery) && !failed;
+	}
+
+	return !access(flush) || (zone_control('flush_zone', name) && unlink(flush));
+}
+
+function reconcile_fragment(name, path, desired, seed) {
+	if (seed) {
+		if (!write_fragment(path, desired))
+			return false;
+
+		for (let state in [ 'reload_pending', 'flush_pending', 'recovery_pending' ]) {
+			const backup = path + '.' + state;
+			if (access(backup) && !unlink(backup))
+				return false;
+		}
+
+		return true;
+	}
+
+	if (!finish_fragment(name, path))
+		return false;
+
+	const installed = readfile(path);
+	if (installed == null)
+		return false;
+	if (installed === desired)
+		return true;
+
+	/* Publish the backup before replacing the live file. */
+	const backup = path + '.reload_pending';
+	if (!write_fragment(backup, installed))
+		return false;
+
+	if (!write_fragment(path, desired)) {
+		unlink(backup);
+		return false;
+	}
+
+	return finish_fragment(name, path);
+}
+
+function lease_records(opts, owned, zones) {
 	const ubus = connect();
 	const records = {};
 	const conf = [];
@@ -142,18 +326,56 @@ function lease_records(opts) {
 	if (!ubus)
 		return null;
 
-	/* record => name (as unbound-control's local_datas_remove wants it) */
+	function place(name, type, value, addr) {
+		const ttl = owned.ttl[`${name} ${type}`] ?? TTL;
+		const record = `${name} ${ttl} IN ${type} ${value}`;
+		if (exists(owned.cname, name) || exists(owned.exact, record_key(record)))
+			return;
+
+		let domain = name;
+		let policy = null;
+		let apex = null;
+
+		/* A policy never changes authoritative ownership. */
+		while (true) {
+			if (exists(zones.auth, domain)) {
+				const id = zones.auth[domain];
+				zones.fragments[id][type == 'PTR' ? record + '.' : record] = true;
+				return;
+			}
+
+			if (!policy && exists(zones.policy, domain)) {
+				policy = zones.policy[domain];
+				apex = domain;
+			}
+
+			if (domain == '.')
+				break;
+
+			domain = substr(domain, index(domain, '.') + 1) || '.';
+		}
+
+		if (policy in [ 'redirect', 'inform_redirect' ] && name != apex) {
+			log(`Skipping ${type} for ${name} below ${policy} zone ${apex}`);
+			return;
+		}
+
+		records[record] = true;
+		if (type == 'PTR')
+			push(conf, `local-data-ptr: "${addr} ${ttl} ${value}"`);
+		else
+			push(conf, `local-data: "${record}"`);
+	}
+
 	function add(fqdn, type, addr, ptr) {
-		records[`${fqdn}. ${TTL} IN ${type} ${addr}`] = `${fqdn}.`;
-		records[`${ptr} ${TTL} IN PTR ${fqdn}`] = ptr;
-		push(conf, `local-data: "${fqdn}. ${TTL} IN ${type} ${addr}"`,
-		           `local-data-ptr: "${addr} ${TTL} ${fqdn}"`, '');
+		place(fqdn + '.', type, addr);
+		place(ptr, 'PTR', fqdn, addr);
 	}
 
 	function add_ipv6(fqdn, addr) {
 		const ptr = ipv6_ptr(addr);
 
-		if (!ptr)
+		if (!ptr || length(iptoarr(addr)) != 16)
 			return;
 
 		if (opts.exclude_ipv6_ga && ipv6_is_ga(addr)) {
@@ -167,7 +389,13 @@ function lease_records(opts) {
 	for (let family in [ 4, 6 ]) {
 		const reply = ubus.call('dhcp', `ipv${family}leases`);
 
-		for (let name, iface in reply?.interface ?? {}) {
+		if (reply == null) {
+			log(`Cannot read DHCPv${family} leases`);
+			ubus.disconnect();
+			return null;
+		}
+
+		for (let name, iface in reply.device ?? reply.interface ?? {}) {
 			for (let lease in iface?.leases ?? []) {
 				const label = dns_label(lease.hostname);
 
@@ -176,9 +404,11 @@ function lease_records(opts) {
 					continue;
 
 				const fqdn = lc(`${label}.${opts.domain}`);
+				if (!length(opts.domain) || length(label) > 63 || length(fqdn) > 253)
+					continue;
 
 				if (family == 4) {
-					if (!match(lease.address, /^[0-9.]+$/))
+					if (length(iptoarr(lease.address)) != 4)
 						continue;
 
 					add(fqdn, 'A', lease.address, ipv4_ptr(lease.address));
@@ -226,11 +456,39 @@ function unbound_control(cmd, lines) {
 	return p.close() == 0;
 }
 
+/* After a partial update, check only records we may have installed. */
+function recover_records(previous) {
+	const pending = {};
+
+	for (let record in keys(previous))
+		pending[record_key(record)] = record;
+
+	const p = popen(`${UB_CONTROL} -c ${UB_TOTAL_CONF} list_local_data`, 'r');
+
+	if (!p)
+		return false;
+
+	for (let line = p.read('line'); length(line); line = p.read('line')) {
+		const key = record_key(line);
+
+		if (key && exists(pending, key))
+			delete pending[key];
+	}
+
+	if (p.close() != 0)
+		return false;
+
+	for (let record in values(pending))
+		delete previous[record];
+
+	return true;
+}
+
 function main(seed) {
 	const uci = cursor();
 	const opt = (name) => uci.get_first('unbound', 'unbound', name);
 	const opts = {
-		domain: opt('domain'),
+		domain: replace(opt('domain') ?? 'lan', /\.$/, ''),
 		slaac: opt('dhcp4_slaac6') == '1',
 		exclude_ipv6_ga: false,
 	};
@@ -247,67 +505,87 @@ function main(seed) {
 		log('invalid exclude_ipv6_ga value, using default (0)');
 	}
 
-	if (opt('dhcp_link') != 'odhcpd' || !length(opts.domain) ||
-	    (!seed && !access(UB_TOTAL_CONF)))
+	if (opt('dhcp_link') != 'odhcpd' || (!seed && !access(UB_TOTAL_CONF)))
 		return 0;
+
+	if (length(opts.domain) && !match(opts.domain, /^[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*$/)) {
+		log('Invalid DHCP domain');
+		return 1;
+	}
 
 	const lock = open(UB_ODHCPD_LOCK, 'w');
 	if (!lock || !lock.lock('x'))
 		return 1;
 
-	const current = lease_records(opts);
+	const manual = lc(opt('manual_conf') ?? '0') in [ '1', 'true', 'yes', 'on', 'enabled' ];
+	const owned = static_records(manual);
+
+	if (!owned) {
+		log(`Cannot read static DNS records from ${UB_STATIC_RECORDS}`);
+		return 1;
+	}
+
+	const zones = static_zones(manual);
+	if (!zones) {
+		log(`Cannot read static DNS zones from ${UB_STATIC_ZONES}`);
+		return 1;
+	}
+
+	const current = lease_records(opts, owned, zones);
 	if (!current)
 		return 1;
 
-	/*
-	 * The records loaded by the previous run, record => name. After a failed
-	 * run, only names (see below), which forces a resync of those names.
-	 */
-	const previous = {};
-	for (let line in split(readfile(UB_DHCP_RECORDS) ?? '', '\n'))
-		if (length(line))
-			previous[line] = split(line, ' ')[0];
+	let status = 0;
+	for (let name, id in zones.auth) {
+		const path = `${UB_VARDIR}/dhcp_auth__${id}.zone`;
+		const lines = sort(keys(zones.fragments[id]));
+		const desired = length(lines) ? join('\n', lines) + '\n' : '';
 
-	/*
-	 * unbound-control can only remove names, i.e. all records of a name, so
-	 * remove the names of all records which are gone and (re)add all current
-	 * records with those names.
-	 */
-	const removed_names = {};
-	for (let record, name in previous)
-		if (!exists(current.records, record))
-			removed_names[name] = true;
-
-	const add = [];
-	for (let record, name in current.records)
-		if (!exists(previous, record) || removed_names[name])
-			push(add, record);
-
-	writefile(UB_DHCP_CONF, join('\n', current.conf));
-
-	if (seed) {
-		/* Unbound isn't running yet and loads UB_DHCP_CONF when started */
-		writefile(UB_DHCP_RECORDS, join('\n', keys(current.records)) + '\n');
-		return 0;
+		if (!reconcile_fragment(name, path, desired, seed)) {
+			log(`Failed to update DHCP fragment for ${name}`);
+			status = 1;
+		}
 	}
 
-	if (!unbound_control('local_datas_remove', keys(removed_names)) ||
-	    !unbound_control('local_datas', add)) {
-		/*
-		 * Unknown what was applied: store only the names that may be loaded,
-		 * so the next run removes all of them and adds all records again
-		 */
-		const names = {};
-		for (let record, name in previous)
-			names[name] = true;
-		for (let record, name in current.records)
-			names[name] = true;
-		writefile(UB_DHCP_RECORDS, join('\n', keys(names)) + '\n');
+	if (seed && status)
+		return status;
+
+	if (writefile(UB_DHCP_CONF, join('\n', current.conf) + '\n') == null)
+		return 1;
+
+	const records = join('\n', keys(current.records)) + '\n';
+	if (seed)
+		return writefile(UB_DHCP_RECORDS, records) == null ? 1 : 0;
+
+	const previous = {};
+	const contents = readfile(UB_DHCP_RECORDS) ?? '';
+	for (let line in split(contents, '\n'))
+		/* Ignore bare names left by older versions after a failed update. */
+		if (match(line, /^\S+ \d+ IN (A|AAAA|PTR) \S+$/) && !exists(owned.exact, record_key(line)))
+			previous[line] = true;
+
+	if (index(contents, '#retry\n') == 0 && !recover_records(previous))
+		return 1;
+
+	const remove = [];
+	for (let record in keys(previous))
+		if (!exists(current.records, record))
+			push(remove, record);
+
+	const add = [];
+	for (let record in keys(current.records))
+		if (!exists(previous, record))
+			push(add, record);
+
+	const removed = unbound_control('local_datas_remove', remove);
+	if (!removed || !unbound_control('local_datas', add)) {
+		/* Only the attempted batch may have been partially applied. */
+		const possible = removed ? current.records : previous;
+		writefile(UB_DHCP_RECORDS, '#retry\n' + join('\n', keys(possible)) + '\n');
 		return 1;
 	}
 
-	writefile(UB_DHCP_RECORDS, join('\n', keys(current.records)) + '\n');
-	return 0;
+	return writefile(UB_DHCP_RECORDS, records) == null ? 1 : status;
 }
 
 exit(main(ARGV[0] == 'seed'));
