@@ -183,6 +183,8 @@ case "$script_type" in
 		nohostroute="$(uci_get network "$INTERFACE" nohostroute)"
 		proto_init_update "$dev" 1
 
+		# Keep netifd's interface state in sync even when OpenVPN configured the
+		# address itself; otherwise netifd may flush it before OpenVPN adds routes.
 		[ -n "$ifconfig_local" ] && proto_add_ipv4_address "$ifconfig_local" "${ifconfig_netmask:-255.255.255.255}"
 
 		[ -n "$trusted_ip" ] && [ "$nohostroute" != "1" ] && \

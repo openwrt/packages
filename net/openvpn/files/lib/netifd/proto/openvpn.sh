@@ -250,12 +250,12 @@ proto_openvpn_setup() {
 		json_get_vars tls_crypt_v2_verify learn_address client_connect
 		json_get_vars client_crresponse client_disconnect auth_user_pass_verify
 
-		json_get_vars ipv6 defaultroute ifconfig_noexec route_noexec
+		json_get_vars ipv6 defaultroute route_noexec
 		#default ipv6 is enabled
 		[ -n "$ipv6" ] || ipv6=1
 		[ -n "$defaultroute" ] || defaultroute=1
-		[ -z "$ifconfig_noexec" ] && append exec_params "--ifconfig-noexec"
-		# Keep route state in netifd by default for routing consumers.
+		# Leave OpenVPN's native address handling enabled by default, but keep
+		# route state in netifd by default for routing consumers.
 		if [ -z "$route_noexec" ]; then
 			route_noexec=1
 			append exec_params "--route-noexec"
