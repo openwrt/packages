@@ -13,6 +13,8 @@
 . /lib/functions.sh
 . /lib/netifd/netifd-proto.sh
 
+NOHOSTROUTE="$(uci_get network "$INTERFACE" nohostroute)"
+
 mask2prefix() {
 	local mask="$1"
 	local n=0
@@ -54,6 +56,13 @@ redirect_gateway_ipv4_enabled() {
 	return 1
 }
 
+redirect_gateway_ipv6_enabled() {
+	[ "$route_redirect_gateway_ipv6" = "1" ] && return 0
+	[ "$route_redirect_gateway_ipv6" = "2" ] && return 0
+
+	return 1
+}
+
 # When netifd default-route handling is disabled, netifd ignores the VPN
 # default and normal WAN routing keeps the OpenVPN peer reachable.
 default_route_enabled() {
@@ -62,6 +71,10 @@ default_route_enabled() {
 
 route_noexec_enabled() {
 	[ "$NETIFD_ROUTE_NOEXEC" = "1" ]
+}
+
+host_route_enabled() {
+	[ "$NOHOSTROUTE" != "1" ]
 }
 
 ipv4_def1_route() {
@@ -111,11 +124,68 @@ ipv6_default_route() {
 	return 1
 }
 
+ipv6_default_route_requested() {
+	local i net
+
+	redirect_gateway_ipv6_enabled && return 0
+
+	i=0
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_ipv6_network_$i"
+		[ -z "$net" ] && break
+
+		ipv6_default_route "$net" && return 0
+	done
+
+	return 1
+}
+
 # When a pushed route covers the server, OpenVPN puts a host route to it in the
 # exported list. Its gateway is the one of the uplink, so it must not be
 # installed on the tunnel.
 ipv6_server_route() {
 	[ -n "$trusted_ip6" ] && [ "$1" = "$trusted_ip6/128" ]
+}
+
+ipv6_server_route_requested() {
+	local i=0 net
+
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_ipv6_network_$i"
+		[ -z "$net" ] && return 1
+
+		ipv6_server_route "$net" && return 0
+	done
+}
+
+# With "defaultroute 0" the default routes are left out, but not when OpenVPN
+# installs the routes itself.
+default_route_installed() {
+	default_route_enabled || ! route_noexec_enabled
+}
+
+# Keep the server reachable outside the tunnel when the tunnel takes the
+# default route. netifd adds the host route, removes it on teardown and
+# restarts the tunnel when the uplink goes down: with persist-tun OpenVPN does
+# not run its hooks on a reconnect, so a route added here would not come back.
+add_ipv4_server_dependency() {
+	[ -n "$trusted_ip" ] || return 0
+	host_route_enabled || return 0
+	default_route_installed || return 0
+	if ipv4_default_route_requested || redirect_gateway_ipv4_enabled; then
+		proto_add_host_dependency "$INTERFACE" "$trusted_ip"
+	fi
+}
+
+add_ipv6_server_dependency() {
+	[ -n "$trusted_ip6" ] || return 0
+	host_route_enabled || return 0
+	if ipv6_server_route_requested ||
+		{ default_route_installed && ipv6_default_route_requested; }; then
+		proto_add_host_dependency "$INTERFACE" "$trusted_ip6"
+	fi
 }
 
 add_openvpn_ipv4_routes() {
@@ -180,15 +250,14 @@ add_openvpn_ipv6_routes() {
 
 case "$script_type" in
 	up)
-		nohostroute="$(uci_get network "$INTERFACE" nohostroute)"
+		add_ipv4_server_dependency
+		add_ipv6_server_dependency
+
 		proto_init_update "$dev" 1
 
 		# Keep netifd's interface state in sync even when OpenVPN configured the
 		# address itself; otherwise netifd may flush it before OpenVPN adds routes.
 		[ -n "$ifconfig_local" ] && proto_add_ipv4_address "$ifconfig_local" "${ifconfig_netmask:-255.255.255.255}"
-
-		[ -n "$trusted_ip" ] && [ "$nohostroute" != "1" ] && \
-			proto_add_host_dependency "$INTERFACE" "$trusted_ip"
 
 		add_openvpn_ipv4_routes
 
@@ -199,9 +268,6 @@ case "$script_type" in
 				EOF
 				proto_add_ipv6_address "$v6addr" "$v6plen"
 			fi
-
-			[ -n "$trusted_ip6" ] && [ "$nohostroute" != "1" ] && \
-				proto_add_host_dependency "$INTERFACE" "$trusted_ip6"
 
 			add_openvpn_ipv6_routes
 		fi
@@ -225,6 +291,7 @@ case "$script_type" in
 
 		proto_send_update "$INTERFACE"
 	;;
+
 
 	down)
 		proto_init_update "$dev" 0
