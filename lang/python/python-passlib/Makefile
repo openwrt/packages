@@ -4,11 +4,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-passlib
-PKG_VERSION:=1.9.6
+PKG_VERSION:=1.10.0
 PKG_RELEASE:=1
 
 PYPI_NAME:=passlib
-PKG_HASH:=f9d440ac69d82781df69bc231b1f48b09f8578766c3baed45d2eb734ae320b46
+PKG_HASH:=d54418207fc47ff3f32e74cc06935709514bf059e4a03f1827d894f0c1e16af4
 
 PKG_MAINTAINER:=Daniel F. Dickinson <dfdpublic@wildtechgarden.ca>
 
