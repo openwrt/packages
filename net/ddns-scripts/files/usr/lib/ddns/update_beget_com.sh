@@ -44,8 +44,8 @@ elif [[ -z $__STATUS || $__STATUS != 200 ]]; then
 	return 1
 fi
 
-json_load "$DATFILE"
-json_getvar beget_resp_status "status"
+json_load_file "$DATFILE"
+json_get_var beget_resp_status "status"
 
 if [[ -z $beget_resp_status || $beget_resp_status != "success" ]]; then
 	write_log 14 "Beget response status was \"$beget_resp_status\" != \"success\". $(cat $DATFILE)"
