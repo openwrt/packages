@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=open-iscsi
 PKG_VERSION:=2.1.10
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/open-iscsi/open-iscsi
@@ -13,8 +13,8 @@ PKG_SOURCE_VERSION:=$(PKG_VERSION)
 PKG_MIRROR_HASH:=934cfe18caf5de9a85e394d10731ee9fd104b47cebc6da05b5fed8b117acb3db
 
 PKG_MAINTAINER:=Lucian CRISTIAN <lucian.cristian@gmail.com>
-PKG_LICENSE:=GPL-2.0-or-later
-PKG_LICENSE_FILES:=COPYING
+PKG_LICENSE:=GPL-3.0-only
+PKG_LICENSE_FILES:=COPYING README
 PKG_CPE_ID:=cpe:/a:open-iscsi_project:open-iscsi
 
 PKG_FIXUP:=autoreconf
