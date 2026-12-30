@@ -56,6 +56,7 @@ option_builder() {
 					;;
 				file)
 					json_get_var v "$f"
+					openvpn_is_hotplug_hook_option "$f" && continue
 					[ -f "$v" ] || continue
 					[ -n "$v" ] && append exec_params "--${f//_/-} '$v'"
 					;;
@@ -86,6 +87,30 @@ option_builder() {
 			esac
 		fi
 	done
+}
+
+# Hooks that proto_openvpn_setup() hands to the hotplug script. The conditions
+# must match the ones there: a hook skipped here and not set there is lost.
+openvpn_is_hotplug_hook_option() {
+	[ "$script_security" -ge '2' ] || return 1
+
+	case "$1" in
+		up|down|route_up|route_pre_down|tls_crypt_v2_verify)
+			return 0
+		;;
+		learn_address|client_connect|client_crresponse|client_disconnect|\
+		auth_user_pass_verify)
+			[ "$mode" = 'server' ] && return 0
+		;;
+		ipchange)
+			[ "$client" = 1 ] || [ "$tls_client" = 1 ] && return 0
+		;;
+		tls_verify)
+			[ "$tls_client" = 1 ] || [ "$tls_server" = 1 ] && return 0
+		;;
+	esac
+
+	return 1
 }
 
 
@@ -128,6 +153,7 @@ proto_openvpn_setup() {
 	local config="$1"
 	local conf_file="/var/run/openvpn.$config.conf"
 	local exec_params cd_dir
+	local script_security mode client tls_client tls_server
 
 	exec_params=
 
@@ -158,6 +184,11 @@ proto_openvpn_setup() {
 
 	json_get_var ALLOW_DEPRECATED allow_deprecated
 	[ -z "$ALLOW_DEPRECATED" ] && ALLOW_DEPRECATED=0
+
+	json_get_vars script_security mode client tls_client tls_server
+	# Match the pre-netifd init script: default to the minimum level
+	# required for external up/down/route hooks.
+	[ -z "$script_security" ] && script_security=2
 
 	# Build exec params from configured options we get from ubus values stored during init_config
 	option_builder build OPENVPN_BOOLS bool
@@ -197,12 +228,6 @@ proto_openvpn_setup() {
 	# Testing option
 	# ${tls_exit:+--tls-exit} \
 
-	# Check 'script_security' option
-	json_get_var script_security script_security
-	# Match the pre-netifd init script: default to the minimum level
-	# required for external up/down/route hooks.
-	[ -z "$script_security" ] && script_security=2
-
 	# Add default hotplug handling if 'script_security' allows user scripts.
 	# OpenVPN requires script-security >= 2 for up/down/route hooks; requiring 3
 	# prevents netifd from bringing the tunnel interface up for common client
@@ -210,8 +235,7 @@ proto_openvpn_setup() {
 	if [ "$script_security" -ge '2' ]; then
 		local ipv6
 		local up down route_up route_pre_down
-		local client tls_client tls_server
-		local tls_crypt_v2_verify mode learn_address client_connect
+		local tls_crypt_v2_verify learn_address client_connect
 		local client_crresponse client_disconnect auth_user_pass_verify
 
 		logger -t "openvpn(proto)" \
@@ -221,7 +245,7 @@ proto_openvpn_setup() {
 		append exec_params "--script-security $script_security"
 
 		json_get_vars up down route_up route_pre_down
-		json_get_vars tls_crypt_v2_verify mode learn_address client_connect
+		json_get_vars tls_crypt_v2_verify learn_address client_connect
 		json_get_vars client_crresponse client_disconnect auth_user_pass_verify
 
 		json_get_vars ipv6
@@ -264,7 +288,6 @@ proto_openvpn_setup() {
 			}
 		}
 
-		json_get_vars client tls_client tls_server
 		if [ "$client" = 1 ] || [ "$tls_client" = 1 ]; then
 			append exec_params "--ipchange '/usr/libexec/openvpn-hotplug'"
 			json_get_var ipchange ipchange

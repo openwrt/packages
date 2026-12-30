@@ -297,6 +297,39 @@ function is_true(v) {
 	return v === true || v === '1' || v === 1 || v === 'true';
 }
 
+function get_script_security(cfg) {
+	let level = cfg.script_security;
+	return (level == null || level === '') ? 2 : level;
+}
+
+// Hooks that proto_setup() hands to the hotplug script. The conditions must
+// match the ones there: a hook skipped here and not set there is lost.
+function is_hotplug_hook_param(name, cfg) {
+	if (get_script_security(cfg) < 2)
+		return false;
+
+	switch (name) {
+	case 'up':
+	case 'down':
+	case 'route_up':
+	case 'route_pre_down':
+	case 'tls_crypt_v2_verify':
+		return true;
+	case 'learn_address':
+	case 'client_connect':
+	case 'client_crresponse':
+	case 'client_disconnect':
+	case 'auth_user_pass_verify':
+		return cfg.mode === 'server';
+	case 'ipchange':
+		return !!(cfg.client || cfg.tls_client);
+	case 'tls_verify':
+		return !!(cfg.tls_client || cfg.tls_server);
+	}
+
+	return false;
+}
+
 function add_param(params, key, value) {
 	// key: option name (underscored), value: single string
 	let flag = `--${replace(key, '_', '-')}`;
@@ -336,6 +369,7 @@ function build_exec_params(cfg) {
 
 	for (let k in OPENVPN_FILE_PARAMS) {
 		if (k?.deprecated && !allow_deprecated) continue;
+		if (is_hotplug_hook_param(k.name, cfg)) continue;
 		let val = cfg[k.name];
 		if (val && type(val) == 'string') {
 			if (fs.access(val, fs.F_OK))
@@ -448,9 +482,7 @@ function proto_setup(proto) {
 		}
 	}
 
-	let script_security = cfg.script_security;
-	if (script_security == null || script_security === '')
-		script_security = 2;
+	let script_security = get_script_security(cfg);
 
 	// hotplug handler scripts
 	if (script_security >= 2) {
@@ -476,8 +508,10 @@ function proto_setup(proto) {
 			if (cfg.client_crresponse) push(params, '--setenv', 'user_client_crresponse', cfg.client_crresponse);
 			push(params, '--client-disconnect', '/usr/libexec/openvpn-hotplug');
 			if (cfg.client_disconnect) push(params, '--setenv', 'user_client_disconnect', cfg.client_disconnect);
-			push(params, '--auth-user-pass-verify', '/usr/libexec/openvpn-hotplug', 'via-file');
-			if (cfg.auth_user_pass_verify) push(params, '--setenv', 'user_auth_user_pass_verify', cfg.auth_user_pass_verify);
+			if (cfg.auth_user_pass_verify) {
+				push(params, '--auth-user-pass-verify', '/usr/libexec/openvpn-hotplug', 'via-file');
+				push(params, '--setenv', 'user_auth_user_pass_verify', cfg.auth_user_pass_verify);
+			}
 		}
 
 		if (cfg.tls_client || cfg.tls_server) {
