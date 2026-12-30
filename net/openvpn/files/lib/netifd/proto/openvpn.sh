@@ -117,6 +117,7 @@ openvpn_is_hotplug_hook_option() {
 # Not real config params used by openvpn - only by our proto handler
 PROTO_BOOLS='
 allow_deprecated
+defaultroute
 ipv6
 '
 
@@ -237,6 +238,7 @@ proto_openvpn_setup() {
 		local up down route_up route_pre_down
 		local tls_crypt_v2_verify learn_address client_connect
 		local client_crresponse client_disconnect auth_user_pass_verify
+		local defaultroute route_noexec
 
 		logger -t "openvpn(proto)" \
 			-p daemon.info "Enabled default hotplug processing, as the openvpn configuration 'script_security' is '$script_security'"
@@ -248,14 +250,21 @@ proto_openvpn_setup() {
 		json_get_vars tls_crypt_v2_verify learn_address client_connect
 		json_get_vars client_crresponse client_disconnect auth_user_pass_verify
 
-		json_get_vars ipv6
+		json_get_vars ipv6 defaultroute ifconfig_noexec route_noexec
 		#default ipv6 is enabled
 		[ -n "$ipv6" ] || ipv6=1
-		append exec_params "--setenv IPV6 '$ipv6'"
-
-		json_get_vars ifconfig_noexec route_noexec
+		[ -n "$defaultroute" ] || defaultroute=1
 		[ -z "$ifconfig_noexec" ] && append exec_params "--ifconfig-noexec"
-		[ -z "$route_noexec" ] && append exec_params "--route-noexec"
+		# Keep route state in netifd by default for routing consumers.
+		if [ -z "$route_noexec" ]; then
+			route_noexec=1
+			append exec_params "--route-noexec"
+		else
+			[ "$route_noexec" = 1 ] || route_noexec=0
+		fi
+		append exec_params "--setenv IPV6 '$ipv6'"
+		append exec_params "--setenv DEFAULTROUTE '$defaultroute'"
+		append exec_params "--setenv NETIFD_ROUTE_NOEXEC '$route_noexec'"
 
 		append exec_params "--up '/usr/libexec/openvpn-hotplug'"
 		[ -n "$up" ] && append exec_params "--setenv user_up '$up'"
