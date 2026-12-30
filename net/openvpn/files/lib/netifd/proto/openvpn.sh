@@ -199,10 +199,15 @@ proto_openvpn_setup() {
 
 	# Check 'script_security' option
 	json_get_var script_security script_security
-	[ -z "$script_security" ] && script_security=3
+	# Match the pre-netifd init script: default to the minimum level
+	# required for external up/down/route hooks.
+	[ -z "$script_security" ] && script_security=2
 
-	# Add default hotplug handling if 'script_security' option is equal '3'
-	if [ "$script_security" -eq '3' ]; then
+	# Add default hotplug handling if 'script_security' allows user scripts.
+	# OpenVPN requires script-security >= 2 for up/down/route hooks; requiring 3
+	# prevents netifd from bringing the tunnel interface up for common client
+	# configurations using script_security=2.
+	if [ "$script_security" -ge '2' ]; then
 		local ipv6
 		local up down route_up route_pre_down
 		local client tls_client tls_server
@@ -210,10 +215,10 @@ proto_openvpn_setup() {
 		local client_crresponse client_disconnect auth_user_pass_verify
 
 		logger -t "openvpn(proto)" \
-			-p daemon.info "Enabled default hotplug processing, as the openvpn configuration 'script_security' is '3'"
+			-p daemon.info "Enabled default hotplug processing, as the openvpn configuration 'script_security' is '$script_security'"
 
 		append exec_params "--setenv INTERFACE $config"
-		append exec_params "--script-security 3"
+		append exec_params "--script-security $script_security"
 
 		json_get_vars up down route_up route_pre_down
 		json_get_vars tls_crypt_v2_verify mode learn_address client_connect
@@ -273,7 +278,7 @@ proto_openvpn_setup() {
 		fi
 	else
 		logger -t "openvpn(proto)" \
-			-p daemon.warn "Default hotplug processing disabled, as the openvpn configuration 'script_security' is less than '3'"
+			-p daemon.warn "Default hotplug processing disabled, as the openvpn configuration 'script_security' is less than '2'"
 	fi
 
 	eval "set -- $exec_params"

@@ -448,9 +448,14 @@ function proto_setup(proto) {
 		}
 	}
 
+	let script_security = cfg.script_security;
+	if (script_security == null || script_security === '')
+		script_security = 2;
+
 	// hotplug handler scripts
-	if (cfg.script_security >= 2) {
+	if (script_security >= 2) {
 		push(params, '--setenv', 'INTERFACE', iface);
+		push(params, '--script-security', `${script_security}`);
 		push(params, '--up', '/usr/libexec/openvpn-hotplug');
 		if (cfg.up) push(params, '--setenv', 'user_up', cfg.up);
 		push(params, '--down', '/usr/libexec/openvpn-hotplug');
