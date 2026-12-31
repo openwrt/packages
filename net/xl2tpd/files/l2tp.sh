@@ -43,6 +43,7 @@ proto_l2tp_init_config() {
 	proto_config_add_int "checkup_interval"
 	proto_config_add_string "server"
 	proto_config_add_string "hostname"
+	proto_config_add_string "tunlink"
 	proto_config_add_string "unnumbered"
 	available=1
 	no_device=1
@@ -53,12 +54,12 @@ proto_l2tp_init_config() {
 proto_l2tp_setup() {
 	local interface="$1"
 	local optfile="/tmp/l2tp/options.${interface}"
-	local ip serv_addr server host hostname
+	local ip serv_addr server host hostname tunlink
 
-	json_get_vars server hostname
+	json_get_vars server hostname tunlink
 	host="${server%:*}"
-	for ip in $(resolveip -t 5 "$host"); do
-		( proto_add_host_dependency "$interface" "$ip" )
+	for ip in $(resolveip -4 -t 5 "$host"); do
+		( proto_add_host_dependency "$interface" "$ip" "$tunlink" )
 		serv_addr=1
 	done
 	[ -n "$serv_addr" ] || {

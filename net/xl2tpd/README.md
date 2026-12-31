@@ -27,6 +27,11 @@ hcg
 `server` takes the form `host[:port]` with port defaults to `1701`.  It
 specifies the l2tp server's address.
 
+`tunlink` names the interface the server is reached through, which must have a
+route to it.  With it set, netifd waits for that interface to be up before the
+setup.  Without it, netifd uses whatever interface has a route to the server
+when the setup runs.
+
 `checkup_interval` tells netifd to check after that many seconds since last
 setup attempt to see if the interface is up.  If not it should issue another
 teardown/setup round to retry the negotiation.  This option defaults to 0 and
