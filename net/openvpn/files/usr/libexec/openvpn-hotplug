@@ -166,6 +166,42 @@ ipv6_default_route_requested() {
 	return 1
 }
 
+# Print the eight groups of an IPv6 address as numbers, with "::" expanded.
+ipv6_groups() {
+	local IFS=: head="${1%%::*}" tail="" g n
+
+	[ "$head" = "$1" ] || tail="${1#*::}"
+
+	for g in $head; do echo "0x$g"; done
+	[ "$head" = "$1" ] || {
+		set -- $head $tail
+		n=$#
+		while [ "$n" -lt 8 ]; do echo 0; n=$((n+1)); done
+	}
+	for g in $tail; do echo "0x$g"; done
+}
+
+# Tell whether the route $1 (network/length) covers the address $2.
+ipv6_route_covers() {
+	local plen="${1#*/}" bits
+
+	case "$1$2" in *.*) return 1 ;; esac
+	[ "$plen" = "$1" ] && plen=128
+	set -- $(ipv6_groups "${1%/*}") $(ipv6_groups "$2")
+	[ $# = 16 ] || return 1
+
+	# $1 and $9 are the same group of the two addresses
+	while [ "$plen" -gt 0 ]; do
+		bits=16
+		[ "$plen" -lt 16 ] && bits="$plen"
+		[ $(($1 >> (16 - bits))) = $(($9 >> (16 - bits))) ] || return 1
+		plen=$((plen - bits))
+		shift
+	done
+
+	return 0
+}
+
 # When a pushed route covers the server, OpenVPN puts a host route to it in the
 # exported list. Its gateway is the one of the uplink, so it must not be
 # installed on the tunnel.
@@ -182,6 +218,10 @@ ipv6_server_route_requested() {
 		[ -z "$net" ] && return 1
 
 		ipv6_server_route "$net" && return 0
+		# OpenVPN does not export the host route when it does not find the
+		# uplink gateway, as with the source-specific default routes of netifd.
+		! ipv6_default_route "$net" &&
+			ipv6_route_covers "$net" "$trusted_ip6" && return 0
 	done
 }
 
