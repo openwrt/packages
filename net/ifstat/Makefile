@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ifstat
 PKG_VERSION:=1.1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=http://gael.roualland.free.fr/ifstat/
@@ -43,6 +43,10 @@ define Package/ifstat/config
 endef
 
 CONFIGURE_ARGS += --with$(if $(CONFIG_IFSTAT_SNMP),,out)-snmp
+
+# net-snmp-config of the ssl variant adds -lssl -lcrypto, which ifstat does
+# not use; without --as-needed the package then lacks those dependencies
+TARGET_LDFLAGS += -Wl,--as-needed
 
 define Package/ifstat/install
 	$(INSTALL_DIR) $(1)/usr/bin
