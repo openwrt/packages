@@ -36,7 +36,7 @@ SITECONFIG:=site.$(TARGET_OS).m4
 #   1. No init script is provided to start the Sendmail daemon.
 #   2. The initial configuration files in /etc/mail are likely inadequate
 #      for running the Sendmail daemon on your LEDE/OpenWrt device.
-#   3. You may have to "opkg install m4" to build Sendmail configuration files
+#   3. You may have to "apk add m4" to build Sendmail configuration files
 #      from customized mc files on your LEDE/OpenWrt device using m4, or
 #      alternatively you may use a Linux computer to build configuration
 #      files from customized mc files.

@@ -17,7 +17,7 @@ start()
 	config_get searchlist 'setup' 'pathes'
 	PROGRAM=$(search_program "${searchlist}")
 	[ -z "${PROGRAM}" ] && {
-		echo "${initscript}: No ${NAME} program installed. Check: opkg list | grep ${NAME}"
+		echo "${initscript}: No ${NAME} program installed. Check: apk list | grep ${NAME}"
 		exit 1
 	}
 

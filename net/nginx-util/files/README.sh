@@ -325,7 +325,7 @@ internally.++
 We can install them by:
 
 <code bash>
-opkg update && opkg install uacme #or: acme #and for LuCI: luci-app-acme
+apk update && apk add uacme #or: acme #and for LuCI: luci-app-acme
 </code>
 
 [[#openwrt_s_defaults|🡓OpenWrt’s Defaults]] include a UCI server for the LAN:

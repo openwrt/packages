@@ -48,7 +48,7 @@ If you haven't, you can follow one of these guides:
 * iptables-mod-nfqueue
 
 They will be automatically selected and compiled for you. If they are not
-installed on your target device, *opkg* will try to resolve dependencies with
+installed on your target device, *apk* will try to resolve dependencies with
 packages in the repositories.
 
 ### Adding the package feed
@@ -74,7 +74,7 @@ user@host:~/openwrt$ make menuconfig
 ```
 and enable **etherwake-nfqueue** in the **Network** sub-menu. It can either be selected
 as built-in (\*) or module (M), depending on your decision to include it into a
-firmware image or just build the *opkg* package for installation.
+firmware image or just build the *apk* package for installation.
 
 Then you should be able to compile the package:
 ```
@@ -84,7 +84,7 @@ user@host:~/openwrt$ make package/etherwake-nfqueue/compile
 The path of the resulting package depends on your selected *Target System*.
 In case of the Linksys WRT1200AC, it can be found here:
 ```
-bin/packages/arm_cortex-a9_vfpv3/ethernfq/etherwake-nfqueue_2019-09-10-67e9d4ca-1_arm_cortex-a9_vfpv3.ipk
+bin/packages/arm_cortex-a9_vfpv3-d16/packages/etherwake-nfqueue-2019.09.28~f71c269b-r3.apk
 ```
 
 
@@ -92,11 +92,11 @@ bin/packages/arm_cortex-a9_vfpv3/ethernfq/etherwake-nfqueue_2019-09-10-67e9d4ca-
 
 One way to install the package is by simply copying it over to the device with *scp*:
 ```
-user@host:~$ scp etherwake-nfqueue_2019-09-10-67e9d4ca-1_arm_cortex-a9_vfpv3.ipk root@gateway:~
+user@host:~$ scp etherwake-nfqueue-2019.09.28~f71c269b-r3.apk root@gateway:~
 ```
 And then, install it on the device:
 ```
-root@gateway:~# opkg install etherwake-nfqueue_2019-09-10-67e9d4ca-1_arm_cortex-a9_vfpv3.ipk
+root@gateway:~# apk add --allow-untrusted etherwake-nfqueue-2019.09.28~f71c269b-r3.apk
 ```
 
 

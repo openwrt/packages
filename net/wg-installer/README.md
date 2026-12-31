@@ -6,11 +6,11 @@ This tool can be used to automatically create wireguard tunnels. Using rpcd a ne
 
 For Server
 
-    opkg install wireguard-installer-server
+    apk add wireguard-installer-server
 
 For Client
 
-    opkg install wireguard-installer-client
+    apk add wireguard-installer-client
 
 Wiregurad server automatically installs a user and associated ACL to use the wireguard-installer-server features.
 The user is called wginstaller and so is the password.
