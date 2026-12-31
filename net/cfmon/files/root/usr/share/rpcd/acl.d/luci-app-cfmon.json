@@ -1,0 +1,11 @@
+{
+	"luci-app-cfmon": {
+		"description": "Grant access to cfmon configuration",
+		"read": {
+			"uci": [ "cfmon" ]
+		},
+		"write": {
+			"uci": [ "cfmon" ]
+		}
+	}
+}

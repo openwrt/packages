@@ -1,0 +1,13 @@
+{
+	"admin/network/cfmon": {
+		"title": "CFmon",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "cfmon"
+		},
+		"depends": {
+			"acl": [ "luci-app-cfmon" ]
+		}
+	}
+}
