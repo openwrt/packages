@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# shellcheck disable=SC2034  # START/STOP/USE_PROCD 由 /etc/rc.common 读取
+# Boot self-check (procd oneshot).  It never downloads or installs anything and
+# never changes the port-80 listener.  If runtime components are absent it only
+# leaves a short hint; if they are installed but the core is stopped it starts it.
+
+START=99
+STOP=01
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/sbin/mtun-xd selfcheck
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# MTUN-XD LuCI ACL wrapper: fixed action, no caller-supplied arguments.
+exec /usr/sbin/mtun-xd status

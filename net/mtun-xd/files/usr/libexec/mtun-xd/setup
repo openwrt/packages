@@ -1,0 +1,9 @@
+#!/bin/sh
+# MTUN-XD LuCI ACL wrapper kept for v1.2.6-v1.2.10 pages (including cached copies).
+# Once the runtime is installed, the third card's update action must update the
+# suite packages like v1.2.5 did; before that it remains the explicit runtime opt-in.
+if [ -x /etc/mihomo/mihomo ] && [ -s /etc/mihomo/config.yaml ] \
+   && [ -f /etc/mihomo/ui/index.html ] && [ -x /www/cgi-bin/mihomo-apply ]; then
+    exec /usr/sbin/mtun-xd update-suite --bg
+fi
+exec /usr/sbin/mtun-xd setup --bg

@@ -1,0 +1,6 @@
+#!/bin/sh
+# MTUN-XD LuCI ACL wrapper: allow only the three documented probe targets.
+case "${1:-}" in
+    ''|all|baidu|google|github) exec /usr/sbin/mtun-xd nettest "${1:-all}" ;;
+    *) echo "nettest: invalid target" >&2; exit 2 ;;
+esac

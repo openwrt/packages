@@ -1,0 +1,5 @@
+config mtun-xd 'main'
+	# 首次开机不自动下载；保留字段兼容旧固件，默认关闭（1 = 开，0 = 关）
+	option firstboot '0'
+	# 80 端口同源访问（1 = 开，0 = 关）；默认开启，安装/升级/更新后自动挂载
+	option expose '1'

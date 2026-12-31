@@ -1,0 +1,4 @@
+#!/bin/sh
+# MTUN-XD LuCI ACL wrapper: fixed action, no caller-supplied arguments.
+# Suite package update + v1.2.5-style alignment, backgrounded.
+exec /usr/sbin/mtun-xd update-suite --bg

@@ -1,0 +1,77 @@
+#!/bin/sh
+# MTUN-XD：WAN/接口地址变化后，修补 mihomo TUN auto-redirect 的本地地址集合。
+#
+# mihomo 只在启动时把 local address 快照写进 inet4/inet6_local_address_set。
+# PPPoE 重拨换了公网 IP（或 DHCP 换租约）后，新地址不在集合里 —— 于是
+# prerouting 的 auto-redirect 会把 WAN 入站 TCP 也送进 TUN，mihomo 再 DIRECT
+# 拨回本机 WAN IP，绕过 WAN input 防火墙（SSH / LuCI 等都可能被扫到）。
+#
+# netifd 在 ifup / ifupdate 时会调用本脚本。这里 1 秒 settle 后核对当前接口地址，
+# 把缺失的地址直接补进 mihomo 的地址集合（不打断连接、不重启内核）；只有补集合
+# 失败时才兜底重启一次 mihomo。
+
+[ "${ACTION:-}" = ifup ] || [ "${ACTION:-}" = ifupdate ] || exit 0
+[ -n "${DEVICE:-}" ] || exit 0
+command -v ip >/dev/null 2>&1 || exit 0
+command -v nft >/dev/null 2>&1 || exit 0
+[ -x /usr/sbin/mtun-xd ] || exit 0
+
+missing_v4() {
+    for ip in $(ip -4 addr show dev "$DEVICE" 2>/dev/null | sed -n 's/.*inet \([0-9][0-9.]*\).*/\1/p'); do
+        nft get element inet mihomo inet4_local_address_set "{ $ip }" >/dev/null 2>&1 || printf '%s\n' "$ip"
+    done
+}
+
+missing_v6() {
+    nft list set inet mihomo inet6_local_address_set >/dev/null 2>&1 || return 0
+    for ip in $(ip -6 addr show dev "$DEVICE" scope global 2>/dev/null | sed -n 's/.*inet6 \([0-9a-fA-F:]*\)\/.*/\1/p'); do
+        nft get element inet mihomo inet6_local_address_set "{ $ip }" >/dev/null 2>&1 || printf '%s\n' "$ip"
+    done
+}
+
+(
+    # 同一时间只跑一个 worker；fd 锁随进程退出自动释放
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>/tmp/mtun-xd-wan-guard.lock || exit 0
+        flock -n 9 || exit 0
+    fi
+
+    # 等 netifd / PPPoE 把新地址和路由完全挂上
+    sleep 1
+
+    [ "$(/usr/sbin/mtun-xd core-state 2>/dev/null)" = running ] || exit 0
+    nft list set inet mihomo inet4_local_address_set >/dev/null 2>&1 || exit 0
+
+    miss4=$(missing_v4)
+    miss6=$(missing_v6)
+    [ -n "$miss4" ] || [ -n "$miss6" ] || exit 0
+
+    # 快路径：直接补集合，不需要重启内核
+    for ip in $miss4; do
+        nft add element inet mihomo inet4_local_address_set "{ $ip }" >/dev/null 2>&1 || true
+    done
+    for ip in $miss6; do
+        nft add element inet mihomo inet6_local_address_set "{ $ip }" >/dev/null 2>&1 || true
+    done
+    if [ -z "$(missing_v4)" ] && [ -z "$(missing_v6)" ]; then
+        logger -t mtun-xd-wan "接口 $DEVICE 地址已补入 mihomo 本地地址集合（未重启核心）"
+        exit 0
+    fi
+
+    # 兜底：集合结构不符或补不进去时，重启一次 mihomo 重建
+    logger -t mtun-xd-wan "接口 $DEVICE 地址补集合失败，重启 mihomo 重建"
+    /etc/init.d/mihomo restart >/dev/null 2>&1
+    n=0
+    while [ "$n" -lt 10 ]; do
+        sleep 1
+        n=$((n + 1))
+        [ "$(/usr/sbin/mtun-xd core-state 2>/dev/null)" = running ] || continue
+        if [ -z "$(missing_v4)" ] && [ -z "$(missing_v6)" ]; then
+            logger -t mtun-xd-wan "接口 $DEVICE 地址已在重启后的 mihomo 本地地址集合中"
+            exit 0
+        fi
+    done
+    logger -t mtun-xd-wan "接口 $DEVICE 地址在集合/重启后仍缺失，请检查 auto-redirect 是否启用"
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

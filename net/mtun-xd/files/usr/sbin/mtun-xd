@@ -1,0 +1,3239 @@
+#!/bin/sh
+# shellcheck disable=SC3043  # 目标 shell 为 BusyBox ash，支持 local
+# Mihomo 管理套件（MTUN-XD）后端：核心 / 面板 / 配置工具按需安装。
+#
+#   mtun-xd setup        显式安装/更新运行组件：拉核心、铺默认配置、起服务、装配置工具
+#   mtun-xd status       当前内核 / 面板 / 工具
+#   mtun-xd core --bg    升级内核（按 CPU 档位测算，无法启动则自动回滚）
+#   mtun-xd ui   --bg    升级面板（metacubexd 官方最新）
+#   mtun-xd update-panel  只换面板（核心 / 配置工具不碰）
+#   mtun-xd tool --bg    重装 / 升级配置工具（从它自己那边拉）
+#   mtun-xd update-suite [--bg]
+#                        升级套件三包（同 console）：替换包文件并做收尾对齐
+#                        （seed-panel / expose ensure / tool）；不碰核心 / 面板 / GEO / config.yaml
+#   mtun-xd seed-panel   重写面板的 config.js（后端自动填）
+#   mtun-xd nettest [baidu|google|github]
+#                         路由器主机侧检测百度 / 谷歌 / GitHub 延迟（顶部卡片用）
+#   mtun-xd uninstall    清理运行组件；不调用包管理器，配置和工具密码默认保留
+#   mtun-xd uninstall --purge
+#                             连配置 / 工具密码 / GEO 一起删，一个字节都不留
+#
+# 设计约束：
+#   · **自成一套**：不依赖、不调用别的脚本；对外只碰
+#     /etc/mihomo/*、/www/cgi-bin/mihomo-apply、/etc/mihomo-toolpass。
+#   · **安装与首次开机绝不联网下载**；只有用户显式执行 `mtun-xd setup` 或
+#     从 LuCI 点击「安装 / 修复运行组件」才拉取 Mihomo、MetaCubeXD 和配置工具。
+#   · 核心、面板、配置工具不随包分发；套件包默认由包管理器更新；维护中心「更新套件」
+#     显式调用官方 install.sh 升级三包并做收尾对齐（不碰核心 / 面板 / 配置）。
+#   · 配置工具是**另一个项目**的东西，这里只调它的安装脚本（不搬源码）。
+#   · 默认监听地址**写死 127.0.0.1**：内核的口子由 `expose on` 挂到 uhttpd 那个端口上，
+#     面板 / 配置工具 / API 全走同源那条路。
+set -u
+
+BASE=/etc/mihomo
+UI="$BASE/ui"
+# ⚠️ 换面板用的暂存目录：放在 $UI 外面（那底下是公开静态目录，铺到一半的东西不该被发出去），
+#    但必须跟 $UI 同一个盘 —— 最后靠 `mv` 换名，跨盘的 mv 会退化成"复制+删除"，就不原子了。
+UINEW="$BASE/.ui.new"
+UIOLD="$BASE/.ui.old"
+BIN="$BASE/mihomo"
+# 软链也认：比较前先解析一次（每轮 fork readlink 没必要）
+BIN_REAL=$(readlink -f "$BIN" 2>/dev/null || readlink "$BIN" 2>/dev/null || true)
+[ -n "$BIN_REAL" ] || BIN_REAL="$BIN"
+# 工具密码的明文（在 /etc/mihomo 外面，别跟着 BASE 走）—— 收尾的汇总要读它。
+# 生成器那边同一个路径（deploy/generator.sh 的 TOOLFILE），改要一起改。
+TOOLFILE=/etc/mihomo-toolpass
+CFG="$BASE/config.yaml"
+TMP="/tmp/mtun-xd.$$"
+# 「更新套件」会覆盖 /usr/sbin/mtun-xd 本身，运行中的那份不能一边读一边被换
+# （tar 原地截断写），所以这条动作从临时副本跑；副本在正常情况下不存在。
+SELFCOPY="/tmp/mtun-xd.self.$$"
+LOG=/tmp/mtun-xd.log
+DONE=/tmp/mtun-xd.done
+RAW=/tmp/mtun-xd.raw
+RC=/tmp/mtun-xd.rc
+MIRRORS="https://github.com https://ghfast.top/https://github.com https://gh-proxy.com/https://github.com"
+REPO_GH='OpenWrt-MTUN-XD/OpenWrt-MTUN-XD'
+GH_RAW='https://raw.githubusercontent.com/'"$REPO_GH"'/main'
+# 生成器（配置工具）从独立的滚动 release 拉（OpenWrt-MTUN-XD/genkit，tag `genkit`），跟核心 /
+# 面板一样走 GitHub Release + 上面的 MIRRORS；运行时不经过任何私有反代。
+# ⚠️ 那个 release 是 **prerelease**：`releases/latest` 才不会把它当成"最新版"，
+#    install.sh 解析版本号时才不会跑偏去找 luci-app-*.apk。
+# ⚠️ 两份都要：安装脚本 + 它要铺的包（zip / tar.gz）；后者用 `MIHOMO_KIT_FILE` 指给脚本
+#    （我们这边镜像会挨个回退，它那边只有一个 URL）。
+KIT_REL="OpenWrt-MTUN-XD/genkit/releases/download/genkit"
+GH_API='https://api.github.com'
+CGI=/www/cgi-bin/mihomo-apply
+SUBCGI=/www/cgi-bin/mihomo-sub
+# 80 口归 nginx（Kwrt / QWRT 这类）时用的适配脚本，随包带在 usr/share 下，
+# 源是仓库的 deploy/mihomo-kwrt-nginx.sh。
+NGINX_HELPER=/usr/share/mtun-xd/mihomo-kwrt-nginx.sh
+HAPROXY_HELPER=/usr/share/mtun-xd/mihomo-haproxy.sh
+# nginx 那套的三个状态文件（路径跟 deploy/mihomo-kwrt-nginx.sh 里一致，改要一起改）：
+#   state = 装过 + 改了 uhttpd 哪些地方；addr = 挂的内核地址；loc = 生成的 nginx locations
+NGINX_STATE=/etc/mihomo-kwrt-nginx.state
+NGINX_ADDR=/etc/mihomo-kwrt-nginx.addr
+NGINX_LOC=/etc/nginx/conf.d/mtun-xd.locations
+# nginx 那套装之前若已有同名 locations，helper 会把原件搬到这个备份里
+NGINX_PREV=/etc/mihomo-kwrt-nginx.prev
+# uninstall 默认**保留配置**（交互时可明确选择全删）；`--purge` 直接全删。
+# `--keep-config` 继续可用，方便脚本 / 老调用方显式表达保留。
+KEEP_CONFIG=1
+# TUN 那两样（自编译 / 精简固件常见缺）：开机重建 /dev/net/tun 的 init 脚本，
+# 以及"我们建过什么"的标记（卸载时按它回滚）。
+TUN_INIT=/etc/init.d/mihomo-tun
+TUN_MARK=/etc/mtun-xd.tun-created
+# 「上次成功启动内核」的时间戳 —— 用来判断这次 setup 到底要不要重启。
+# ⚠️ SSH 走 mihomo 代理（198.18.0.x fake-IP）时内核一重启就断线，
+#    所以「没变化就别重启」不只是省事，是为了不把人的连接踢断。
+START_STAMP=/etc/mtun-xd.start.stamp
+
+# ── uhttpd 反代（只开 80 就能把 mihomo 全管了）──────────────────────────────
+# 靠 iStoreOS 给 uhttpd 打的「原始流代理」补丁（-F / proxy_prefix；上游 uhttpd 没有）。
+# ⚠️ 它不剥前缀（/x/version 原样透传给内核）⇒ 只能按内核的真实路径一条条挂。
+# ⚠️ 面板后端地址 = 它自己的 origin（config.js 里是 window.location.host），/ui 挂上去后
+#    面板自己会找同源的 /version、/configs …；清单来自内核源码 hub/route/server.go。
+EXPOSE_PFX='ui version logs traffic memory configs proxies group rules connections providers cache dns storage restart upgrade'
+# 老版本整份还原 uhttpd 快照那套留下的文件，`off` / purge 现在只删它、不还原 ——
+# 整份还原会把挂上之后用户自己加的 proxy_prefix 一起抹掉（现在只摘我们那 16 条）。
+EXPOSE_BAK=/etc/config/uhttpd.mihomo-bak
+# 「用户主动关过」的标记 —— 留着它，`setup` / `install.sh` 就不会擅自开回来
+# （自动补挂只兜"pkg 模式装的 / 改过监听地址"那种漏，不能跟人主动的决定打架）。
+EXPOSE_OFF_MARK=/etc/mtun-xd.expose-off
+# 我们写进去的那几条原文（`/ui=http://…`）。摘的时候只认这里列出来的 ——
+# 光按名字判会把用户自己挂的 `/ui`、`/dns` 之类一起删掉。
+# 老机器上没这份文件 → strip 才退回按名字判（那时候也没别的办法）。
+EXPOSE_STATE=/etc/mtun-xd.expose-state
+# 没有 uhttpd 原始流代理、改用 HAProxy 管 80 时：这里存 HAProxy 转发的内核地址。
+# backend 配置和 uhttpd 的原始监听备份由部署脚本落在这里，expose off / uninstall 可还原。
+HAPROXY_STATE=/etc/mtun-xd.haproxy
+HAPROXY_UHTTPD_BAK=/etc/mtun-xd.haproxy-uhttpd.bak
+# MTUN-XD 自己的 HAProxy 实例：不碰外部 / 系统原有的 /etc/haproxy.cfg。
+HAPROXY_CFG=/etc/mtun-xd-haproxy.cfg
+HAPROXY_PID=/var/run/mtun-xd-haproxy.pid
+HAPROXY_INIT=/etc/init.d/mtun-xd-haproxy
+
+# 面板左下角绿点（配置生成器 deploy/btn.js）那一行，挂在面板 config.js 末尾。
+# ⚠️ 必须跟 deploy/generator.sh 里那份一字不差（两边靠标记行整段比对 / 替换）；
+#    seed_panel_cfg 整份重写 config.js，漏了它绿点就没了，那是只能映射 9090 的机器
+#    进生成器的唯一入口。
+DOT_HOOK='// mihomo-generator-button: configuration generator entry (removed on uninstall)
+;(function(){for(var s=document.scripts,i=0;i<s.length;i++){if(/btn\.js/.test(s[i].src))return}document.head.appendChild(Object.assign(document.createElement("script"),{src:"./config/btn.js?v="+Date.now()}))})()'
+
+STEP_MODE="${MTUN_XD_STEPS:-1}"
+STEP_QUIET=0
+STEP_LOG=/tmp/mtun-xd.setup.log
+
+ui_step() { printf '▶ %s\n' "$1"; }
+ui_ok()   { printf '  ✔ %s\n' "$1"; }
+ui_warn() { printf '  ⚠️ %s\n' "$1"; }
+ui_fail() { printf '  ✘ %s\n' "$1"; }
+
+say() {
+    if [ "$STEP_MODE" = 1 ] && [ "$STEP_QUIET" = 1 ]; then
+        printf '%s\n' "$1" >>"$STEP_LOG" 2>/dev/null
+    else
+        echo "$1"
+    fi
+}
+
+# 写日志前兜底脱敏：把 secret / 工具密码的**当前值**从输出里抹掉。
+# 源头已经不打印它们（show_summary 只报「已设置」），这里防的是别的路径
+# —— 比如内核自己的报错把 secret 带出来。
+scrub_stream() {
+    local sec tp
+    sec=$(cfg_get secret 2>/dev/null || true)
+    tp=$(cat "$TOOLFILE" 2>/dev/null || true)
+    # 按行追加，缓冲区只保留尾部 max(len(secret), len(toolpass)) - 1 字节。
+    MTUN_SCRUB_SEC="$sec" MTUN_SCRUB_TP="$tp" LC_ALL=C awk '
+        BEGIN {
+            s = ENVIRON["MTUN_SCRUB_SEC"]
+            t = ENVIRON["MTUN_SCRUB_TP"]
+            ls = length(s)
+            lt = length(t)
+            maxlen = (ls > lt ? ls : lt)
+            buf = ""
+        }
+        function process(limit, eof,   spos, tpos, pos, mlen) {
+            while (1) {
+                spos = (ls > 0) ? index(buf, s) : 0
+                tpos = (lt > 0) ? index(buf, t) : 0
+                if (spos > limit) spos = 0
+                if (tpos > limit) tpos = 0
+                if (spos == 0 && tpos == 0) return
+                if (tpos == 0 || (spos > 0 && spos < tpos)) {
+                    pos = spos
+                    mlen = ls
+                } else if (spos == 0 || tpos < spos) {
+                    pos = tpos
+                    mlen = lt
+                } else {
+                    pos = spos
+                    mlen = (ls >= lt ? ls : lt)
+                }
+                if (pos > 1) printf "%s", substr(buf, 1, pos - 1)
+                printf "***"
+                fflush()
+                buf = substr(buf, pos + mlen)
+                if (eof) {
+                    limit = length(buf)
+                } else {
+                    limit = length(buf) - maxlen + 1
+                    if (limit < 0) limit = 0
+                }
+            }
+        }
+        {
+            if (maxlen == 0) {
+                print $0
+                fflush()
+                next
+            }
+            buf = buf $0 "\n"
+            if (length(buf) >= maxlen) {
+                limit = length(buf) - maxlen + 1
+                process(limit, 0)
+            }
+            limit = length(buf) - maxlen + 1
+            if (limit > 0) {
+                printf "%s", substr(buf, 1, limit)
+                fflush()
+                buf = substr(buf, limit + 1)
+            }
+        }
+        END {
+            if (maxlen == 0) exit
+            process(length(buf), 1)
+            if (buf != "") {
+                printf "%s", buf
+                fflush()
+            }
+        }
+    '
+}
+
+# need_kb <目录> <最少 KB> <名称> —— 空间不够就别下（写满 / 半截文件比失败更难收拾）。
+# ⚠️ df 无法读取（不认识的 fs）就放行：宁可让它试，也别凭空拦住。
+need_kb() {
+    local avail d="$1"
+    # ⚠️ 目录还不存在时（全新安装的 /etc/mihomo）`df` 会直接失败 ⇒ 门禁形同虚设，
+    #    所以退到最近的已存在父目录去量。
+    while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+        d=$(dirname "$d")
+    done
+    avail=$(df -k "$d" 2>/dev/null | awk 'NR==2 {print $4}')
+    [ -n "$avail" ] || return 0
+    [ "$avail" -ge "$2" ] && return 0
+    say "✘ $3：磁盘空间不够（剩 $((avail / 1024))MB，要 $(($2 / 1024))MB）"
+    return 1
+}
+# ── 并发锁 ────────────────────────────────────────────────────────────────
+# 同时点两下升级会互相 rm -rf 暂存目录、交叉 rename，/ui 可能变成半份。用 mkdir 的原子性
+# 做锁，锁里记 pid：进程没了（断电留下的）就自动接管。
+SUITE_LOCK=/tmp/mtun-xd.lock
+LOCKED=0
+LOCK_HONOR_NESTED=1
+# >>> MTUN-LOCK-BEGIN (generated from deploy/lib/mtun-lock.sh; do not edit)
+# 共享锁实现：mkdir 原子锁 + pid 记录 + 陈旧锁接管。
+# 运行时由 install.sh / mtun-xd 各自注入；两份脚本保持自包含，不依赖本文件存在。
+# 调用方约定：先定义 SUITE_LOCK、LOCKED=0；mtun-xd 额外定义 LOCK_HONOR_NESTED=1。
+lock_acquire() {
+    # mtun-xd 的嵌套调用（控制台升级 → install.sh → mtun-xd tool）由最外层持锁；
+    # 子进程不再抢、也不去删。install.sh 不设置 LOCK_HONOR_NESTED，保持自己的安装锁。
+    [ "${LOCK_HONOR_NESTED:-0}" = 1 ] && [ "${MTUN_XD_LOCKED:-0}" = 1 ] && return 0
+    if mkdir "$SUITE_LOCK" 2>/dev/null; then
+        echo $$ > "$SUITE_LOCK/pid" 2>/dev/null || { rmdir "$SUITE_LOCK" 2>/dev/null; return 1; }
+        LOCKED=1
+        return 0
+    fi
+    local old
+    old=$(cat "$SUITE_LOCK/pid" 2>/dev/null)
+    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+        return 1
+    fi
+    rm -rf "$SUITE_LOCK"
+    mkdir "$SUITE_LOCK" 2>/dev/null || return 1
+    echo $$ > "$SUITE_LOCK/pid" 2>/dev/null || return 1
+    # ⚠️ 抢占不是原子：两个进程可能同时判定失败、交错 rm/mkdir。写完 pid 回读一遍，
+    #    对不上说明被对方抢走了 —— 认输，别两个都以为持有锁。
+    [ "$(cat "$SUITE_LOCK/pid" 2>/dev/null)" = "$$" ] || return 1
+    LOCKED=1
+    return 0
+}
+
+lock_release() {
+    # ⚠️ 只删自己那把锁（接手过别人的陈旧锁时，pid 文件里是当前进程自己），
+    #    否则退出时会把后来者的锁一起删了。
+    [ "$LOCKED" = 1 ] && [ "$(cat "$SUITE_LOCK/pid" 2>/dev/null)" = "$$" ] \
+        && rm -rf "$SUITE_LOCK"
+    LOCKED=0
+}
+# <<< MTUN-LOCK-END
+cleanup() {
+    rm -rf "$TMP"
+    [ "${MTUN_XD_SELFCOPY:-0}" = 1 ] && rm -f "$SELFCOPY"
+    # ⚠️ 只删**自己那把**锁（共享实现；嵌套调用时 LOCKED=0，不会碰外层锁）。
+    lock_release
+    return 0
+}
+# ⚠️ INT/TERM 必须自己 exit：BusyBox 跑完 trap 会接着往下执行 —— 那等于
+#    「临时目录删了、锁放了，活还在干」，第二个操作就能进来跟它抢。
+trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT TERM
+mkdir -p "$TMP"
+
+# ── 下载与完整性校验 ──────────────────────────────────────────────────────
+sha_file() {   # 输出文件的 SHA-256；没有可用工具就失败
+    local h=''
+    if command -v sha256sum >/dev/null 2>&1; then
+        h=$(sha256sum "$1" 2>/dev/null | awk '{print $1}' | tr 'A-F' 'a-f')
+        [ -n "$h" ] && { printf '%s\n' "$h"; return 0; }
+    fi
+    if command -v openssl >/dev/null 2>&1; then
+        h=$(openssl dgst -sha256 "$1" 2>/dev/null | sed 's|.*[ =]||' | tr 'A-F' 'a-f')
+        [ -n "$h" ] && { printf '%s\n' "$h"; return 0; }
+    fi
+    return 1
+}
+
+# 不能只 command -v unzip：精简固件可能有 applet 链接但没编入，执行会 applet not found。
+unzip_usable() {
+    command -v unzip >/dev/null 2>&1 || return 1
+    case "$(unzip -h 2>&1)" in
+        *"applet not found"*|*"not found"*) return 1 ;;
+    esac
+    return 0
+}
+
+# GitHub Release API 里每个资产都有官方 `digest`。只访问官方 api.github.com，
+# 一次取整份 Release 元数据并缓存到本次临时目录；这样核心的多个架构候选只查一次。
+release_meta() {   # release_meta <owner/repo> <tag>；输出缓存文件路径
+    local repo="$1" ver="$2" cache url i=0
+    cache="$TMP/release-${repo#*/}-${ver#v}.json"
+    url="$GH_API/repos/$repo/releases/tags/$ver"
+    if [ ! -s "$cache" ]; then
+        rm -f "$cache"
+        while [ "$i" -lt 2 ]; do
+            i=$((i + 1))
+            if curl -fsSL --retry 1 --connect-timeout 8 -m 30 \
+                    --user-agent "MTUN-XD" \
+                    -H 'Accept: application/vnd.github+json' \
+                    -o "$cache" "$url" >/dev/null 2>&1 \
+               && grep -q '"assets"' "$cache" 2>/dev/null; then
+                break
+            fi
+            # 200 但不是 release JSON（网关页面 / 错误体）也别当缓存
+            rm -f "$cache"
+            [ "$i" -lt 2 ] && sleep 2
+        done
+        grep -q '"message"' "$cache" 2>/dev/null && rm -f "$cache"
+    fi
+    [ -s "$cache" ] || return 1
+    printf '%s' "$cache"
+}
+
+panel_latest_ver() {
+    # 上游偶尔「先打 tag、后传压缩包」（v1.275.0 刚发布时 assets=0）：
+    # 该版本无法获取 compressed-dist.tgz 的摘要，不能直接作为目标。
+    # 这里按「新 → 旧」看最近几个 tag，挑第一个真带压缩包且有 digest 的。
+    local out tags='' t
+    out=$(curl -fsSL --retry 1 --connect-timeout 8 -m 30 \
+            --user-agent "MTUN-XD" -H 'Accept: application/vnd.github+json' \
+            "$GH_API/repos/MetaCubeX/metacubexd/releases?per_page=10" 2>/dev/null) || return 1
+    # 按「引号里的版本号」提取并去重；release JSON 里 tag_name / name 都算。
+    tags=$(printf '%s' "$out" | tr ',' '\n' \
+        | sed -n 's/.*"\(v\{0,1\}[0-9]\+\.[0-9]\+\.[0-9]\+\)".*/\1/p' \
+        | awk '!seen[$0]++' | head -5)
+    [ -n "$tags" ] || return 1
+    for t in $tags; do
+        if [ -n "$(release_asset_sha MetaCubeX/metacubexd "$t" compressed-dist.tgz 2>/dev/null)" ]; then
+            printf '%s' "$t"
+            return 0
+        fi
+    done
+    return 1
+}
+
+release_asset_sha() {   # release_asset_sha <owner/repo> <tag> <asset name>
+    local json
+    json=$(release_meta "$1" "$2") || return 1
+    # API 的资产对象里，digest 位于 name 之后。去掉 JSON 排版空白后按对象字段切行，
+    # 用精确的 `"name":"文件名"` 定位，避免 sed 贪婪匹配到别的资产。
+    sed 's/[[:space:]]*:[[:space:]]*/:/g' "$json" \
+        | tr ',{}' '\n\n\n' \
+        | awk -v want="\"name\":\"$3\"" '
+            index($0, want) { hit = 1; next }
+            hit && index($0, "\"name\":") { exit }
+            hit && match($0, /"digest":"sha256:[0-9a-fA-F]+"/) {
+                s = substr($0, RSTART, RLENGTH)
+                sub(/^"digest":"sha256:/, "", s)
+                sub(/"$/, "", s)
+                print tolower(s)
+                exit
+            }
+        '
+}
+
+dl() {   # dl <github 路径> <落地文件> [期望 SHA-256]
+    # 只走 GitHub 官方地址与 MIRRORS 里现有镜像：github.com 优先，失败依次回退。
+    # ⚠️ 给了第三个参数就必须逐份核对；镜像返回 200 但内容不对不算成功。
+    local m got
+    for m in $MIRRORS; do
+        if curl -fL --retry 1 --connect-timeout 15 -m 300 \
+                --user-agent "Mozilla/5.0" -o "$2" "$m/$1" >/dev/null 2>&1; then
+            if [ -z "${3:-}" ]; then return 0; fi
+            got=$(sha_file "$2") || got=''
+            [ "$got" = "$3" ] && return 0
+            rm -f "$2"
+        fi
+    done
+    return 1
+}
+
+latest_tag() {   # 用 302 解析最新 tag（不吃 API 配额）
+    # 只走 GitHub 官方与 MIRRORS；解析 release/latest 的 302 Location。
+    local m t=''
+    for m in $MIRRORS; do
+        [ -n "$t" ] && break
+        t=$(curl -sI --connect-timeout 10 --user-agent "Mozilla/5.0" \
+                "$m/$1/releases/latest" 2>/dev/null \
+            | sed -n 's|.*[Ll]ocation: .*/tag/\([^[:space:]]*\).*|\1|p' | tr -d '\r')
+    done
+    [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+    return 1
+}
+
+# ── 读现成的东西 ──────────────────────────────────────────────────────────
+cfg_get() {   # cfg_get <键>：解析单行 YAML 标量（支持标准转义与 Unicode；不解析跨行/块标量）
+    MTUN_YAML_KEY="$1" LC_ALL=C awk '
+        function hexval(c,   p) {
+            p = index("0123456789abcdef", tolower(c))
+            return p > 0 ? p - 1 : -1
+        }
+        function utf8(cp,   b1, b2, b3, b4) {
+            if (cp == 0 || (cp >= 55296 && cp <= 57343) || cp > 1114111) {
+                bad = 1
+                return ""
+            }
+            if (cp <= 127) {
+                return sprintf("%c", cp)
+            }
+            if (cp <= 2047) {
+                return sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+            }
+            if (cp <= 65535) {
+                return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int(cp / 64) % 64, 128 + cp % 64)
+            }
+            return sprintf("%c%c%c%c", 240 + int(cp / 262144), 128 + int(cp / 4096) % 64, 128 + int(cp / 64) % 64, 128 + cp % 64)
+        }
+        function read_hex(s, start, n,   i, c, h, v) {
+            if (start < 1 || start + n - 1 > length(s)) {
+                return -1
+            }
+            v = 0
+            for (i = 0; i < n; i++) {
+                c = substr(s, start + i, 1)
+                h = hexval(c)
+                if (h < 0) {
+                    return -1
+                }
+                v = v * 16 + h
+            }
+            return v
+        }
+        function simple_esc(c) {
+            if (c == "\\") return "\\"
+            if (c == "\"") return "\""
+            if (c == "/") return "/"
+            if (c == "a") return "\007"
+            if (c == "b") return "\010"
+            if (c == "t") return "\011"
+            if (c == "n") return "\012"
+            if (c == "v") return "\013"
+            if (c == "f") return "\014"
+            if (c == "r") return "\015"
+            if (c == "e") return "\033"
+            if (c == " ") return " "
+            if (c == "N") return utf8(133)
+            if (c == "_") return utf8(160)
+            if (c == "L") return utf8(8232)
+            if (c == "P") return utf8(8233)
+            return ""
+        }
+        BEGIN {
+            key = ENVIRON["MTUN_YAML_KEY"]
+            prefix = key ":"
+        }
+        {
+            line = $0
+            if (length(line) > 0 && substr(line, length(line), 1) == "\015") {
+                line = substr(line, 1, length(line) - 1)
+            }
+            sub(/^[[:space:]]*/, "", line)
+            if (substr(line, 1, length(prefix)) != prefix) {
+                next
+            }
+            val = substr(line, length(prefix) + 1)
+            sub(/^[[:space:]]*/, "", val)
+            if (substr(val, 1, 1) == "\"") {
+                out = ""
+                closed = 0
+                bad = 0
+                i = 2
+                while (i <= length(val)) {
+                    c = substr(val, i, 1)
+                    if (c == "\\") {
+                        if (i >= length(val)) {
+                            bad = 1
+                            break
+                        }
+                        esc = substr(val, i + 1, 1)
+                        if (esc == "x") {
+                            cp = read_hex(val, i + 2, 2)
+                            if (cp < 0) {
+                                bad = 1
+                                break
+                            }
+                            out = out utf8(cp)
+                            if (bad) {
+                                break
+                            }
+                            i += 4
+                        } else if (esc == "u") {
+                            cp = read_hex(val, i + 2, 4)
+                            if (cp < 0) {
+                                bad = 1
+                                break
+                            }
+                            out = out utf8(cp)
+                            if (bad) {
+                                break
+                            }
+                            i += 6
+                        } else if (esc == "U") {
+                            cp = read_hex(val, i + 2, 8)
+                            if (cp < 0) {
+                                bad = 1
+                                break
+                            }
+                            out = out utf8(cp)
+                            if (bad) {
+                                break
+                            }
+                            i += 10
+                        } else {
+                            d = simple_esc(esc)
+                            if (d == "") {
+                                bad = 1
+                                break
+                            }
+                            out = out d
+                            i += 2
+                        }
+                    } else if (c == "\"") {
+                        closed = 1
+                        break
+                    } else {
+                        out = out c
+                        i++
+                    }
+                }
+                if (closed && !bad) {
+                    print out
+                } else {
+                    print ""
+                }
+                exit
+            }
+            if (substr(val, 1, 1) == "\047") {
+                out = ""
+                closed = 0
+                i = 2
+                while (i <= length(val)) {
+                    c = substr(val, i, 1)
+                    if (c == "\047") {
+                        n = substr(val, i + 1, 1)
+                        if (n == "\047") {
+                            out = out "\047"
+                            i += 2
+                        } else {
+                            closed = 1
+                            break
+                        }
+                    } else {
+                        out = out c
+                        i++
+                    }
+                }
+                if (closed) {
+                    print out
+                } else {
+                    print ""
+                }
+                exit
+            }
+            if (substr(val, 1, 1) == "|" || substr(val, 1, 1) == ">") {
+                print ""
+                exit
+            }
+            if (substr(val, 1, 1) == "#") {
+                print ""
+                exit
+            }
+            sub(/[[:space:]]+$/, "", val)
+            p = match(val, /[[:space:]]+#/)
+            if (p > 0) {
+                val = substr(val, 1, p - 1)
+                sub(/[[:space:]]+$/, "", val)
+            }
+            print val
+            exit
+        }
+    ' "$CFG" 2>/dev/null || true
+}
+
+# ⚠️ 抹掉 v：面板版本读出来不带 v（1.273.1），内核版本 mihomo 自己带（v1.19.32），
+#    两行并排出现时不能一半带一半不带。
+core_version() { "$BIN" -v 2>/dev/null | head -1 | sed -n 's/.*\(v[0-9][^ ]*\).*/\1/p' | sed 's/^v//'; }
+panel_version() { sed -n 's/.*appVersion:"\([^"]*\)".*/\1/p' "$UI/index.html" 2>/dev/null | head -1 | tr -d '\r'; }
+
+# 内核到底活没活：只看**我们自己的进程**（exe 路径 + 启动参数），不看任何端口。
+# OpenClash 等工具也可能占着 9090 回 401/200，靠「端口有应答」判活会误报。
+# ⚠️ `mihomo -t` 校验进程的 exe/cmdline 也满足前两条，必须先把 -t 排除掉。
+core_alive() {
+    local pid exe cmd pids='' _proc
+    _proc=${MTUN_XD_PROC:-/proc}
+    pids="$(pidof mihomo 2>/dev/null) $(pgrep -f "$BIN" 2>/dev/null)"
+    # pidof/pgrep 都没有时自己扫 /proc；精简固件可能连这两个 applet 都缺。
+    if [ -z "${pids# }" ]; then
+        for d in "$_proc"/[0-9]*; do
+            [ -r "$d/cmdline" ] || continue
+            cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+            case "$cmd" in *"$BIN"*) pids="$pids ${d##*/}" ;; esac
+        done
+    fi
+    for pid in $pids; do
+        [ -n "$pid" ] || continue
+        # readlink -f 不可用时退回普通 readlink；两者都没有时不能凭 exe 判，交给下面的 cmdline。
+        exe=$(readlink -f "$_proc/$pid/exe" 2>/dev/null || readlink "$_proc/$pid/exe" 2>/dev/null || true)
+        if [ -n "$exe" ]; then
+            case "$exe" in
+                "$BIN_REAL"|"$BIN_REAL (deleted)") ;;
+                *) continue ;;
+            esac
+        fi
+        cmd=$(tr '\0' ' ' < "$_proc/$pid/cmdline" 2>/dev/null)
+        cmd=" $cmd "
+        case "$cmd" in *" -t "*) continue ;; esac
+        case "$cmd" in
+            *"-d $BASE"*|*"-f $CFG"*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# 文件的修改时间（秒）；无法读取就当 0（宁可判"要重启"，也别漏了该重启的）
+file_mtime() {
+    # 优先 stat；部分精简固件没有 stat applet 或 BusyBox stat 不支持 -c %Y，
+    # 此时回退 BusyBox date -r，避免把「读不到时间」误当成 mtime=0。
+    _mt=$(stat -c %Y "$1" 2>/dev/null) || _mt=''
+    case "$_mt" in
+        ''|*[!0-9]*) _mt=$(date -r "$1" +%s 2>/dev/null) || _mt='' ;;
+    esac
+    case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+    printf '%s\n' "$_mt"
+}
+
+# 这次到底要不要重启内核。只在三种情况重启：
+#   ① 内核未运行        ② 核心二进制已更换（比上次启动新）  ③ config.yaml 已变更
+# 其它情况（重跑安装补面板/对齐工具/修环境）**一律不重启** —— 重启会打断走代理的连接。
+restart_needed() {
+    local stamp now
+    core_alive || return 0
+    stamp=$(cat "$START_STAMP" 2>/dev/null)
+    if [ -z "$stamp" ]; then
+        # 老版本升上来时没有时间戳：核心二进制 / 配置都不是刚改过的（超过 60 秒）就认为跑着的
+        # 就是它 → 记上、不重启（第一次也不必重启）。
+        now=$(date +%s)
+        [ "$(file_mtime "$BIN")" -gt $((now - 60)) ] 2>/dev/null && return 0
+        [ "$(file_mtime "$CFG")" -gt $((now - 60)) ] 2>/dev/null && return 0
+        printf '%s\n' "$now" > "$START_STAMP" 2>/dev/null
+        return 1
+    fi
+    [ "$(file_mtime "$BIN")" -gt "$stamp" ] 2>/dev/null && return 0
+    [ "$(file_mtime "$CFG")" -gt "$stamp" ] 2>/dev/null && return 0
+    return 1
+}
+
+# ── 面板的 config.js（每台现写；面板更新/重装都会覆盖它，所以每次铺完都要重写）──
+#   defaultBackendURL 指向面板自己的源；LuCI 用 `?secret=` 带进来的密码喂给
+#   window.metacubexd.endpoint → 首次进面板不用手填（密码只走地址栏，不写进这个文件，
+#   因为 /ui 是公开静态目录）。面板自己的默认值一个字节都不改。
+# ⚠️ 面板的 PWA service worker 必须移除：1.275.x 改为 workbox generateSW 之后，
+#    它会用 NavigationRoute 把 /ui/config/ 也兜底成面板自己的页面 ——
+#    表现就是 LuCI 里「配置工具」一片空白（面板资源是相对路径，在 /ui/config/ 下全 404）。
+#    处理：换成什么都不拦的空 SW（请求照走网络），并清掉旧缓存。只在 https 下才会犯。
+#    ⚠️ 面板升级会把 sw.js 覆盖回来，所以每次铺完面板 / 改完 config.js 都要补一刀。
+tame_panel_sw() {
+    local f="$UI/sw.js"
+    [ -f "$f" ] || return 0
+    grep -q 'workbox\|precacheAndRoute\|NavigationRoute\|createHandlerBoundToURL' "$f" 2>/dev/null || return 0
+    # 用 printf 逐行写（脚本可能从 stdin 灌进来，heredoc 会抢流）；写 .new 再 mv，避免半份 SW
+    printf '%s\n' \
+'// 由 deploy/generator.sh 换成的空 SW。' \
+'// 面板自带那个 sw.js 用 NavigationRoute 把 /ui/config/ 也兜底成面板页面，' \
+'// 作用域 /ui/ 且没有 denylist，打开生成器即页面空白。此处不做任何拦截，请求照常走网络。' \
+'self.addEventListener("install", function (e) { e.waitUntil(self.skipWaiting()); });' \
+'self.addEventListener("activate", function (e) {' \
+'    e.waitUntil(self.clients.claim());' \
+'    e.waitUntil(caches.keys().then(function (ks) {' \
+'        return Promise.all(ks.map(function (k) { return caches.delete(k); }));' \
+'    }));' \
+'});' \
+'self.addEventListener("fetch", function (e) {' \
+'    if (e.request.mode !== "navigate") return;' \
+'    var u = new URL(e.request.url);' \
+'    if (u.origin !== self.location.origin) return;' \
+'    if (u.pathname.indexOf("/config/") === -1) return;' \
+'    e.respondWith(fetch(e.request, { cache: "no-cache" }));' \
+'});' > "$f.new" 2>/dev/null || { rm -f "$f.new"; return 0; }
+    mv -f "$f.new" "$f" 2>/dev/null || rm -f "$f.new"
+    return 0
+}
+
+seed_panel_cfg() {
+    # ⚠️ 「面板还没铺」是正常情况（全新装时 postinst 先铺一次，那会儿面板还没下下来），
+    #    所以一声不吭地走人，不打「面板还没铺，config.js 跳过」这类噪音。
+    [ -f "$UI/index.html" ] || return 0
+    # ⚠️ 先写同目录的 .new、最后 rename：这目录是**公开静态目录**，直接截断写的话，
+    #    写入瞬间浏览器获取到的是半份 JS（面板显示为空白页面）。
+    cat > "$UI/.config.js.new" <<'EOJS'
+    /*! Generated by mtun-xd (seed-panel). Do not edit: panel upgrades rewrite this file. */
+    (function () {
+      // Follow the LuCI language passed by panel.js so MetaCubeXD switches with the router.
+      try {
+        var lm = /[?&]lang=([^&]+)/.exec(window.location.search || '');
+        if (lm) {
+          var lang = '';
+          try { lang = decodeURIComponent(lm[1]).toLowerCase(); } catch (e) { lang = ''; }
+          if (/^(en|zh|ru|ja|ko|fr|fa|ar)$/.test(lang)) {
+            document.cookie = 'metacubexd_lang=' + lang + '; Path=/; SameSite=Lax';
+          }
+        }
+      } catch (e) { /* ignore */ }
+
+      // Route the panel to the overview page before it mounts, so the connection screen never flashes.
+  try {
+    var hasEndpoint = false;
+    try { hasEndpoint = !!localStorage.getItem('selectedEndpoint'); } catch (e) { /* ignore */ }
+    if (!window.location.hash && (hasEndpoint || /[?&]secret=/.test(window.location.search || ''))) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/overview');
+    }
+  } catch (e) { /* ignore */ }
+
+  // Apply the endpoint supplied by LuCI (?secret=...).
+  var m = /[?&]secret=([^&]+)/.exec(window.location.search || '');
+  if (!m) return;
+  var secret = '';
+  try { secret = decodeURIComponent(m[1]); } catch (e) { secret = m[1]; }
+  if (!secret) return;
+  window.metacubexd = window.metacubexd || {};
+  window.metacubexd.endpoint = {
+    url: window.location.protocol + '//' + window.location.host,
+    secret: secret,
+  };
+  // Strip ?secret= from the address bar, keep every other query parameter.
+  try {
+    var rest = String(window.location.search || '').replace(/^\?/, '').split('&')
+      .filter(function (kv) { return kv && kv.indexOf('secret=') !== 0; });
+    window.history.replaceState(null, '',
+      window.location.pathname + (rest.length ? '?' + rest.join('&') : '') + window.location.hash);
+  } catch (e) { /* ignore */ }
+})();
+
+window.__METACUBEXD_CONFIG__ = {
+  defaultBackendURL: window.location.protocol + '//' + window.location.host,
+  githubToken: '',
+};
+
+/*! Theme bridge: load ./config/theme.js before the panel starts. */
+;(function () {
+  try {
+    for (var i = 0; i < document.scripts.length; i++) {
+      if (/theme\.js/.test(document.scripts[i].src)) return;
+    }
+    var s = document.createElement('script');
+    s.src = './config/theme.js?v=' + Date.now();
+    document.head.appendChild(s);
+  } catch (e) { /* ignore */ }
+})();
+EOJS
+    # 绿点：生成器在不在，看它自己那份 config/btn.js 在不在（跟安装顺序无关）。
+    # 见上面 DOT_HOOK 那段注释。
+    [ -f "$UI/config/btn.js" ] && printf '%s\n' "$DOT_HOOK" >> "$UI/.config.js.new"
+    mv -f "$UI/.config.js.new" "$UI/config.js" || { rm -f "$UI/.config.js.new"; return 1; }
+
+    # 面板主题：自己的一份脚本，放在面板的 config/ 里（开关在 LuCI 那边，这里只管跟随）。
+    # ⚠️ 面板的**构建产物**一个字节都不改：只在 menu 同级的 config/ 里多放这一个文件；
+    #    面板更新只换它自己的产物，config/ 原样保留（upgrade_ui 里 cp -a）。
+    mkdir -p "$UI/config"
+    cat > "$UI/config/.theme.js.new" <<'EOTHEME'
+/*! mtun-xd panel theme: follows the LuCI light/dark setting. */
+(function () {
+  'use strict';
+
+  var NAME_LIGHT = 'light';    // built-in light theme name
+  var NAME_DARK = 'sunset';    // built-in dark theme name (factory default)
+
+  // Light theme palette
+  var PALETTE = [
+    ['--color-base-100', '#ffffff'],
+    ['--color-base-200', '#f4f6f9'],
+    ['--color-base-300', '#e5eaf0'],
+    ['--color-base-content', '#1f2937'],
+    ['--color-primary', '#16a34a'],
+    ['--color-primary-content', '#ffffff'],
+    ['--color-secondary', '#0ea5e9'],
+    ['--color-secondary-content', '#ffffff'],
+    ['--color-accent', '#f59e0b'],
+    ['--color-accent-content', '#1f2937'],
+    ['--color-neutral', '#e8edf4'],
+    ['--color-neutral-content', '#1f2937'],
+    ['--color-info', '#3b82f6'],
+    ['--color-info-content', '#ffffff'],
+    ['--color-success', '#16a34a'],
+    ['--color-success-content', '#ffffff'],
+    ['--color-warning', '#f59e0b'],
+    ['--color-warning-content', '#1f2937'],
+    ['--color-error', '#ef4444'],
+    ['--color-error-content', '#ffffff']
+  ];
+
+  function paletteCss() {
+    var vars = '', i;
+    for (i = 0; i < PALETTE.length; i++) vars += PALETTE[i][0] + ':' + PALETTE[i][1] + '!important;';
+    return '[data-theme="light"]{' + vars + '}' +
+      // Node cards use neutral; a light border keeps them visible.
+      '[data-theme="light"] .proxy-card{box-shadow:inset 0 0 0 1px #e1e7ef!important}';
+  }
+
+  function ensurePalette(on) {
+    var el = document.getElementById('mh-theme-css');
+    if (!on) {
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      return;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'mh-theme-css';
+      (document.head || document.documentElement).appendChild(el);
+    }
+    var css = paletteCss();
+    if (el.textContent !== css) el.textContent = css;
+  }
+
+  // Read data-mh-theme from the parent LuCI page (null when unavailable).
+  function parentTheme() {
+    try {
+      var w = window.parent;
+      if (w && w !== window && w.document && w.document.documentElement) {
+        var a = w.document.documentElement.getAttribute('data-mh-theme');
+        if (a === 'light' || a === 'dark') return a;
+      }
+    } catch (e) { /* cross-origin */ }
+    return null;
+  }
+
+  function setPanelTheme(name) {
+    var old = null;
+    try {
+      old = localStorage.getItem('theme');
+      if (old === name) return;
+      localStorage.setItem('theme', name);
+    } catch (e) { return; }
+    try {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'theme', oldValue: old, newValue: name,
+        storageArea: localStorage, url: window.location.href
+      }));
+    } catch (e) { /* old browser: no StorageEvent constructor; correct after reload */ }
+  }
+
+  // Apply this palette in light mode only.
+  function syncPalette() {
+    ensurePalette(document.documentElement.getAttribute('data-theme') === 'light');
+  }
+
+  function apply() {
+    var p = parentTheme();
+    if (p) setPanelTheme(p === 'light' ? NAME_LIGHT : NAME_DARK);
+    // Standalone panel: keep the panel theme choice, only fix light-mode colors.
+    syncPalette();
+  }
+
+  apply();
+
+  // Follow theme changes made inside the panel.
+  new MutationObserver(syncPalette).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-theme']
+  });
+
+  // Follow light/dark switches from the parent page.
+  try {
+    var w = window.parent;
+    if (w && w !== window && w.document) {
+      new MutationObserver(apply).observe(w.document.documentElement, {
+        attributes: true, attributeFilter: ['data-mh-theme']
+      });
+    }
+  } catch (e) { /* cross-origin */ }
+})();
+EOTHEME
+    chmod 644 "$UI/config/.theme.js.new"
+    mv -f "$UI/config/.theme.js.new" "$UI/config/theme.js" || rm -f "$UI/config/.theme.js.new"
+
+    # ⚠️ 给 index.html 里那行引用挂个版本号：mihomo 给静态资源只发 Last-Modified，
+    #    不挂版本号浏览器会把旧 config.js 缓存很久。
+    if [ -f "$UI/index.html" ]; then
+        v=$(date -r "$UI/config.js" +%s 2>/dev/null || date +%s)
+        sed -i "s|src=\"config\.js[^\"]*\"|src=\"config.js?v=$v\"|" "$UI/index.html"
+    fi
+    # 面板升级会把 sw.js 换回带 NavigationRoute 的那份 → 每次铺完都重新收一遍
+    tame_panel_sw
+}
+
+# ── 默认配置（只在不存在时铺，绝不覆盖人家在跑的）──────────────────────────
+# ⚠️ 监听地址 = `127.0.0.1`：套件把内核的口子挂到 uhttpd 的端口上（`expose on`），
+#    面板 / 配置工具 / API 全走 80 同源 ⇒ 不必绑内网地址，9090 也不对外听。
+#    想内网设备也能直连 9090 就把这行写 `0.0.0.0:9090`。
+#    面板密码写死 `123456`：这份配置只是让内核先跑起来，密码好记才方便。
+write_default_cfg() {
+    # ⚠️ 用 -s 不用 -f：断电残留的 0 字节 config.yaml 也会判为存在，内核将永远无法启动
+    [ -s "$CFG" ] && return 0
+    mkdir -p "$BASE"
+    cat > "$CFG.new" <<YAML
+external-ui: ui
+secret: "123456"
+external-controller: 127.0.0.1:9090
+YAML
+    # 同目录临时文件 + rename：写一半断电不会留下半截配置
+    mv -f "$CFG.new" "$CFG" || { rm -f "$CFG.new"; say "✘ 默认配置：写入失败"; return 1; }
+    say "→ 默认配置：铺一份"
+    # ⚠️ 面板密码 / 监听地址不在这儿打 —— 跟工具密码一起放到全流程最后（show_summary），
+    #    别散在各步里。
+}
+
+# ── 全流程最后统一打一次的三样信息 ───────────────────────────────────────────
+#   面板密码 / 工具密码 / 监听地址。名称都是四个字 → 天然对齐；值都是现读
+#   （config.yaml / toolpass），用户改过也跟得上。故意不写路径：那是排错用的，不是给他看的。
+show_summary() {
+    # 工具密码属于内部设计：不向使用者输出，也不提供查询指引。
+    :
+}
+
+# ── 核心 ──────────────────────────────────────────────────────────────────
+core_arch() {
+    local a
+    a=$(uname -m)
+    case "$a" in
+        x86_64|amd64) a=amd64 ;;
+        aarch64|arm64) a=arm64 ;;
+        armv7l|armv7) a=armv7 ;;
+        armv6l|armv6) a=armv6 ;;
+        mips64el) a=mips64le ;;
+        mipsel) a=mipsle ;;
+        mips) a=mips ;;
+        riscv64) a=riscv64 ;;
+        *) return 1 ;;
+    esac
+    printf '%s' "$a"
+}
+
+# 拉一份内核到 $1（没指定就落到 $BIN）。挑档、试跑、失败往下退。
+# $2 = 已经查好的版本号（升级那条路传进来，别在这儿再查一遍 —— 输出里会打两条
+# 「查最新版本」）。不传就自己查（安装那条路）。
+# ⚠️ 成功不打行：报版本是调用方的事（不然同一件事会出现两个 ✔）。
+fetch_core() {
+    local dest="${1:-$BIN}" ver="${2:-}" a files f flags want t v3ok v2ok
+    if [ -z "$ver" ]; then
+        say "→ 核心：获取新版本"
+        ver=$(latest_tag MetaCubeX/mihomo) || { say "✘ 核心：版本号获取失败（网络异常）"; return 1; }
+    fi
+    say "→ 核心：拉取${ver#v}"
+    a=$(core_arch) || { say "✘ 核心：不支持的架构（$(uname -m)）"; return 1; }
+    if [ "$a" = "amd64" ]; then
+        flags=" $(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | cut -d: -f2-) "
+        # v3 = avx2 + bmi1 + bmi2 + fma + f16c + lzcnt(内核报 abm) + movbe，缺一即降级
+        v3ok=1
+        for t in avx2 bmi1 bmi2 fma f16c abm movbe; do
+            case "$flags" in *" $t "*) ;; *) v3ok=0 ;; esac
+        done
+        # v2 = sse4_2 + popcnt + cx16 + ssse3 + sse4_1
+        v2ok=1
+        for t in sse4_2 popcnt cx16 ssse3 sse4_1; do
+            case "$flags" in *" $t "*) ;; *) v2ok=0 ;; esac
+        done
+        if [ "$v3ok" = 1 ]; then
+            files="mihomo-linux-amd64-v3-${ver}.gz mihomo-linux-amd64-v2-${ver}.gz mihomo-linux-amd64-v1-${ver}.gz mihomo-linux-amd64-compatible-${ver}.gz"
+        elif [ "$v2ok" = 1 ]; then
+            files="mihomo-linux-amd64-v2-${ver}.gz mihomo-linux-amd64-v1-${ver}.gz mihomo-linux-amd64-compatible-${ver}.gz"
+        else
+            files="mihomo-linux-amd64-v1-${ver}.gz mihomo-linux-amd64-compatible-${ver}.gz"
+        fi
+    else
+        files="mihomo-linux-${a}-${ver}.gz"
+    fi
+
+    # ⚠️ 空间要按峰值算：/tmp 同时放 .gz 和解压出来的二进制；升级时 $BASE 还要多留一份
+    #    旧的（$BIN.bak，60 MB）—— 算少了会在写到一半时 ENOSPC。
+    need_kb "$TMP" 90000 "核心" || return 1
+    if [ -f "$BIN" ]; then
+        need_kb "$BASE" 130000 "核心" || return 1
+    else
+        need_kb "$BASE" 70000 "核心" || return 1
+    fi
+    for f in $files; do
+        rm -f "$TMP/mihomo.gz" "$TMP/mihomo"
+        want=$(release_asset_sha MetaCubeX/mihomo "$ver" "$f" 2>/dev/null) || want=''
+        if [ -z "$want" ]; then
+            # 摘要无法获取仅代表「该候选不可查询」，更换候选继续，不要使整次安装终止
+            say "    ⚠️ 核心：$f 的官方 SHA-256 获取失败，改用下一个候选"
+            continue
+        fi
+        dl "MetaCubeX/mihomo/releases/download/${ver}/${f}" "$TMP/mihomo.gz" "$want" \
+            || { say "    ⚠️ 下载或校验失败，改用下一个候选"; continue; }
+        gzip -df "$TMP/mihomo.gz" 2>/dev/null || { say "    ⚠️ 解压失败，改用下一个候选"; continue; }
+        chmod +x "$TMP/mihomo" 2>/dev/null || continue
+        "$TMP/mihomo" -v >/dev/null 2>&1 || { say "    ⚠️ 该二进制无法在本机运行，改用下一个候选"; continue; }
+        # ⚠️ /tmp 是 tmpfs、$BASE 是 flash —— 跨设备 mv 其实是"复制 + 删"，断电 / 没空间会在
+        #    目的地留下半截的 mihomo（而 [ -x ] 判不出来）。先复制到目的目录的 .new，再同盘 rename。
+        mkdir -p "$(dirname "$dest")"
+        if cp -f "$TMP/mihomo" "$dest.new" && mv -f "$dest.new" "$dest"; then
+            return 0
+        fi
+        rm -f "$dest.new"
+        say "✘ 核心：落盘失败"
+        return 1
+    done
+    say "✘ 核心：所有候选均失败"
+    return 1
+}
+
+install_core() {   # 只在没有的时候装
+    if [ -x "$BIN" ]; then
+        say "✔ 核心：已有$(core_version)"
+        return 0
+    fi
+    say "→ 核心：下载核心"
+    local ver
+    ver=$(latest_tag MetaCubeX/mihomo) || { say "✘ 核心：版本号获取失败（网络异常）"; return 1; }
+    fetch_core "$BIN" "$ver" || return 1
+    say "✔ 核心：已装$(core_version)"
+    return 0
+}
+
+upgrade_core() {   # 换成最新（带回滚）
+    local ver cur i
+    if pkg_installed mihomo && [ -x "$BIN" ]; then
+        say "✔ 核心：由独立包 mihomo 提供，请通过 apk/opkg 更新"
+        return 0
+    fi
+    say "→ 核心：获取新版本"
+    ver=$(latest_tag MetaCubeX/mihomo) || { say "✘ 核心：版本号获取失败（网络异常）"; return 1; }
+    cur=$(core_version)
+    cur=${cur#v}
+    # 已经是最新就跳过（跟面板那条一个规矩）。⚠️ 内核那份 60 MB —— 重下一遍不止慢，
+    # 还要多重启一次服务（代理断几秒）。
+    if [ -n "$cur" ] && [ "$cur" = "${ver#v}" ]; then
+        # ⚠️ 版本一样还不够：装着的二进制可能根本跑不起来（下载被打断 / 磁盘坏块），
+        #    那种机器会一路打「已是最新」，其实内核是死的。内核活着才跳过；
+        #    死了就当成「要重装」，走下面那套（带备份 + 回滚）。
+        if core_alive; then
+            say "✔ 核心：已是$cur"
+            return 0
+        fi
+        say "⚠️ 核心：版本是$cur，但未在运行 —— 重新安装"
+    fi
+    say "→ 核心：${cur:-未安装} → ${ver#v}"
+    if [ -f "$BIN" ]; then
+        # ⚠️ 备份失败就别往下走：`cp -f` 先截断目标，坏块 / 磁盘满会留下半截的 .bak，
+        #    后面那句"回滚"就把半截二进制换回去、还打 ✔ —— 比不回滚更糟。
+        cp -f "$BIN" "$BIN.bak" \
+            || { say "✘ 核心：备份旧版本失败（磁盘可能已满）—— 已停止升级，现有核心未改动"; return 1; }
+    fi
+    if ! fetch_core "$BIN" "$ver"; then
+        [ -s "$BIN.bak" ] && { mv -f "$BIN.bak" "$BIN"; say "    ✔ 已回滚"; }
+        return 1
+    fi
+    /etc/init.d/mihomo restart >/dev/null 2>&1
+    say "→ 核心：等待内核启动…"
+    i=0
+    while [ "$i" -lt 15 ]; do
+        sleep 1
+        if core_alive; then
+            rm -f "$BIN.bak"
+            date +%s > "$START_STAMP" 2>/dev/null
+            say "✔ 核心：已装${ver#v}"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    say "✘ 核心：未能启动，正在回滚"
+    if [ -s "$BIN.bak" ]; then
+        mv -f "$BIN.bak" "$BIN" \
+            || { say "    ✘ 回滚失败：无法写回 $BIN（备份保留在 $BIN.bak）"; return 1; }
+        /etc/init.d/mihomo restart >/dev/null 2>&1
+        # ⚠️ mv 回去不等于能跑：旧二进制可能跟当前固件/配置不兼容，或者备份本身就是坏的。
+        #    「回滚成功」只有内核真的活着才能说。
+        i=0
+        while [ "$i" -lt 15 ]; do
+            if core_alive; then
+                rm -f "$BIN.bak"
+                date +%s > "$START_STAMP" 2>/dev/null
+                say "    ✔ 已回滚到 ${cur:-原版本}"
+                return 1
+            fi
+            sleep 1
+            i=$((i + 1))
+        done
+        say "    ✘ 回滚后仍未启动（旧核心也起不来）"
+        # 尽力另存一份给排查 / 手工恢复；空间不足就只说明当前状态
+        if cp -f "$BIN" "$BIN.bak" 2>/dev/null; then
+            say "      已回到旧版本，备份保留在 $BIN.bak"
+        else
+            say "      已回到旧版本 $BIN（无法另存备份，磁盘可能已满）"
+        fi
+        say "      最近日志（$LOG）："
+        tail -n 50 "$LOG" 2>/dev/null | sed 's/^/      /'
+        say "      单独校验：$BIN -t -d $BASE"
+        return 1
+    fi
+    say "    ✘ 无旧版本可回滚（升级前没有 $BIN）"
+    return 1
+}
+
+# ── 面板 ──────────────────────────────────────────────────────────────────
+# 面板换完把两条 CGI 链接重新指过去，返回 0 = 都通，1 = 至少一条没挂上。
+# ⚠️ 只看 `[ -x ]` 不够：旧链接还指着上一版文件时它一样是「可执行」的，页面看着正常、
+#    点「载入配置文件」却打到不存在的脚本上。必须核对链接**目标本身**（readlink）。
+#    生成器部署脚本（deploy/generator.sh）对同一件事是有复查的，这里对齐。
+# ⚠️ 源文件不在 = 这套功能没装：保持现状、不动已有链接，也不算失败。
+relink_cgi() {
+    _rbad=0
+    if [ -f "$UI/config/mihomo-apply" ]; then
+        ln -sf "$UI/config/mihomo-apply" "$CGI" 2>/dev/null
+        _rtgt=$(readlink "$CGI" 2>/dev/null)
+        if [ "$_rtgt" != "$UI/config/mihomo-apply" ] || [ ! -x "$CGI" ]; then
+            _rbad=1
+        fi
+    fi
+    if [ -f "$UI/config/mihomo-sub" ]; then
+        ln -sf "$UI/config/mihomo-sub" "$SUBCGI" 2>/dev/null
+        _rtgt=$(readlink "$SUBCGI" 2>/dev/null)
+        if [ "$_rtgt" != "$UI/config/mihomo-sub" ] || [ ! -x "$SUBCGI" ]; then
+            _rbad=1
+        fi
+    fi
+    return "$_rbad"
+}
+
+# 配置工具补全：$UI/config 是面板的子目录，缺 index / core/render.js / ui.js，
+# 或 CGI 没有执行位，LuCI 里「配置工具」页就是空白 —— 半截复制和中断换名都长这样。
+ensure_panel_tool() {
+    if [ -f "$UI/config/index.html" ] && [ -f "$UI/config/core/render.js" ] \
+       && [ -f "$UI/config/ui.js" ] && [ -x "$UI/config/mihomo-apply" ] \
+       && [ -x "$UI/config/mihomo-sub" ]; then
+        return 0
+    fi
+    say "→ 面板：补配置工具"
+    if ! install_tool; then
+        say "✘ 配置工具：安装失败（网络异常）—— 请之后手动执行 mtun-xd tool"
+    fi
+    if ! relink_cgi; then
+        say "⚠️ 配置工具：写盘 / 订阅接口没挂上（$CGI、$SUBCGI）—— 检查 /www 是否可写"
+    fi
+}
+
+upgrade_ui() {
+    local ver pv path had_cfg=0 got want
+    if pkg_installed metacubexd && [ -f "$UI/index.html" ]; then
+        seed_panel_cfg
+        ensure_panel_tool
+        say "✔ 面板：由独立包 metacubexd 提供，请通过 apk/opkg 更新"
+        return 0
+    fi
+    # ⚠️ 先把 config.js 按本地现状铺一遍：它只依赖本地文件，跟"能不能问到面板新版本"无关。
+    #    放在联网查询前面是因为 latest_tag 失败会直接 return 1，把后面那趟铺一起跳过
+    #    （否则会留下"包文件/版本号都是新的、config.js 还是旧的" ⇒ 面板照旧闪登录界面）。
+    seed_panel_cfg
+    say "→ 面板：获取新版本"
+    # ⚠️ 上游偶尔「先打 tag、后传压缩包」（v1.275.0 刚发布时 assets=0）：
+    #    那种版本无法获取 compressed-dist.tgz 的摘要，直接拿它当目标就会失败。
+    #    这里挑最近一个**真带压缩包**的版本；一个都没有才退回旧逻辑。
+    ver=$(panel_latest_ver) || ver=$(latest_tag MetaCubeX/metacubexd) \
+        || { say "✘ 面板：版本号获取失败（网络异常）"; return 1; }
+    pv=$(panel_version)
+    # 已经是最新就跳过（省 2~3MB 下载）。⚠️ 只有面板**在**才跳 —— 全新装还是得下。
+    # ⚠️ GitHub 的 tag 带 v（v1.273.1），面板里读出来的不带（1.273.1）→ 比之前先把 v 抹掉。
+    # 跳之前照样跑一遍 seed_panel_cfg：那些修补（后端地址）是幂等的。
+    if [ -f "$UI/index.html" ] && [ -n "$pv" ] && [ "${pv#v}" = "${ver#v}" ]; then
+        seed_panel_cfg
+        ensure_panel_tool
+        say "✔ 面板：已是 ${ver#v}"
+        return 0
+    fi
+    # ⚠️ 「当前 → 最新」只在真不一样时才打（一样的上面已经 return 了）；
+    #    两边都把 v 抹掉 —— 别出现 1.273.1 → v1.273.1。
+    say "→ 面板：拉取 ${ver#v}"
+    need_kb "$TMP" 10000 "面板" && need_kb "$BASE" 20000 "面板" || return 1
+    path="MetaCubeX/metacubexd/releases/download/$ver/compressed-dist.tgz"
+    want=$(release_asset_sha MetaCubeX/metacubexd "$ver" compressed-dist.tgz 2>/dev/null) || want=''
+    if [ -z "$want" ]; then
+        say "✘ 面板：官方 SHA-256 获取失败，拒绝下载"
+        return 1
+    fi
+    dl "$path" "$TMP/ui.tgz" "$want" \
+        || { say "✘ 面板：下载或校验失败（镜像均不可用）"; return 1; }
+    # BusyBox tar 没有 --strip-components：先原样解到临时目录，
+    # 再根据 index.html 的实际层级把内容移动到 $TMP/ui。
+    local raw src idx
+    raw="$TMP/ui.raw"
+    src=''
+    rm -rf "$raw" "$TMP/ui"
+    mkdir -p "$raw"
+    tar -xzf "$TMP/ui.tgz" -C "$raw" 2>>"$LOG" || { say "✘ 解压失败"; rm -rf "$raw"; return 1; }
+    for idx in "$raw/index.html" "$raw"/*/index.html "$raw"/*/*/index.html; do
+        [ -f "$idx" ] || continue
+        src=${idx%/index.html}
+        break
+    done
+    [ -n "$src" ] || { say "✘ 解压后缺少 index.html，已中止（原面板未改动）"; rm -rf "$raw"; return 1; }
+    mv "$src" "$TMP/ui" || { say "✘ 面板：暂存目录移动失败"; rm -rf "$raw"; return 1; }
+    rm -rf "$raw"
+    # 版本对不上通常是镜像缓存错 / 半截包；但也可能是上游 release 打包错版
+    # （2026-11 的 v1.278.0 实际塞了 1.277.1）。文件已经过官方 SHA-256 校验，
+    # 不能因为上游 tag 写错就让全新安装留下一个空 /etc/mihomo/ui。
+    got=$(sed -n 's/.*appVersion:"\([^"]*\)".*/\1/p' "$TMP/ui/index.html" | head -1 | tr -d '\r')
+    if [ -z "$got" ]; then
+        say "✘ 面板：包内版本号读取失败，已中止"; return 1
+    fi
+    # ⚠️ tag 写错会一直错：包内容和现有面板同版本时不要再换一遍。
+    #    这条是唯一提示：上游标记 / 包内实为 / 已校验压进一行，不再单独告警。
+    if [ -n "$pv" ] && [ "${got#v}" = "${pv#v}" ]; then
+        say "✔ 面板：已装 ${got#v}（上游标记 ${ver#v}，SHA-256 已校验；内容相同，未替换）"
+        seed_panel_cfg
+        ensure_panel_tool
+        return 0
+    fi
+
+    # 真去替换时，标签与包内版本不一致才值得单独告警
+    if [ "${got#v}" != "${ver#v}" ]; then
+        say "⚠️ 面板：上游标记 ${ver#v}、包内实为 ${got#v}（SHA-256 已校验）"
+    fi
+
+    # ── 先把「整份新面板」在暂存目录里组出来，最后一步才换名 ────────────────────
+    # 新面板铺进 $UINEW（与 $UI 同盘）→ 配置工具目录复制进去（非移动：换名之前它一直在线）
+    # → 两次 rename 换上来。中途不能 rm -rf $UI：那一段里配置工具会整个不存在，撞上就 404。
+    # ⚠️ 峰值磁盘 = 旧 + 新两份；两次 rename 之间被打断时 $UIOLD 是唯一完整旧面板，先移回。
+    if [ ! -f "$UI/index.html" ] && [ -d "$UIOLD" ]; then
+        # $UI 可能是个残留的半个目录 —— 先清掉，否则 mv 会把它塞进 $UI 里面
+        [ -d "$UI" ] && rm -rf "$UI"
+        mv "$UIOLD" "$UI" 2>/dev/null && say "⚠️ 面板：上次替换未完成，已恢复原面板"
+    fi
+    rm -rf "$UINEW"
+    mkdir -p "$UINEW"
+    if ! cp -R "$TMP/ui/." "$UINEW/"; then
+        say "✘ 铺暂存目录失败（$UINEW）"
+        rm -rf "$UINEW"
+        return 1
+    fi
+    if [ -d "$UI/config" ]; then
+        [ -f "$UI/config/index.html" ] && had_cfg=1
+        if ! cp -a "$UI/config" "$UINEW/config"; then
+            say "✘ 配置工具目录无法迁移"
+            rm -rf "$UINEW"
+            return 1
+        fi
+    fi
+
+    # ── 换上去：同一个盘上的两次 rename，都是瞬间的 ──
+    # $UIOLD 在此阶段充当「换名缓冲」：换名失败 / 换上新面板不完整 → 立即移回。
+    # 全部校验通过后它会被删掉：面板是静态文件，装成就成，不留那份 8 MB 的旧备份。
+    rm -rf "$UIOLD"
+    if [ -d "$UI" ]; then
+        if ! mv "$UI" "$UIOLD"; then
+            say "✘ 面板：备份旧面板失败，已停止（现有面板未改动）"
+            rm -rf "$UINEW"
+            return 1
+        fi
+    fi
+    if ! mv "$UINEW" "$UI"; then
+        say "✘ 替换失败，已恢复原面板"
+        [ -d "$UIOLD" ] && mv "$UIOLD" "$UI"
+        rm -rf "$UINEW"
+        return 1
+    fi
+    # 换完再核一遍：必要文件在不在、配置工具有没有跟着过来。缺一样就整个回滚。
+    if [ ! -f "$UI/index.html" ] || [ ! -d "$UI/_nuxt" ] || \
+       { [ "$had_cfg" = 1 ] && [ ! -f "$UI/config/index.html" ]; }; then
+        say "✘ 面板：替换后的面板不完整，已恢复原面板"
+        rm -rf "$UI"
+        [ -d "$UIOLD" ] && mv "$UIOLD" "$UI"
+        return 1
+    fi
+
+    if ! relink_cgi; then
+        say "⚠️ 面板：写盘 / 订阅接口没挂上（$CGI、$SUBCGI）—— 检查 /www 是否可写"
+    fi
+    seed_panel_cfg
+    # 换完、校验也过了 → 旧的那份直接删掉（面板是静态文件，升级成功就没用了）。
+    # $UIOLD 仅在这几十秒内充当「换名失败可移回」的缓冲。
+    rm -rf "$UIOLD"
+    say "✔ 面板：已装 $(panel_version)"
+    ensure_panel_tool
+    return 0
+}
+
+# ── 套件更新：恢复 v1.2.5 的「更新套件」动作（仅替换套件包 + 收尾对齐）────────
+upgrade_suite() {
+    local src i
+    say "→ 套件：升级"
+    # 安装脚本只从 GitHub raw 与现有镜像获取；后端不内置私有 CF 域名。
+    # MTUN_XD_CONSOLE=1 让安装器改用 GitHub Release + MIRRORS 下载三包并校验。
+    for src in "$GH_RAW" "https://ghfast.top/$GH_RAW" "https://gh-proxy.com/$GH_RAW" \
+               "https://github.com/$REPO_GH/raw/main"; do
+        i=0
+        while [ "$i" -lt 2 ]; do
+            i=$((i + 1))
+            if curl -fL --retry 1 --connect-timeout 15 -m 60 --user-agent "Mozilla/5.0" \
+                    -o "$TMP/install.sh" "$src/install.sh" >/dev/null 2>&1 \
+               && grep -q '^REPO=OpenWrt-MTUN-XD/OpenWrt-MTUN-XD' "$TMP/install.sh" 2>/dev/null; then
+                MTUN_XD_LOCKED=1 MTUN_XD_CONSOLE=1 sh "$TMP/install.sh" pkg
+                return $?
+            fi
+            [ "$i" -lt 2 ] && sleep 2
+        done
+    done
+    say "✘ 套件：安装脚本下载失败（GitHub 与镜像均不可用）"
+    return 1
+}
+
+# ── 配置工具（**另一个项目**的东西，这里只调它的安装脚本）─────────────────
+install_tool() {
+    if pkg_installed mtun-xd-generator && [ -f "$UI/config/index.html" ]; then
+        seed_panel_cfg
+        TOOL_JUST_DONE=1
+        say "✔ 配置工具：由独立包 mtun-xd-generator 提供，请通过 apk/opkg 更新"
+        return 0
+    fi
+    say "→ 配置工具：更新"
+    need_kb "$TMP" 8000 "配置工具" || return 1
+    # ⚠️ 没有 unzip（iStoreOS / Kwrt 的 busybox 常态）就下 tar.gz —— 给 zip 的话生成器的安装
+    #    脚本会丢掉我们下好的这份、自己去那个单一 URL 再拉一次，镜像回退就没有意义了。
+    local kit=mihomo-deploy.zip
+    unzip_usable || kit=mihomo-deploy.tar.gz
+    rm -f "$TMP/generator.sh" "$TMP/$kit"
+    # 只从 GitHub 的 genkit 滚动 Release 取 kit（generator.sh + 包），下载走 dl 的
+    # GitHub 官方 + MIRRORS 回退；摘要只认 GitHub Release 资产里的官方 sha256 digest。
+    # 不再经任何私有反代，也不使用其他来源提供的校验和摘要。
+    local kitok=1 kname kwant kgot tries
+    for kname in generator.sh "$kit"; do
+        kwant=''
+        tries=0
+        while [ "$tries" -lt 2 ]; do
+            kwant=$(release_asset_sha "${KIT_REL%%/releases/*}" genkit "$kname" 2>/dev/null)
+            [ -n "$kwant" ] && break
+            tries=$((tries + 1))
+            [ "$tries" -lt 2 ] && sleep 2
+        done
+        if [ -z "$kwant" ]; then
+            say "✘ 配置工具：官方摘要获取失败（$kname，GitHub 网络异常）"
+            kitok=0; break
+        fi
+        if ! dl "$KIT_REL/$kname" "$TMP/$kname" "$kwant"; then
+            kgot=$(sha_file "$TMP/$kname" 2>/dev/null)
+            say "✘ 配置工具：$kname 下载或校验失败（官方摘要 ${kwant} ／ 实际 ${kgot:-无文件}），已中止"
+            say "  → GitHub Release 可能仍在发布中，请 1–2 分钟后重试"
+            kitok=0; break
+        fi
+    done
+    if [ "$kitok" != 1 ]; then
+        return 1
+    fi
+    grep -q 'install_gen' "$TMP/generator.sh" 2>/dev/null \
+        || { say "✘ 配置工具：下载内容不是安装脚本，已中止"; return 1; }
+
+    # ⚠️ MIHOMO_KIT_QUIET=1：让生成器保持安静，不向使用者输出内部入口信息。
+    kit_rc=0
+    if [ "$STEP_MODE" = 1 ] && [ "$STEP_QUIET" = 1 ]; then
+        MIHOMO_KIT_FILE="$TMP/$kit" MIHOMO_KIT_QUIET=1 \
+            sh "$TMP/generator.sh" i >>"$STEP_LOG" 2>&1 || kit_rc=$?
+    else
+        MIHOMO_KIT_FILE="$TMP/$kit" MIHOMO_KIT_QUIET=1 \
+            sh "$TMP/generator.sh" i || kit_rc=$?
+    fi
+    if [ "$kit_rc" = 0 ]; then
+        # 生成器退出 0 不等于文件真的落盘：面板升级/重铺时可能只铺了半截。
+        if [ ! -f "$UI/config/index.html" ] || [ ! -f "$UI/config/core/render.js" ] \
+           || [ ! -f "$UI/config/ui.js" ] || [ ! -f "$UI/config/mihomo-apply" ]; then
+            say "✘ 配置工具：安装脚本返回成功，但文件未写入"
+            return 1
+        fi
+        # ⚠️ 生成器的安装脚本会把 $UI/config 整个重铺，我们那份 theme.js（面板跟随路由器主题
+        #    用）就在里面 —— 不补种就没了，表现是「LuCI 亮色、面板还是黑的」。
+        #    seed_panel_cfg 只写本地文件、幂等，任何调用 install_tool 的路径都该走这一下。
+        seed_panel_cfg
+        TOOL_JUST_DONE=1
+        # ⚠️ 这里不再补一句"配置工具就位"—— 生成器自己已经打了「✔ 配置工具：已就位」，
+        #    同一件事说两遍就是噪音。
+        return 0
+    fi
+    say "✘ 配置工具：安装失败"
+    return 1
+}
+
+# ── 给 LuCI 页面用的只读查询 ────────────────────────────────────────────────
+# 页面需要「面板在哪个地址、外部前缀是什么、secret 是多少」这三样；直接把整份
+# config.yaml 的读权限开给 ACL 等于把节点密码、订阅地址一起交出去。这里只吐这三个字段。
+# 输出是一行 JSON，前端 JSON.parse 直接用。
+# JSON 字符串转义（secret 里可能真有引号/反斜杠）
+json_esc() {
+    # 去 CR/LF（secret 里出现换行会让 panelinfo 输出非法 JSON，前端 JSON.parse 直接抛）
+    printf '%s' "$1" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+panelinfo() {
+    local host port ui sec ctrl
+    sec=$(cfg_get secret)
+    ctrl=$(cfg_get external-controller)
+    host='127.0.0.1'; port='9090'
+    if [ -n "$ctrl" ]; then
+        case "$ctrl" in
+            \[*\]:*) host=${ctrl%%]*}; host=${host#\[}; port=${ctrl##*:} ;;
+            *:*)     host=${ctrl%:*}; port=${ctrl##*:} ;;
+            *)       port=$ctrl ;;
+        esac
+        [ -n "$host" ] || host='127.0.0.1'
+    fi
+    ui=$(cfg_get external-ui)
+    printf '{"host":"%s","port":"%s","secret":"%s","ui":"%s"}\n' \
+        "$(json_esc "$host")" "$(json_esc "$port")" "$(json_esc "$sec")" "$(json_esc "$ui")"
+}
+
+# 配置工具的登录密码（生成器那个 iframe 要用）。同样是「只给这一样」而不是整份文件。
+toolpass() {
+    cat "$TOOLFILE" 2>/dev/null || true
+}
+
+# 顶部标签栏连接检测 —— 必须从路由器本机发探测：远程管理时浏览器测的是访问者自己的网络，
+# 看不出路由器这条线的真实延迟。输出一行 JSON（毫秒，失败为 null）。
+# 每个目标只起一个 curl：同一 keep-alive 连接连续 2 次 HTTP HEAD 取最低（第二次免握手）；
+# 只接受非 000 的 HTTP 响应。timeout 可用时用 timeout 2 秒兜底（首成功、次超时也能保留
+# 已写出的首次数值）；不可用时回退为 --connect-timeout 1 --max-time 1（两次串行最坏约 2 秒）。
+nettest() {
+    local want="${1:-all}" dir="$TMP/nettest" keys key url val have_timeout=0
+    local baidu='null' google='null' github='null'
+    case "$want" in
+        all|baidu|google|github) ;;
+        *) echo "用法: $0 nettest [baidu|google|github]" >&2; return 2 ;;
+    esac
+    if ! command -v curl >/dev/null 2>&1; then
+        printf '{"baidu":null,"google":null,"github":null}\n'
+        return 0
+    fi
+    mkdir -p "$dir" || { printf '{"baidu":null,"google":null,"github":null}\n'; return 0; }
+    # 与 cfg_test 同口径：不能只看 command -v —— 有的固件有 applet 链接但没编进去，
+    # 执行时才报 applet not found。循环外实测一次，三个目标共用这个结果。
+    if timeout 1 sh -c : >/dev/null 2>&1; then have_timeout=1; fi
+    keys='baidu google github'
+    for key in $keys; do
+        [ "$want" = all ] || [ "$want" = "$key" ] || continue
+        case "$key" in
+            baidu)  url='http://www.baidu.com/' ;;
+            google) url='http://www.google.com/generate_204' ;;
+            github) url='http://github.com/' ;;
+        esac
+        if [ "$have_timeout" = 1 ]; then
+            (
+                timeout 2 curl -sS -I --connect-timeout 2 --max-time 2 \
+                    -o /dev/null -w '%{time_total} %{http_code}\n' "$url" \
+                    -o /dev/null "$url" > "$dir/$key" 2>/dev/null
+            ) &
+        else
+            (
+                curl -sS -I --connect-timeout 1 --max-time 1 \
+                    -o /dev/null -w '%{time_total} %{http_code}\n' "$url" \
+                    -o /dev/null "$url" > "$dir/$key" 2>/dev/null
+            ) &
+        fi
+    done
+    wait
+    for key in $keys; do
+        [ "$want" = all ] || [ "$want" = "$key" ] || continue
+        val=$(awk 'BEGIN { m=-1 } $2 ~ /^[1-9][0-9][0-9]$/ && $1+0 > 0 { if (m < 0 || $1+0 < m) m=$1+0 } END { if (m >= 0) printf "%.2f", m*1000 }' "$dir/$key" 2>/dev/null)
+        [ -n "$val" ] || continue
+        case "$key" in
+            baidu)  baidu="$val" ;;
+            google) google="$val" ;;
+            github) github="$val" ;;
+        esac
+    done
+    printf '{"baidu":%s,"google":%s,"github":%s}\n' "$baidu" "$google" "$github"
+}
+
+# 日志裁剪：超过 512 KB 就只保留最后 128 KB（日志是排错用的，不是档案）。
+# 只在写日志前后调用，不影响正在追加的进程（tail 到临时文件再 mv 回去）。
+log_trim() {
+    local f="$1" size
+    [ -s "$f" ] || return 0
+    size=$(wc -c <"$f" 2>/dev/null || echo 0)
+    [ "$size" -gt 524288 ] || return 0
+    tail -c 131072 "$f" >"$f.new" 2>/dev/null && mv -f "$f.new" "$f" || rm -f "$f.new"
+}
+
+# 内核到底在不在跑 —— 只输出 on / off，给脚本判断用。
+# 这样「显示文案」和「机器判据」彻底解耦：status 那行想怎么写都行，
+# 判据永远是这一条命令的退出码 / 输出。
+corestate() {
+    if core_alive; then echo on; else echo off; return 1; fi
+}
+
+# ── 系统诊断 ────────────────────────────────────────────────────────────────
+# 只读检查，不改任何文件：出问题先跑这个，比翻日志快。
+# 退出码：0 = 没有错误（可能有警告）；1 = 有错误。
+doctor() {
+    local mode=0 bad=0 warn=0 okn=0 geo g days kb sz left=0 tmp_hit='' corev='' panelv='' full='' issues=''
+    case "${1:-}" in --verbose|-v) mode=1 ;; esac
+    _ok()  { okn=$((okn + 1)); full="${full}[正常] $1
+"; }
+    _wrn() { full="${full}[警告] $1
+"; issues="${issues}[警告] $1
+"; warn=$((warn + 1)); }
+    _err() { full="${full}[错误] $1
+"; issues="${issues}[错误] $1
+"; bad=$((bad + 1)); }
+
+    printf 'MTUN-XD 系统诊断\n\n'
+
+    if [ -x /usr/sbin/mtun-xd ] && pkg_registered; then
+        _ok "后端包完整（$(installed_pkg_ver 2>/dev/null)）"
+    else
+        _err "后端包缺失或未登记（重新安装 mtun-xd）"
+    fi
+    if [ -f /usr/share/luci/menu.d/luci-app-mtun-xd.json ] \
+       && [ -f /usr/share/rpcd/acl.d/luci-app-mtun-xd.json ]; then
+        _ok "LuCI 前端文件完整"
+    else
+        _err "LuCI 前端缺失（重新安装 luci-app-mtun-xd）"
+    fi
+
+    if [ -x "$BIN" ]; then
+        if core_alive; then
+            corev=$(core_version 2>/dev/null)
+            _ok "Mihomo 内核运行中（${corev:-未知}）"
+        else
+            _err "Mihomo 内核未运行（/etc/init.d/mihomo start 或查日志）"
+        fi
+    else
+        _err "Mihomo 内核未安装"
+    fi
+
+    if [ -s "$CFG" ]; then
+        if "$BIN" -t -d "$BASE" >/dev/null 2>&1; then _ok "config.yaml 校验通过"
+        else _err "config.yaml 校验失败（mihomo -t 查看详情）"; fi
+    else
+        _err "config.yaml 不存在"
+    fi
+
+    if [ -s "$UI/index.html" ]; then
+        panelv=$(panel_version 2>/dev/null)
+        _ok "MetaCubeXD 面板完整（${panelv:-未知}）"
+    else
+        _err "面板文件缺失（/usr/sbin/mtun-xd ui 重装）"
+    fi
+
+    if [ -s "$UI/config/index.html" ]; then
+        _ok "配置工具完整"
+    else
+        _wrn "配置工具未安装（/usr/sbin/mtun-xd tool）"
+    fi
+
+    if [ -e /dev/net/tun ]; then _ok "TUN 设备可用"
+    else _wrn "缺少 /dev/net/tun（TUN 模式不可用）"; fi
+
+    case "$(expose_status 2>/dev/null)" in
+        on) _ok "80 端口转发正常" ;;
+        *)
+            if expose_mounted; then
+                if core_alive; then
+                    _wrn "80 端口：已挂载，但 /ui/ 不可访问（检查 uhttpd / 80 占用 / 静态文件；面板仅本机 $(expose_addr) 可访问）"
+                else
+                    _wrn "80 端口：已挂载，内核未运行（启动后生效；面板仅本机 $(expose_addr) 可访问）"
+                fi
+            else
+                _wrn "80 端口未挂载（面板仅本机 $(expose_addr) 可访问）"
+            fi
+            ;;
+    esac
+
+    # 两个 GEO 文件分开查：只查其中一个时，另一个丢了/旧了会被漏掉。
+    for geo in "$BASE/GeoSite.dat" "$BASE/geoip.metadb"; do
+        gname=${geo##*/}
+        if [ -s "$geo" ]; then
+            g=$(file_mtime "$geo")
+            case "$g" in ''|*[!0-9]*) g=0 ;; esac
+            now=$(date +%s 2>/dev/null || echo 0)
+            if [ "$g" -le 0 ]; then
+                # mtime=0 常见于安装时系统时间未同步（NTP 前）或文件从无时间戳的归档还原。
+                # 这时 (now-0)/86400 会显示成"几万天未更新"，是误导；应明确提示时间戳异常。
+                _wrn "GEO 数据时间戳异常（$gname，mtime=0，可能安装时系统时间未同步）；联网校时后重启内核或重新拉取 GEO"
+            elif [ "$now" -gt 0 ] && [ "$g" -gt $((now + 3600)) ]; then
+                _wrn "GEO 数据时间戳在未来（$gname，系统时间可能异常）"
+            else
+                days=$(( (now - g) / 86400 ))
+                if [ "$days" -gt 45 ]; then _wrn "GEO 数据已 $days 天未更新（$gname）"
+                else _ok "GEO 数据正常（$gname，$days 天前）"; fi
+            fi
+        else
+            _wrn "GEO 数据缺失：$gname（规则匹配会退化）"
+        fi
+    done
+
+    kb=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -n "$kb" ] && [ "$kb" -lt 51200 ]; then _wrn "磁盘剩余不足 50 MB"
+    else _ok "磁盘空间充足"; fi
+
+    if [ -f "$LOG" ]; then
+        sz=$(wc -c <"$LOG" 2>/dev/null || echo 0)
+        if [ "$sz" -gt 1048576 ]; then _wrn "日志超过 1 MB（可删 $LOG）"
+        else _ok "日志大小正常"; fi
+    else
+        _ok "日志大小正常（暂无日志）"
+    fi
+
+    # ── 残留检查：只报不删 ────────────────────────────────────────────────
+    #    装在机上时这些文件本就该在，所以判据是「该有的没有 / 该没的还在」，
+    #    不是「存在就算残留」。发现后只提示，不替人删。
+    for f in "$CGI" "$SUBCGI"; do
+        if [ -L "$f" ] && [ ! -e "$f" ]; then
+            _wrn "残留：$f 是悬空软链（目标已不存在）"; left=$((left + 1))
+        fi
+    done
+    if [ -f "$NGINX_LOC" ] && [ ! -f "$NGINX_STATE" ]; then
+        _wrn "残留：$NGINX_LOC 缺少状态登记（卸载或安装中断留下的；删掉该文件后重启 nginx）"
+        left=$((left + 1))
+    fi
+    if [ -f "$HAPROXY_STATE" ] && [ ! -f "$HAPROXY_PID" ]; then
+        _wrn "残留：HAProxy 状态登记在、进程未运行（/usr/sbin/mtun-xd expose off 后重试）"
+        left=$((left + 1))
+    fi
+    if [ -f "$HAPROXY_CFG" ] && [ ! -f "$HAPROXY_STATE" ] && [ ! -f "$HAPROXY_PID" ]; then
+        _wrn "残留：$HAPROXY_CFG 没有状态登记（卸载不完整）"; left=$((left + 1))
+    fi
+    tmp_hit=''
+    for p in /tmp/mtun-xd-install.* /tmp/mtun-xd.install.sh /tmp/mihomo-sub.* /tmp/mtun-xd-apply.lock; do
+        [ -e "$p" ] && tmp_hit="${tmp_hit:+$tmp_hit }$p"
+    done
+    if [ -n "$tmp_hit" ]; then
+        _wrn "残留：/tmp 下仍有安装或订阅临时物（可删：$tmp_hit）"
+        left=$((left + 1))
+    fi
+    [ "$left" = 0 ] && _ok "残留检查通过（软链 / nginx / HAProxy / 临时文件）"
+
+    total=$((okn + warn + bad))
+    if [ "$mode" = 1 ]; then
+        printf '%s' "$full"
+        printf '\n诊断完成：%s 项错误，%s 项警告\n' "$bad" "$warn"
+        [ "$bad" = 0 ]
+        return
+    fi
+
+    if [ "$warn" = 0 ] && [ "$bad" = 0 ]; then
+        printf '[正常] 全部检查通过（%s/%s）\n' "$okn" "$total"
+        printf '[正常] Mihomo %s | MetaCubeXD %s\n' "${corev:-未知}" "${panelv:-未知}"
+        printf '[正常] 配置 / TUN / 转发 / GEO / 磁盘 / 日志\n'
+        printf '[正常] 残留检查通过\n'
+    else
+        printf '[正常] %s 项检查通过\n' "$okn"
+        [ "$warn" -gt 0 ] && printf '[警告] %s 项需要关注\n' "$warn"
+        [ "$bad" -gt 0 ] && printf '[错误] %s 项检查失败\n' "$bad"
+        printf '\n%s' "$issues"
+    fi
+    printf '\n诊断完成：%s 项错误，%s 项警告\n' "$bad" "$warn"
+    [ "$bad" = 0 ]
+}
+
+# ── 命令 ──────────────────────────────────────────────────────────────────
+show_status() {
+    # $1 = brief：日志里用（不带「（运行中）」这类给人看的后缀，避免日志行被文案绑死）
+    local v cv a b tv brief=0
+    [ "${1:-}" = brief ] && brief=1
+    if [ -x "$BIN" ]; then
+        # ⚠️ 版本号是装着的那份二进制的，内核死没死它一个字都不说明 —— 只打「内核：1.19.32」
+        #    会让人以为内核在跑，所以后面必须跟（运行中）/（未运行），以 core_alive 为准。
+        v="$(core_version)"
+        if [ "$brief" = 1 ]; then
+            echo "内核：${v:-已安装，但版本号无法读取}"
+        elif core_alive; then
+            echo "内核：${v:-已安装，但版本号无法读取}（运行中）"
+        else
+            echo "内核：${v:-已安装，但版本号无法读取}（未运行）"
+        fi
+    else
+        echo "内核：未安装"
+    fi
+    v=$(panel_version)
+    if [ -n "$v" ]; then
+        echo "面板：$v"
+    elif [ -f "$UI/index.html" ]; then
+        echo "面板：已安装，但版本号无法读取"
+    else
+        echo "面板：未安装"
+    fi
+    # MTUN-XD 统一版本：配置工具不再单独显示版本号。
+    # 优先包登记版本（固件集成包可能带 -rN，显示主体版本）；包登记缺失时回退到 state.js。
+    cv=$(installed_pkg_ver)
+    tv=$(sed -n "s/.*APP_VERSION *= *'\(v[^']*\)'.*/\1/p" "$UI/config/state.js" 2>/dev/null | head -1)
+    if [ -n "$cv" ]; then
+        cv=$(norm_ver "$cv")
+        echo "MTUN-XD：v$cv"
+    elif [ -n "$tv" ]; then
+        echo "MTUN-XD：$tv"
+    elif [ -f "$UI/config/index.html" ]; then
+        echo "MTUN-XD：已安装，但版本号无法读取"
+    else
+        echo "MTUN-XD：未安装"
+    fi
+    # 运行组件由用户显式 opt-in 安装；与后端包版本分开报告，避免把“后端已装”
+    # 误显示成“核心 / 面板 / 配置工具已就绪”。
+    if [ -x "$BIN" ] && [ -s "$CFG" ] && [ -f "$UI/index.html" ] && [ -x "$CGI" ]; then
+        echo "运行组件：已就绪"
+    else
+        echo "运行组件：未安装"
+    fi
+    # ⚠️ 顺序：内核必须留在**第一行** —— install.sh 的 core_running() 是
+    #    `status | head -1 | grep 运行中`；其余按「内核 / 面板 / MTUN-XD」排，
+    #    纯显示，解析方都是按行首关键字匹配，跟顺序无关。
+    # ⚠️ 文件跟跑着的内核可以不是一回事（「载入配置文件」是新配置落盘 + 热载，而热载不换监听）
+    #    —— 两个地址不一样就点一句，别让人对着文件瞎猜。
+    a=$(expose_pick 2>/dev/null) || a=''
+    b=$(expose_addr)
+    [ -z "$a" ] || [ "$a" = "$b" ] || \
+        echo "监听：实际 $a ／ config.yaml 里是 $b（修改后需 /etc/init.d/mihomo restart 才生效）"
+}
+
+# ── GEO 数据：装的时候就放好，别等内核启动自己去拉 ────────────────────────────
+#   本地没有 GeoSite.dat / geoip.metadb 时内核会照配置里的 geox-url 去 GitHub 拉，
+#   国内那一趟会把启动卡住 ⇒ 安装时先下好放进 $BASE（已有的跳过，geo-auto-update 会接着更新）。
+#   ⚠️ 落盘名按内核源码 constant/path.go：`GeoSite.dat`（大写 S）、`geoip.metadb`（小写），
+#      跟下载下来的资产名 geosite.dat 不一样，要改名；配置里那三行 geox-url 一个字不动。
+install_geodata() {
+    local got=0 need=''
+    # 真正的 GeoSite / geoip.metadb 都是几 MB；某个镜像返回 200 的 HTML / 错误页时 `dl` 也会
+    # "成功"，所以文件过小一律视为下载失败（否则会打印"已就位"、内核无法启动）。
+    big() { [ -f "$1" ] && [ "$(wc -c < "$1" 2>/dev/null | tr -d ' ')" -ge 500000 ] 2>/dev/null; }
+    big "$BASE/GeoSite.dat" || need="$need geosite.dat"
+    big "$BASE/geoip.metadb" || need="$need geoip.metadb"
+    [ -n "$need" ] || return 0          # 都在 → 一声不吭
+    say "→ GEO 数据：下载中"
+    # ⚠️ 先下到 .part 再换名：直接往正式文件名上下，断电 / 没空间会留下半截文件，
+    #    而 big() 只看"够不够 500 KB" ⇒ 半截的会被当成好的，一直用下去。
+    if ! big "$BASE/GeoSite.dat"; then
+        if ! dl "MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat" "$BASE/.GeoSite.dat.part" \
+           || ! big "$BASE/.GeoSite.dat.part" \
+           || ! mv -f "$BASE/.GeoSite.dat.part" "$BASE/GeoSite.dat"; then
+            rm -f "$BASE/.GeoSite.dat.part"
+            say "✘ GEO 数据：geosite.dat 下载失败"
+            return 1
+        fi
+        got=1
+    fi
+    if ! big "$BASE/geoip.metadb"; then
+        if ! dl "MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb" "$BASE/.geoip.metadb.part" \
+           || ! big "$BASE/.geoip.metadb.part" \
+           || ! mv -f "$BASE/.geoip.metadb.part" "$BASE/geoip.metadb"; then
+            rm -f "$BASE/.geoip.metadb.part"
+            say "✘ GEO 数据：geoip.metadb 下载失败"
+            return 1
+        fi
+        got=1
+    fi
+    [ "$got" = 1 ] && say "✔ GEO 数据：已就位"
+    return 0
+}
+
+# 版本归一：去前导 v 与固件包 -rN；APK 的 _alphaN/_betaN/_rcN 回读为 SemVer 预发布。
+# install.sh 的 ver_base 必须与这里同口径（tests/test_package.py 对照两处）。
+norm_ver() {
+    printf '%s' "${1:-}" | sed -e 's/^v//' -e 's/-r[0-9][0-9]*$//' \
+        -e 's/_alpha\([0-9][0-9]*\)$/-alpha.\1/' \
+        -e 's/_beta\([0-9][0-9]*\)$/-beta.\1/' \
+        -e 's/_rc\([0-9][0-9]*\)$/-rc.\1/'
+}
+
+# 本机装的是哪一版（LuCI 三个页面右上角那个版本标记问的就是它）。
+# ⚠️ 现问包管理器，别写死 —— apk / opkg 两种机器，而且升级后要跟着变。
+installed_pkg_ver() {
+    local v
+    if command -v apk >/dev/null 2>&1; then
+        v=$(apk list -I mtun-xd 2>/dev/null | sed -n 's/^mtun-xd-\([^ ]*\) .*/\1/p' | head -1)
+    else
+        v=$(opkg info mtun-xd 2>/dev/null | sed -n 's/^Version: *//p' | head -1)
+    fi
+    norm_ver "$v"
+}
+
+# 包在数据库里还挂着吗（文件在 ≠ 包装着：固件升级会把登记刷掉）
+pkg_registered() {
+    if command -v apk >/dev/null 2>&1 && apk info -e mtun-xd >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v opkg >/dev/null 2>&1 \
+       && opkg list-installed 2>/dev/null | grep -q '^mtun-xd '; then
+        return 0
+    fi
+    return 1
+}
+
+# 运行组件是否由独立可选包提供（mihomo / metacubexd / mtun-xd-generator）。
+# 这些包安装到后端已经在用的路径；一旦发现由包管理器管理，就不要再联网覆盖，
+# 否则会和包数据库登记的文件冲突。
+pkg_installed() {
+    local name="$1"
+    if command -v apk >/dev/null 2>&1 && apk info -e "$name" >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v opkg >/dev/null 2>&1 \
+       && opkg list-installed 2>/dev/null | grep -q "^$name "; then
+        return 0
+    fi
+    return 1
+}
+
+# ── 开机自检（只做本地检查；不联网、不自动安装；按 expose 配置恢复 80 挂载）──
+# 首次开机不下载任何运行组件。运行组件缺失时只提示用户显式 opt-in。
+# 只有组件已就绪且内核未运行时才启动服务；80 端口在未主动关闭时自动挂载。
+selfcheck() {
+    local i=0
+
+    # 开机自检也会动 /etc/mihomo —— 跟用户的安装 / 升级**共用一把锁**。
+    # 锁在别人手上就安静退出（下次开机再说）：别去抢，也别报错。
+    if [ "${MTUN_XD_LOCKED:-0}" != 1 ]; then
+        lock_acquire || return 0
+        export MTUN_XD_LOCKED=1
+    fi
+
+    if ! pkg_registered; then
+        say "⚠️ 开机自检：包登记信息丢失（固件升级常见）—— 请重新安装"
+        return 0
+    fi
+
+    if [ ! -x "$BIN" ] || [ ! -s "$CFG" ] || [ ! -f "$UI/index.html" ] || [ ! -x "$CGI" ]; then
+        say "→ 开机自检：运行组件未安装（安装 / 首次开机不会自动下载）"
+        say "   需要时请执行 mtun-xd setup，或在 LuCI 维护中心点击「安装 / 修复运行组件」"
+        return 0
+    fi
+
+    # 内核可能刚起来还没应答，给它几秒
+    while [ "$i" -lt 3 ]; do
+        if core_alive; then
+            expose_ensure >/dev/null 2>&1 || true
+            return 0
+        fi
+        i=$((i + 1))
+        [ "$i" -lt 3 ] && sleep 2
+    done
+    say "→ 开机自检：内核未运行，启动一次"
+    /etc/init.d/mihomo restart >/dev/null 2>&1 || /etc/init.d/mihomo start >/dev/null 2>&1
+    # ⚠️ 开机 5 分钟内启动会先等 40 秒（init 脚本里的开机延迟），这里得跟着等
+    i=0
+    while [ "$i" -lt 60 ]; do
+        core_alive && break
+        i=$((i + 1))
+        sleep 1
+    done
+    core_alive && expose_ensure >/dev/null 2>&1 || true
+    return 0
+}
+
+# ── uhttpd 反代：把内核的口子挂到 uhttpd 那个端口上（on|off|status|ensure）─────
+# ⚠️ 目标地址不能只信 config.yaml：「载入配置文件」是新配置落盘 + 热载，而内核热载不重新
+#    绑定监听 ⇒ 文件和内核就此错开，照着文件挂的前缀全打 502。所以挂之前先问一遍谁能答
+#    （expose_pick），答不上就挨个试配置里的地址、127.0.0.1、本机各内网地址。
+# ⚠️ 0.0.0.0 / * / :: 是"全听"不是真地址，换成回环。
+expose_host() {
+    local a
+    a=$(cfg_get external-controller)
+    [ -n "$a" ] || a=127.0.0.1:9090
+    a=${a%:*}
+    case "$a" in 0.0.0.0|''|'*'|'[::]'|'::'|':') a=127.0.0.1 ;; esac
+    printf '%s' "$a"
+}
+expose_port() {
+    local a
+    a=$(cfg_get external-controller)
+    [ -n "$a" ] || a=127.0.0.1:9090
+    printf '%s' "${a##*:}"
+}
+expose_addr() { printf '%s:%s' "$(expose_host)" "$(expose_port)"; }
+EXPOSE_N=$(printf '%s\n' $EXPOSE_PFX | wc -l | tr -d ' ')
+
+# 本机所有全局 IPv4（内网口那些）
+expose_lan_ips() {
+    ip -4 addr show scope global 2>/dev/null | sed -n 's/.*inet \([0-9][0-9.]*\)\/.*/\1/p'
+}
+
+# 内核在那个地址上**真的**应答吗：状态码 200/401 且主体是 JSON（mihomo 的 /version
+# 和那句 Unauthorized 都是 JSON）。⚠️ 不能只看"端口上有东西"—— 那上面可能蹲着别的服务。
+expose_probe() {
+    # 「端口有人应答」不能证明是我们的内核 —— 先过进程判活
+    core_alive || return 1
+    local out code
+    [ -n "$1" ] || return 1
+    out=$(curl -s -m 2 -o - -w '\n@@%{http_code}' \
+              -H "Authorization: Bearer $(cfg_get secret)" "http://$1/version" 2>/dev/null)
+    code=${out##*@@}
+    # ⚠️ 401 只凭状态码就算：反代 / 别的东西可能回一个空的 401，正文不是 JSON，
+    #    但那仍然表示「内核在监听」（要求正文以 { 开头会将存活的内核判定为失败）。
+    case "$code" in
+        401) return 0 ;;
+        200) ;;
+        *) return 1 ;;
+    esac
+    case "$out" in '{'*) return 0 ;; esac
+    return 1
+}
+
+# 「实际连得上内核的那个地址」—— 结果记一份缓存，别每次都全套试一遍
+# （升级那个循环会问它十几遍）。
+EXPOSE_ADDR_CACHE=/etc/mtun-xd.expose-addr
+expose_pick() {
+    local c p ip
+    c=$(cat "$EXPOSE_ADDR_CACHE" 2>/dev/null | tr -d '\r\n')
+    if [ -n "$c" ] && expose_probe "$c"; then printf '%s' "$c"; return 0; fi
+    for p in "$(expose_port)" 9090; do
+        for c in "$(expose_host):$p" "127.0.0.1:$p"; do
+            if expose_probe "$c"; then
+                printf '%s' "$c" > "$EXPOSE_ADDR_CACHE"
+                printf '%s' "$c"; return 0
+            fi
+        done
+        for ip in $(expose_lan_ips); do
+            c="$ip:$p"
+            if expose_probe "$c"; then
+                printf '%s' "$c" > "$EXPOSE_ADDR_CACHE"
+                printf '%s' "$c"; return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# 无 uhttpd 原始流代理时，可由 HAProxy 在 80 做路径分流。
+# marker 里只存内核地址；同时要求 HAProxy 真在跑、目标真能答。
+haproxy_ready() {
+    local tgt p
+    [ -f "$HAPROXY_STATE" ] || return 1
+    command -v haproxy >/dev/null 2>&1 || return 1
+    [ -f "$HAPROXY_PID" ] || return 1
+    p=$(cat "$HAPROXY_PID" 2>/dev/null)
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+    tgt=$(cat "$HAPROXY_STATE" 2>/dev/null | tr -d '\r\n')
+    [ -n "$tgt" ] && expose_probe "$tgt"
+}
+
+# nginx 那套（Kwrt / QWRT）：state + locations 都在、nginx 在跑、挂的内核地址真能答。
+# ⚠️ 少了这条判据的话，nginx 明明挂好了 `expose status` 还回 off，`expose ensure` 每次
+#    都当成"没挂"再跑一遍适配脚本、多 reload 一次 nginx。
+nginx_ready() {
+    local tgt
+    [ -f "$NGINX_STATE" ] || return 1
+    [ -f "$NGINX_LOC" ] || return 1
+    pidof nginx >/dev/null 2>&1 || return 1
+    tgt=$(cat "$NGINX_ADDR" 2>/dev/null | tr -d ' \r\n')
+    [ -n "$tgt" ] || return 1
+    expose_probe "$tgt"
+}
+
+# uhttpd 原生那 16 条（全在、且指向同一个地址才算挂齐）
+uhttpd_cur() {
+    local e name tgt first='' n=0 seen=''
+    for e in $(uci -q show uhttpd.main.proxy_prefix 2>/dev/null | tr ' ' '\n'); do
+        e=${e#*proxy_prefix=}
+        e=${e#\'}
+        e=${e%\'}
+        name=${e%%=*}
+        name=${name#/}
+        case " $EXPOSE_PFX " in *" $name "*) ;; *) continue ;; esac
+        # 同一条挂两遍不能算两个：否则重复的 /ui + 缺一个 /upgrade 也会被当成"挂齐了"
+        case " $seen " in *" $name "*) continue ;; esac
+        seen="$seen $name"
+        tgt=${e#*=}
+        tgt=${tgt#http://}
+        [ -n "$first" ] || first=$tgt
+        [ "$first" = "$tgt" ] || return 0          # 指向不一致 → 当没挂
+        n=$((n + 1))
+    done
+    [ "$n" = "$EXPOSE_N" ] || return 0
+    printf '%s' "$first"
+}
+
+# 现在**挂着**的那套指向哪儿（HAProxy marker 有效 / nginx 那套完整 / uhttpd 16 条齐全）
+expose_cur() {
+    if haproxy_ready; then
+        cat "$HAPROXY_STATE" 2>/dev/null | tr -d '\r\n'
+        return 0
+    fi
+    if nginx_ready; then
+        cat "$NGINX_ADDR" 2>/dev/null | tr -d ' \r\n'
+        return 0
+    fi
+    uhttpd_cur
+}
+
+# 给 LuCI 那页看的：on / off
+# ⚠️ 不能只看"配置里挂着"（expose_cur）—— 内核在答、但 80 上 uhttpd 其实没起来时，
+#    那也叫挂着。用户要的是"现在能不能从 80 打开面板"。
+expose_status() {
+    if [ -n "$(expose_cur)" ] && expose_live; then echo on; else echo off; fi
+}
+
+# 80 口上真的能打开面板吗（/ui/ 2xx/3xx）。uhttpd 的监听端口被改过时也认。
+expose_live() {
+    local host='127.0.0.1' p code ports='80' v
+    # HAProxy 路径由 helper 自己按 bind 地址探测；这里不能再写死 127.0.0.1。
+    if [ -f "$HAPROXY_STATE" ]; then
+        if [ ! -x "$HAPROXY_HELPER" ]; then
+            printf '⚠️ 找不到可执行的 HAProxy 适配脚本：%s\n' "$HAPROXY_HELPER" >&2
+            return 1
+        fi
+        sh "$HAPROXY_HELPER" status >/dev/null 2>&1
+        return $?
+    fi
+    v=$(uci -q show uhttpd.main.listen_http 2>/dev/null \
+          | sed -n "s/.*='\([^']*\)'.*/\1/p" | head -1)
+    case "$v" in
+        \[*\]:*) host=${v%:*}; [ "$host" = '[::]' ] && host='[::1]' ;;
+        *:*) host=${v%:*}; [ "$host" = 0.0.0.0 ] && host=127.0.0.1 ;;
+    esac
+    p=${v##*:}
+    [ "$p" = "$v" ] && p=80
+    [ -n "$p" ] && [ "$p" != 80 ] && ports="$ports $p"
+    for p in $ports; do
+        code=$(curl -sL -o /dev/null -w '%{http_code}' -m 4 "http://$host:$p/ui/" 2>/dev/null)
+        case "$code" in 2??|3??) return 0 ;; esac
+    done
+    return 1
+}
+
+# 给 LuCI 那页兜底用的「自己好」：只打印最终状态（on/off）。
+#   · 没挂 → 挂上
+#   · 挂着、但该地址已不可达（载入配置文件使文件与内核不一致）→ 重新挑选可应答者挂载
+# ⚠️ 人主动关过的（expose off 留了标记）不动。
+expose_ensure() {
+    # 配置里 expose=0 就是「不要 80」：开机自检也不能偷偷挂回去
+    [ "$(uci -q get mtun-xd.main.expose 2>/dev/null)" = "0" ] && return 0
+    [ -f "$EXPOSE_OFF_MARK" ] && { echo off; return 0; }
+    expose_on >/dev/null 2>&1
+    local cur
+    cur=$(expose_cur)
+    # 跟 expose_status 一个口径：**配置挂着**且**80 上真能打开**才算 on
+    if [ -n "$cur" ] && expose_probe "$cur" && expose_live; then echo on; else echo off; fi
+}
+
+# 80 上是不是已经有我们的挂载（uhttpd / HAProxy / nginx 三套任一）。
+# doctor 不能只看 uhttpd：另两套的机器会误报「未挂载」。
+expose_mounted() {
+    local p
+    [ -n "$(uhttpd_cur 2>/dev/null)" ] && return 0
+    if [ -f "$HAPROXY_STATE" ] && [ -f "$HAPROXY_PID" ]; then
+        p=$(cat "$HAPROXY_PID" 2>/dev/null)
+        [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+    fi
+    [ -f "$NGINX_STATE" ] && [ -f "$NGINX_LOC" ] && return 0
+    return 1
+}
+
+expose_on() {
+    EXPOSE_ERR=''
+    EXPOSE_SOFT=0
+    # 80 口归谁管，决定走哪条路：
+    #   ① uhttpd + 原始流代理补丁（iStoreOS）→ 挂 proxy_prefix（下面那段）
+    #   ② nginx 占着 80（Kwrt / QWRT）→ 调随包的 nginx 适配脚本
+    #   ③ uhttpd 没有原始流代理 → HAProxy 路径分流；两个都不沾 → 明说跳过，面板直连 :端口
+    local native=0 a port code i=0 cur
+    if command -v uhttpd >/dev/null 2>&1 \
+       && uhttpd -h 2>&1 | grep -q 'Proxy raw stream'; then
+        native=1
+    fi
+    # 固件升级后可能重新带回原始流代理（例如 iStoreOS 24.10.7 → 24.10.8）。
+    # 原生能力优先：有 helper 就先恢复 uhttpd，再继续走下面的原生 proxy_prefix。
+    if [ -f "$HAPROXY_STATE" ] && [ "$native" = 1 ] \
+       && [ -x "$HAPROXY_HELPER" ] \
+       && sh "$HAPROXY_HELPER" off >/dev/null 2>&1; then
+        say "→ 80 端口：固件已恢复原生能力，从 HAProxy 迁回 uhttpd"
+    elif haproxy_ready; then
+        say "✔ 80 端口：已挂好（HAProxy）"
+        return 0
+    elif nginx_ready; then
+        # 已经由 nginx 那套挂着、而且真的通 → 不要重写配置 + reload
+        # （开机自检每次都会调 ensure，多 reload 一次没有意义）。
+        say "✔ 80 端口：已挂好（nginx $(cat "$NGINX_ADDR" 2>/dev/null | tr -d ' \r\n')）"
+        return 0
+    fi
+    if [ "$native" = 0 ]; then
+        if [ -x "$NGINX_HELPER" ] && pidof nginx >/dev/null 2>&1 \
+           && netstat -lnt 2>/dev/null | grep -q ':80 '; then
+            say "→ 80 端口：nginx 前端，走随包的适配脚本"
+            if sh "$NGINX_HELPER" install; then
+                say "✔ 80 端口：已挂好（nginx）"
+                return 0
+            fi
+            EXPOSE_ERR='nginx 适配失败'
+            say "✘ 80 端口：nginx 适配失败（详见上方输出；如需还原，请执行 mtun-xd expose off）"
+            return 1
+        fi
+        if command -v uhttpd >/dev/null 2>&1; then
+            if [ -x "$HAPROXY_HELPER" ]; then
+                # ⚠️ 后端地址要跟内核实际应答的那个一致：HAProxy 那份配置写死 127.0.0.1:9090 的话，
+                #    配置里换过端口 / 只绑内网地址的机器就会全 502。
+                a=$(expose_pick 2>/dev/null) || a=$(expose_addr)
+                say "→ 80 端口：uhttpd 无原始流代理，使用 HAProxy 路径分流（$a）"
+                if _hout=$(sh "$HAPROXY_HELPER" install "$a" 2>&1); then
+                    if [ "$STEP_MODE" = 1 ] && [ "$STEP_QUIET" = 1 ]; then
+                        # helper 的输出是机器可读状态；步骤 6 会统一打印 on 行，
+                        # 这里只留日志，避免重装时已挂载分支与安装分支输出不一致。
+                        printf '%s\n' "$_hout" >>"$STEP_LOG" 2>/dev/null
+                    else
+                        printf '%s\n' "$_hout"
+                    fi
+                    say "✔ 80 端口：已挂好（HAProxy $a）"
+                    return 0
+                fi
+                # 失败时保留 helper 原始诊断，便于定位
+                [ -n "$_hout" ] && printf '%s\n' "$_hout"
+                EXPOSE_ERR='HAProxy 分流失败'
+                say "✘ 80 端口：HAProxy 分流失败（详见上方输出；面板需自行暴露到局域网）"
+            else
+                EXPOSE_ERR='uhttpd 不带原始流代理'
+                say "⚠️ 80 端口：uhttpd 不带原始流代理 —— 跳过（面板需自行暴露到局域网）"
+            fi
+        else
+            EXPOSE_ERR='没有 uhttpd / nginx'
+            say "⚠️ 80 端口：没有 uhttpd、也没有 nginx —— 跳过（面板需自行暴露到局域网）"
+        fi
+        return 1
+    fi
+    # 这条路只看 uhttpd 自己的 16 条（HAProxy / nginx 那两套上面已经判过了）
+    cur=$(uhttpd_cur)
+    # 挂着、那个地址能答、80 口上也真能打开面板 → 一个字都不动（不多重启 uhttpd）
+    if [ -n "$cur" ] && expose_probe "$cur" && expose_live; then
+        say "✔ 80 端口：已挂好（$cur）"
+        return 0
+    fi
+    a=$(expose_pick) || a=''
+    if [ -z "$a" ]; then
+        # 内核哪儿都不应答（没起来 / 正在重启）—— 别乱动已经挂好的那套，
+        # 它多半只是内核没跑，起来之后那条路自己就通了。
+        if [ -n "$cur" ]; then
+            # 先等最多 10 秒（内核重启中）；仍不应答也不算挂载失败：
+            # 路由客观挂着，失败文案会让人以为要重装。
+            i=0
+            while [ "$i" -lt 10 ]; do
+                i=$((i + 1))
+                expose_probe "$cur" && { say "✔ 80 端口：已挂好（$cur，内核已恢复应答）"; return 0; }
+                sleep 1
+            done
+            if core_alive; then
+                say "✔ 80 端口：已挂好（$cur，内核重启中）"
+            else
+                EXPOSE_SOFT=1
+                say "⚠️ 80 端口：已挂载，但内核未运行（启动后生效）"
+            fi
+            return 0
+        fi
+        a=$(expose_addr)
+    fi
+    # ⚠️ **先摘陈条** —— 地址变过的话，留着上一轮那条 uhttpd 会先匹配上它 ⇒ 502。
+    #    摘完不重启（strip 自己只 commit），下面 add 完统一重启一次。
+    expose_strip
+    say "→ 80 端口：挂上内核的口子"
+    for p in $EXPOSE_PFX; do
+        uci add_list uhttpd.main.proxy_prefix="/$p=http://$a" 2>/dev/null \
+            || { EXPOSE_ERR='uci 写入失败'; say "✘ 80 端口：uci 写入失败"; return 1; }
+    done
+    uci commit uhttpd 2>/dev/null || { EXPOSE_ERR='uci commit 失败'; say "✘ 80 端口：uci commit 失败"; return 1; }
+    # 记下**这一次**写进去的原文：以后只摘这些（别人的同名条目一条不碰）
+    : > "$EXPOSE_STATE" 2>/dev/null
+    for p in $EXPOSE_PFX; do
+        printf '%s\n' "/$p=http://$a" >> "$EXPOSE_STATE" 2>/dev/null
+    done
+    /etc/init.d/uhttpd restart >/dev/null 2>&1 \
+        || { EXPOSE_ERR='uhttpd 重启失败'; say "✘ 80 端口：uhttpd 重启失败（看 logread）"; return 1; }
+    port=$(uci -q show uhttpd.main.listen_http 2>/dev/null \
+            | sed -n "s/.*='\([^']*\)'.*/\1/p" | grep -v '^\[' | head -1 | sed 's/.*://')
+    [ -n "$port" ] || port=80
+    # ⚠️ 别只探一次：restart 是异步的，新进程接管前那一下打的还是旧配置
+    #    （连续 off→on 时会探到 404，误报「挂上了但没通」）。最多等 10 秒。
+    code=''
+    while [ "$i" -lt 10 ]; do
+        i=$((i + 1))
+        code=$(curl -sL -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$port/ui/" 2>/dev/null)
+        case "$code" in 2??|3??) break ;; esac
+        sleep 1
+    done
+    case "$code" in
+        2??|3??)
+            say "✔ 80 端口：已挂好（$a）"
+            return 0 ;;
+    esac
+    EXPOSE_ERR="/ui/ → ${code:-无响应}"
+    say "✘ 80 端口：已挂载但访问不通（/ui/ → ${code:-无响应}）"
+    # 失败别把 /ui/ 留在 502：摘掉本次写入的 prefix，并把 uhttpd 拉回原状。
+    # 旧条目在 expose_on 开头已 strip，这里只收拾本次留下的状态。
+    if expose_strip >/dev/null 2>&1 && uhttpd_restart >/dev/null 2>&1; then
+        say "   已回退本次 80 端口挂载，避免残留 /ui/ 502"
+    else
+        say "   ⚠️ 80 端口回退失败，请执行 mtun-xd expose off"
+    fi
+    return 1
+}
+
+# uhttpd 重启单独一层：真机上是 /etc/init.d/uhttpd restart，测试里整个替换掉，
+# 这样「配置改了、服务没起来」能作为一个可测的状态被如实报出来，而不是吞掉。
+uhttpd_restart() {
+    /etc/init.d/uhttpd restart >/dev/null 2>&1
+}
+
+# 摘掉 80 端口的挂载。
+# 返回 0 = 已还原；1 = 一步都没动、配置原样（调用方可以放心回滚）；
+#      2 = HAProxy 已停、但退出没走完（helper 返回 2）—— uhttpd 的 listen 已被
+#          helper 改写，调用方绝不能把「listen 80 + 反向代理」的旧配置写回去；
+#      3 = 条目已摘，但 uhttpd 没重启成功 —— 此时不回滚：把条目写回去只会让
+#          「HAProxy 已停、nginx 已改」的环境更乱，由调用方如实报「未生效」。
+expose_off() {
+    local changed=0
+    # ⚠️ 顺序是硬约束：nginx → strip → HAProxy → restart。
+    #    HAProxy 的 off 是不可逆的一步（停自有实例、restore uhttpd、删 state/CFG/
+    #    INIT/BAK、disable 自启），成功之后回不到「HAProxy 占 80」的形态。所以它必须
+    #    排在最后一个可能产生不可逆副作用的阶段：前面 nginx / strip 任何一步失败时
+    #    它还没动过，调用方按备份回滚就能拿回一致且可用的状态。
+    # nginx 那套（Kwrt / QWRT）先摘：它会删掉 nginx 的 locations、把 uhttpd.main 的
+    # enabled 还原回去，并留一个 expose-off 标记（跟我们这里的语义一致）。
+    # ⚠️ 它改的是 uhttpd.main.enabled，所以也要算「动过配置」，下面必须重启 uhttpd。
+    if [ -x "$NGINX_HELPER" ] && [ -f "$NGINX_STATE" ]; then
+        if ! sh "$NGINX_HELPER" off >/dev/null 2>&1; then
+            say "✘ 80 端口：nginx 配置未还原（/etc/nginx/conf.d/mtun-xd.locations）—— 重试即可"
+            return 1
+        fi
+        changed=1
+    fi
+    # ⚠️ 只摘我们挂的那 16 条，不整份还原备份 —— 备份是第一次挂上去那一刻的快照，
+    #    整份 cp 回去会把那之后用户自己对 uhttpd 的改动（别的 proxy_prefix、别的 listen
+    #    端口…）一起抹掉。strip 只碰我们的条目。
+    # ⚠️ strip 的三个返回要分开：1 是「本来就没有我们的条」（正常），2 是 uci 读不了 /
+    #    commit 失败（异常）。以前用 `&&` 判断，两种都当成「没东西可摘」，异常被吞掉。
+    expose_strip
+    _osr=$?
+    case "$_osr" in
+        0) changed=1 ;;
+        1) : ;;
+        *)
+            say "✘ 80 端口：uhttpd 配置摘除失败（uci 不可用或写入失败）"
+            return 1
+            ;;
+    esac
+    # ⚠️ 不删 $EXPOSE_STATE：它记的是"我们写过哪几条"。删了它，下一次 `expose on` 的
+    #    strip 就只能退回按名字判 —— 用户自己挂的 /ui、/dns 会被一起当我们的删掉。
+    #    条目已经摘干净了，留着这份记录没有副作用。
+    # ⚠️ HAProxy 放最后。绝不能在这里 stop/disable 系统的 haproxy：那可能是外部实例。
+    if [ -f "$HAPROXY_STATE" ]; then
+        # helper 的返回码是有语义的，不能一律当「还在」：
+        #   0 = 已完整退出；1 = 没停掉、什么都没动；2 = 停了但没走完。
+        _hrc=1
+        if [ -x "$HAPROXY_HELPER" ]; then
+            sh "$HAPROXY_HELPER" off >/dev/null 2>&1
+            _hrc=$?
+        fi
+        case "$_hrc" in
+        0) changed=1 ;;
+        2)
+            # 实例已经停了，uhttpd 的 listen 也被它改写（退回 80），但服务没起来。
+            # 这时候把「listen 80 + 反向代理」的旧配置写回去，80 就彻底没人听了。
+            say "✘ 80 端口：HAProxy 已停止、退出未走完 —— uhttpd 配置可能已被改动，不再回滚"
+            return 2 ;;
+        *)
+            say "✘ 80 端口：HAProxy 未退出 —— 重试即可"
+            return 1 ;;
+        esac
+    fi
+    rm -f "$EXPOSE_ADDR_CACHE" "$EXPOSE_BAK"
+    : > "$EXPOSE_OFF_MARK"            # 记下"是人主动关的" ⇒ setup / install.sh 不再自动开回来
+    if [ "$changed" = 1 ]; then
+        if ! uhttpd_restart; then
+            say "✘ 80 端口：条目已摘，但 uhttpd 未重启成功（看 logread）"
+            return 3
+        fi
+    fi
+    say "✔ 80 端口：已还原"
+    return 0
+}
+
+# 把**我们这一项**在 UCI 暂存区的改动撤掉。
+# ⚠️ 只 revert 到 option 级：`uci revert uhttpd` 会连带清掉别人（或用户）
+#    尚未提交的修改，那比残留更糟。
+# ⚠️ 必须调：uci 的 delete/add_list 先进 /tmp/.uci 暂存，commit 才落盘。
+#    中途失败若不 revert，残留变更会被后续**任何一次** `uci commit uhttpd`
+#    顺带提交 —— 外层把 /etc/config/uhttpd cp 回来也拦不住。
+uci_abort_pfx() {
+    uci -q revert uhttpd.main.proxy_prefix >/dev/null 2>&1 || true
+}
+
+# 把我们挂的那些条从 uhttpd 配置里摘掉（别人的一条不碰）。
+# ⚠️ 不整份还原备份 —— 备份是装机那一刻的快照，整份还原会把那之后
+#    用户自己对 uhttpd 的改动一起抹了。
+# 返回 0 = 确实摘掉了东西（已 commit，没重启，调用方自己决定要不要重启）；
+#      1 = 本来就没有我们的条（正常）；2 = uci 不可用或 commit 失败（异常）。
+expose_strip() {
+    local e name keep='' dropped=0 ours=''
+    command -v uci >/dev/null 2>&1 || return 2
+    # ⚠️ uci show 返回非 0 有两种原因：选项本来就不存在（正常，说明没有我们的条），
+    #    以及配置读不出来（异常）。先确认 section 本身可读，再判选项 —— 否则
+    #    「配置损坏」会被当成「没有我们的条」静默放行。
+    uci -q get uhttpd.main >/dev/null 2>&1 || return 2
+    if ! uci -q show uhttpd.main.proxy_prefix >/dev/null 2>&1; then
+        return 1
+    fi
+    # 我们写过的原文（一行一条）；老机器上没有这份 → ours 为空，退回按名字判
+    [ -f "$EXPOSE_STATE" ] && ours=" $(tr '\n' ' ' < "$EXPOSE_STATE" 2>/dev/null) "
+    for e in $(uci -q show uhttpd.main.proxy_prefix 2>/dev/null | tr ' ' '\n'); do
+        # ⚠️ `uci show` 的多值形态：只有第一条带 `uhttpd.main.proxy_prefix=` 前缀，
+        #    后面几条是裸的 `'值'`。所以三刀都要：去前缀、去开头引号、去结尾引号
+        #    （只写 `#*=\'` 的话，第二条起 name 会变成 `'/ui`，永远匹配不上）。
+        e=${e#*proxy_prefix=}
+        e=${e#\'}
+        e=${e%\'}
+        name=${e%%=*}                      # '/ui=http://…' → '/ui'
+        name=${name#/}
+        if [ -n "$ours" ]; then
+            case "$ours" in
+                *" $e "*) dropped=1 ;;     # 一字不差是我们写的 → 丢
+                *) [ -n "$e" ] && keep="$keep $e" ;;   # 别的（包括同名的用户条目）→ 留
+            esac
+        else
+            # 老机器（没有 state 文件）：只能按名字判（没有别的依据）
+            case " $EXPOSE_PFX " in
+                *" $name "*) dropped=1 ;;
+                *) if [ -n "$e" ]; then keep="$keep $e"; fi ;;
+            esac
+        fi
+    done
+    if [ "$dropped" = 1 ]; then
+        uci -q delete uhttpd.main.proxy_prefix || { uci_abort_pfx; return 2; }
+        for e in $keep; do
+            # ⚠️ 逐条判：失败就停，并且把这一项在暂存区的改动一起撤掉。
+            #    只把文件 cp 回去是不够的 —— 暂存区残留会在下一次
+            #    `uci commit uhttpd` 时被重新提交。
+            uci -q add_list uhttpd.main.proxy_prefix="$e" 2>/dev/null || {
+                uci_abort_pfx
+                return 2
+            }
+        done
+        uci commit uhttpd 2>/dev/null || { uci_abort_pfx; return 2; }
+        return 0                          # 0 = 摘掉了东西（已 commit）
+    fi
+    return 1                              # 1 = 本来就没我们的条
+}
+
+# 卸载时用：摘掉 + 重启 + 清标记。
+# ⚠️ `$EXPOSE_BAK` 是老版本（整份还原那套）留下的快照，现在只会被删；
+#    留着它会让人以为还有"整份还原"这条路。
+# ⚠️ 这一步会改 uhttpd 配置，是整轮卸载里唯一可能失败的步骤，所以先把 uhttpd 配置
+#    备份到 /tmp：HAProxy / nginx 的 helper 做到一半失败时写回去，不留「配置已改、
+#    服务没起来」的半截状态。备份都做不出来就不动手 —— 宁可中止卸载，也不冒这个险。
+# ⚠️ 但 HAProxy 那一半是**不可逆**的：它的 off 成功 = 停进程、删 state/CFG/INIT/BAK、
+#    disable 自启，并且 helper 自己已经把 uhttpd 恢复成 install 前的 80 监听。
+#    此后再失败，若还拿 _upbak（卸载前、等 HAProxy 转发的那份配置）写回去，就会
+#    得到一个「等一个已经不存在的前端」的配置 —— 80 端口当场没人监听。
+#    所以：进函数先记 HAProxy 在不在；回滚时它已经不在了，就只回滚可回滚的那半。
+expose_purge() {
+    # 回滚失败时留给管理员手工恢复的备份路径（多个用空格分隔）
+    EXPOSE_ROLLBACK_BAK=''
+    _upcfg=${UHTTPD_CFG:-/etc/config/uhttpd}
+    _upbak=''
+    if [ -f "$_upcfg" ]; then
+        _upbak=$(mktemp /tmp/mtun-uhttpd.XXXXXX 2>/dev/null) || {
+            say "✘ 80 端口：建不出配置备份，未做任何改动"
+            return 1
+        }
+        if ! cp -p "$_upcfg" "$_upbak" 2>/dev/null; then
+            rm -f "$_upbak"
+            say "✘ 80 端口：配置备份失败，未做任何改动"
+            return 1
+        fi
+    fi
+    # nginx 的 locations 也会被 helper 删改：同样先备份，备份不出来就不动手
+    _ngbak=''
+    if [ -f "$NGINX_LOC" ]; then
+        _ngbak=$(mktemp /tmp/mtun-ngloc.XXXXXX 2>/dev/null) || {
+            rm -f "$_upbak"
+            say "✘ 80 端口：建不出 nginx 备份，未做任何改动"
+            return 1
+        }
+        if ! cp -p "$NGINX_LOC" "$_ngbak" 2>/dev/null; then
+            rm -f "$_upbak" "$_ngbak"
+            say "✘ 80 端口：nginx 备份失败，未做任何改动"
+            return 1
+        fi
+    fi
+
+    expose_off
+    _orc=$?
+    if [ "$_orc" = 3 ]; then
+        # 条目已摘、服务没起来：回滚会把条目写回去，反而更乱。如实上报，卸载继续。
+        rm -f "$_upbak" "$_ngbak"
+        return 5
+    fi
+    if [ "$_orc" = 2 ]; then
+        # HAProxy 已经停了、只是没走完退出流程：uhttpd 的 listen 已被 helper 改写。
+        # 写回旧备份会让 80 没人听，所以不回滚 —— 备份留着让人看现场。
+        EXPOSE_ROLLBACK_BAK=''
+        [ -n "$_upbak" ] && EXPOSE_ROLLBACK_BAK="$_upbak"
+        [ -n "$_ngbak" ] && EXPOSE_ROLLBACK_BAK="${EXPOSE_ROLLBACK_BAK:+$EXPOSE_ROLLBACK_BAK }$_ngbak"
+        say "✘ 80 端口：HAProxy 退出中断 —— uhttpd 配置可能已部分改动，未做回滚"
+        say "  备份保留在 ${EXPOSE_ROLLBACK_BAK:-（无备份）}"
+        return 6
+    fi
+    if [ "$_orc" != 0 ]; then
+        # 一个备份都没有 ⇒ 没有配置文件被我们改过，谈不上回滚，直接中止即可
+        if [ -z "$_upbak" ] && [ -z "$_ngbak" ]; then
+            say "✔ 80 端口：无需回滚（没有可恢复的配置）"
+            return 1
+        fi
+        # ⚠️ 一律 cp -p：备份是 mktemp 出来的 600，普通 cp 到已存在的目标
+        #    不会改权限，回滚后原配置就从 644 变成 600 了。
+        # ⚠️ 这里不再判断 HAProxy 是否「已经退出」，一律写回。理由：
+        #    · helper off 成功 ⇒ uhttpd 已被它恢复成 install 前的样子；此时若
+        #      restart 再失败，expose_off 返回的是 3，上面那个分支直接 return 5，
+        #      根本走不到这儿回滚（写回旧备份反而会把 80 弄成没人监听）。
+        #    · 能走到这儿的场合，off 一定没成功 ⇒ HAProxy 还在，写回旧备份是对的。
+        #    · helper 缺失、status 查询失败这些「查不到」的情况：helper 的 status
+        #      只有 0/1 两态，1 既可能是「没在跑」也可能是「查不出来」，分不开。
+        #      分不开就不猜 —— 按「还在」处理。
+        _rb=0
+        if [ -n "$_upbak" ]; then
+            cp -p "$_upbak" "$_upcfg" 2>/dev/null || _rb=1
+        fi
+        if [ -n "$_ngbak" ]; then
+            if cp -p "$_ngbak" "$NGINX_LOC" 2>/dev/null; then
+                /etc/init.d/nginx reload >/dev/null 2>&1 || true
+            else
+                _rb=1
+            fi
+        fi
+        if [ "$_rb" = 1 ]; then
+            _keep=''
+            [ -n "$_upbak" ] && _keep="$_upbak"
+            [ -n "$_ngbak" ] && _keep="${_keep:+$_keep }$_ngbak"
+            EXPOSE_ROLLBACK_BAK=$_keep
+            say "✘ 80 端口：配置未能回滚 —— 备份保留在 ${_keep:-（无备份）}"
+            return 4
+        fi
+        if ! uhttpd_restart; then
+            _keep=''
+            [ -n "$_upbak" ] && _keep="$_upbak"
+            [ -n "$_ngbak" ] && _keep="${_keep:+$_keep }$_ngbak"
+            EXPOSE_ROLLBACK_BAK=$_keep
+            say "✘ 80 端口：配置已写回，但 uhttpd 未重启成功 —— 备份保留在 ${_keep:-（无备份）}"
+            return 4
+        fi
+        rm -f "$_upbak" "$_ngbak"
+        say "✔ 80 端口：已回滚到卸载前的配置"
+        return 1
+    fi
+
+    # 成功：条目已摘、uhttpd 已重启（都在 expose_off 里做完了）
+    rm -f "$_upbak" "$_ngbak"
+    rm -f "$EXPOSE_BAK" "$EXPOSE_OFF_MARK" "$EXPOSE_ADDR_CACHE" "$EXPOSE_STATE" \
+          "$HAPROXY_STATE" "$HAPROXY_UHTTPD_BAK" "$HAPROXY_CFG" "$HAPROXY_PID" \
+          "$HAPROXY_INIT" /etc/rc.d/S99mtun-xd-haproxy
+    return 0
+}
+
+# ── TUN：没有 /dev/net/tun 的固件 ─────────────────────────────────────────
+# 自编译 / 精简版 OpenWrt 常常未编译 tun、也未安装 kmod-tun ⇒ /dev/net/tun 不存在，而配置
+# 中 tun.enable: true 时内核将无法启动（表现为「核心：未运行」）。这里只做本地动作：
+# modprobe tun、查 /proc/misc、补设备节点并设置权限；绝不调用 apk/opkg，也不自动联网安装。
+# 缺少驱动/模块时明确提示用户用软件包管理器安装 kmod-tun。
+ensure_tun() {
+    local created='' have_drv=0
+
+    # ⚠️ /proc/misc 里有 tun 只说明驱动在（编进内核 / 模块已加载）——
+    #    静态 /dev、devtmpfs 没挂、节点被清掉的机器正是这里要补的场景，
+    #    所以只有设备节点真的在才提前返回。
+    [ -e /dev/net/tun ] && return 0
+    grep -qi ' tun' /proc/misc 2>/dev/null && have_drv=1
+    say "→ TUN：本机缺少 /dev/net/tun，先行创建"
+
+    # ① 尝试加载模块（有的固件把 tun 编进内核，/proc/misc 已能查到）
+    if [ "$have_drv" = 0 ]; then
+        modprobe tun 2>/dev/null || true
+        grep -qi ' tun' /proc/misc 2>/dev/null && have_drv=1
+    fi
+    if [ "$have_drv" = 0 ]; then
+        say "⚠️ TUN：缺少 tun 驱动或 kmod-tun 模块，无法创建 /dev/net/tun"
+        say "    请用软件包管理器安装 kmod-tun 后重试；或改用已启用 tun 的固件 / 将 tun.enable 改为 false"
+        return 1
+    fi
+
+    # ② 设备节点
+    if [ ! -e /dev/net/tun ]; then
+        mkdir -p /dev/net 2>/dev/null
+        mknod /dev/net/tun c 10 200 2>/dev/null && chmod 600 /dev/net/tun 2>/dev/null
+    fi
+    if [ ! -e /dev/net/tun ]; then
+        say "⚠️ TUN：tun 驱动已存在，但无法创建 /dev/net/tun（请检查 /dev 可写性与 mknod 权限）"
+        return 1
+    fi
+
+    # ③ 开机自动重建（/dev 是 tmpfs，重启就没了）
+    if [ ! -x "$TUN_INIT" ]; then
+        {
+            printf '%s\n' '#!/bin/sh /etc/rc.common'
+            printf '%s\n' 'START=98'
+            printf '%s\n' 'boot() {'
+            printf '%s\n' '    mkdir -p /dev/net'
+            printf '%s\n' '    [ -e /dev/net/tun ] || mknod /dev/net/tun c 10 200'
+            printf '%s\n' '    chmod 600 /dev/net/tun'
+            printf '%s\n' '    modprobe tun 2>/dev/null'
+            printf '%s\n' '}'
+            printf '%s\n' 'start() { boot; }'
+        } > "$TUN_INIT"
+        chmod +x "$TUN_INIT" 2>/dev/null
+        created="$created init"
+    fi
+    "$TUN_INIT" enable >/dev/null 2>&1 && created="$created rc"
+
+    # ④ fw4 reload 最后一句是 `test -f /etc/firewall.include && sh …` —— 文件不在就返回 1，
+    #    TUN 的 auto-redirect 会失败。
+    if [ ! -e /etc/firewall.include ]; then
+        : > /etc/firewall.include 2>/dev/null && created="$created fwinclude"
+    fi
+
+    [ -n "$created" ] && printf '%s\n' $created > "$TUN_MARK" 2>/dev/null
+    say "✔ TUN：已就绪（重启后自动重建 /dev/net/tun）"
+    return 0
+}
+
+# ── 装之前先看这台"能不能跑起来" ───────────────────────────────────────────
+# 这里只查会影响运行的东西：空间、时钟（TLS 证书）、必需工具、TUN。
+# 查出来也别半路退出 —— 每样打一行 ✘，最后统一判失败（install.sh 会 exit 1）。
+preflight() {
+    local bad=0 y t
+
+    need_kb "/tmp" 90000 "安装" || bad=1
+    need_kb "$BASE" 130000 "安装" || bad=1
+
+    # ⚠️ 时钟差几年 → HTTPS 证书"未生效 / 已过期"，下载全挂，报出来的却只是"网络不好"。
+    y=$(date +%Y 2>/dev/null)
+    if [ -z "$y" ] || [ "$y" -lt 2025 ]; then
+        say "⚠️ 系统时间是 ${y:-未知} 年 —— HTTPS 会证书报错，先校准时间（ntpd 或手动 date）"
+        bad=1
+    fi
+
+    for t in curl tar gzip; do
+        command -v "$t" >/dev/null 2>&1 || { say "✘ 缺 $t（拉核心 / 铺面板要用）"; bad=1; }
+    done
+    if ! command -v sha256sum >/dev/null 2>&1 \
+       && ! command -v openssl >/dev/null 2>&1; then
+        say "✘ 缺 sha256sum / openssl（下载核心和面板要先校验官方 SHA-256）"
+        bad=1
+    fi
+
+    # TUN：配置中 tun.enable: true 的机器缺少它则无法启动（生成器产出的配置均如此）
+    ensure_tun || bad=1
+
+    return $bad
+}
+
+# 校验配置，最多等 25 秒。
+# ⚠️ 不能只 `command -v timeout`：部分精简固件（如 25.12.6）有 BusyBox applet 链接，
+#    但 timeout 没编进去，执行时报 "timeout: applet not found"（rc=127、cfgtest 空）。
+#    那会被误判成 config.yaml 校验失败 —— 所以先实测，失败就自己用后台进程 + kill 看门狗。
+cfg_test() {
+    local _ctpid i=0
+    if timeout 1 sh -c : >/dev/null 2>&1; then
+        timeout 25 "$BIN" -t -d "$BASE" -f "$CFG" >/tmp/mtun-xd.cfgtest 2>&1
+        return $?
+    fi
+    "$BIN" -t -d "$BASE" -f "$CFG" >/tmp/mtun-xd.cfgtest 2>&1 &
+    _ctpid=$!
+    while kill -0 "$_ctpid" 2>/dev/null && [ "$i" -lt 25 ]; do
+        i=$((i + 1))
+        sleep 1
+    done
+    if kill -0 "$_ctpid" 2>/dev/null; then
+        kill "$_ctpid" 2>/dev/null
+        sleep 1
+        kill -9 "$_ctpid" 2>/dev/null
+        wait "$_ctpid" 2>/dev/null
+        return 124
+    fi
+    wait "$_ctpid"
+    return $?
+}
+
+setup() {
+    local ok=1 i rc cfg_bad=0 corev panelv expose_ok=0 mounted t0 expose_quiet=0
+    # 80 端口关闭 / 校验失败时不会调用 expose_on；先给定值，避免 set -u 下汇报中断
+    EXPOSE_ERR=''
+    EXPOSE_SOFT=0
+    : > "$STEP_LOG" 2>/dev/null
+    if [ "$STEP_MODE" = 1 ]; then
+        if [ "${MTUN_XD_EMBEDDED:-0}" != 1 ]; then
+            ui_step "1/6 更新组件"
+            corev=$(installed_pkg_ver)
+            [ -n "$corev" ] && ui_ok "后端 mtun-xd $corev" \
+                            || ui_warn "后端版本未知"
+        fi
+        ui_step "2/6 部署核心"
+        STEP_QUIET=1
+    fi
+    preflight || ok=0
+    install_core || ok=0
+    if [ "$STEP_MODE" = 1 ]; then
+        STEP_QUIET=0
+        corev=$(core_version)
+        if [ -x "$BIN" ] && [ -n "$corev" ]; then
+            ui_ok "mihomo $corev"
+        else
+            ui_fail "mihomo 核心未就位"
+        fi
+        ui_step "3/6 初始化默认配置"
+        STEP_QUIET=1
+    fi
+    write_default_cfg || ok=0
+    if [ "$STEP_MODE" = 1 ]; then
+        STEP_QUIET=0
+        [ -s "$CFG" ] && ui_ok "config.yaml" || ui_fail "默认配置写入失败"
+        ui_step "4/6 部署 GEO 数据"
+        STEP_QUIET=1
+    fi
+    # GEO 数据（12 MB）必须赶在起服务之前，否则内核第一次启动会自己去 GitHub 拉，
+    # 国内那一趟就把启动卡住了。失败只警告：内核之后自己也会试着拉（慢，但能起来）。
+    install_geodata || say "⚠️ GEO 数据：下载失败（网络异常），内核启动时会自行重试"
+    if [ "$STEP_MODE" = 1 ]; then
+        STEP_QUIET=0
+        if [ -s "$BASE/GeoSite.dat" ] && [ -s "$BASE/geoip.metadb" ]; then
+            ui_ok "GEO 数据已就位"
+        else
+            ui_warn "GEO 数据未就绪，内核启动时可能自行拉取"
+        fi
+        ui_step "5/6 部署面板与配置工具"
+        STEP_QUIET=1
+    fi
+    # 面板不在包里（塞进去的那一刻就过时了）→ 装的时候去官方拉最新的；已经是最新就跳过。
+    # ⚠️ 失败仅告警、保留现有那份，绝不使面板失效。
+    upgrade_ui || { say "⚠️ 面板：更新失败（网络异常），保留现有面板"; [ -f "$UI/index.html" ] || ok=0; }
+    # TUN：没有 /dev/net/tun 的固件（自编译 / 精简版）先补上 —— 安装失败只警告，
+    # 但需说明「核心可能无法启动」，不要让人对着日志猜测。
+    ensure_tun || say "⚠️ TUN：未就绪 —— 内核可能无法启动（详见上方说明）"
+    # 配置让内核自己过一遍（语法 / 字段 / 引用的 provider）——"能不能起来"最硬的判据。
+    # ⚠️ 通过就一句话都不说（机器正常时别每次安装都念一遍环境）。
+    # ⚠️ 坏配置不重启：否则正在运行的内核会被终止，用户仅重新执行一次安装即断网。
+    if [ -x "$BIN" ] && [ -s "$CFG" ]; then
+        cfg_test
+        rc=$?
+        if [ "$rc" = 124 ] || [ "$rc" = 143 ]; then
+            say "⚠️ 配置校验超时（可能有 rule-provider 无法拉取）—— 继续"
+        elif [ "$rc" != 0 ]; then
+            say "✘ 配置校验未通过（$CFG）："
+            tail -5 /tmp/mtun-xd.cfgtest 2>/dev/null | sed 's/^/    /'
+            cfg_bad=1
+            ok=0
+        fi
+    fi
+    if [ "$cfg_bad" = 1 ]; then
+        say "   配置未改动、服务未重启 —— 修改 config.yaml 后重新执行 mtun-xd setup"
+        [ -s /tmp/mtun-xd.cfgtest ] || say "   （mihomo -t 无输出，退出码 ${rc:-未知}；无输出常见于超时或被系统终止）"
+    elif [ -x /etc/init.d/mihomo ]; then
+        /etc/init.d/mihomo enable >/dev/null 2>&1
+        # ⚠️ 仅在确有必要时重启（核心已更换 / 配置已变更 / 未运行）。
+        #    重新执行安装补面板、对齐工具、修环境，不该把走代理的连接踢断。
+        if restart_needed; then
+            if ! { /etc/init.d/mihomo restart >/dev/null 2>&1 || /etc/init.d/mihomo start >/dev/null 2>&1; }; then
+                say "⚠️ 服务无法启动（查看 logread）"
+                ok=0
+            fi
+        fi
+    else
+        say "⚠️ 服务：/etc/init.d/mihomo 缺失（套件包不完整）"
+        ok=0
+    fi
+    # ⚠️ 每次都对齐一遍（不是"缺了才装"）：生成器那一套 = 页面 + 绿点 + 写盘 CGI，装/升级
+    #    套件就该把两种入口一起带到最新，否则升完套件绿点还是不出来。
+    # ⚠️ 失败只是警告，不破坏现成那份：生成器的安装脚本先下好、验过 index.html +
+    #    mihomo-apply 才 rm -rf $G。upgrade_ui 刚补过就别再来一遍（会连打两遍）。
+    if [ "${TOOL_JUST_DONE:-0}" != 1 ]; then
+        install_tool || { say "⚠️ 配置工具：未对齐（网络异常）—— 之后重新执行 mtun-xd setup"; [ -f "$UI/config/index.html" ] || ok=0; }
+    fi
+    [ -f "$UI/config/mihomo-apply" ] && { chmod 755 "$UI/config/mihomo-apply" 2>/dev/null; mkdir -p /www/cgi-bin; ln -sf "$UI/config/mihomo-apply" "$CGI"; }
+    [ -f "$UI/config/mihomo-sub" ] && { chmod 755 "$UI/config/mihomo-sub" 2>/dev/null; mkdir -p /www/cgi-bin; ln -sf "$UI/config/mihomo-sub" "$SUBCGI"; }
+    # ⚠️ 生成器的安装脚本会把 $UI/config 整个重铺一遍（我们那份 theme.js 也在里面），
+    #    所以铺完再种一次 —— 不然刚装完 theme.js 就没了。
+    seed_panel_cfg
+    if [ "$STEP_MODE" = 1 ]; then
+        STEP_QUIET=0
+        panelv=$(panel_version)
+        [ -f "$UI/index.html" ] && ui_ok "面板 ${panelv:-已安装}" \
+                                || ui_fail "面板未就位"
+        [ -f "$UI/config/index.html" ] && ui_ok "配置工具已更新" \
+                                      || ui_fail "配置工具未就位"
+        ui_step "6/6 配置面板转发"
+        STEP_QUIET=1
+    fi
+    # 把内核的口子挂到 uhttpd 那个端口上（只开 80 就能完全管理这套）。
+    # ⚠️ 失败仅告警：挂载失败不影响 9090 这条原有通道，不要使整套 setup 判定失败。
+    # 旧版默认行为：未显式关闭时自动挂载；只有 expose=0 或主动 expose off 才跳过。
+    expose_cfg=$(uci -q get mtun-xd.main.expose 2>/dev/null)
+    if [ "$cfg_bad" = 1 ]; then
+        # 配置没通过校验：内核不会按新配置起来。这时绝对不能去挂 80，
+        # 否则 uhttpd 的 proxy_prefix 指向没起来的 9090，/ui/ 直接 502。
+        EXPOSE_ERR='配置校验未通过'
+        say "⚠️ 80 端口：配置校验未通过，跳过挂载（避免 /ui/ 502）"
+    elif [ "$expose_cfg" = "0" ] || [ -f "$EXPOSE_OFF_MARK" ]; then
+        expose_quiet=1
+        EXPOSE_ERR='80 端口挂载已关闭'
+    else
+        # 内核刚重启时进程已在、9090 还没应答，直接 expose_on 会探测失败 → 误报「未挂载」。
+        # 等的是 API 真应答，不是进程存在；每次只探配置地址一个点。
+        # ⚠️ 开机 5 分钟内 init 会先睡 40 秒才 exec 内核，20 秒窗口必然不够；
+        #    这时必须按 100 秒等，否则 HAProxy 健康检查拿到 503 后直接回滚。
+        wait_max=20
+        if [ "$(cut -d. -f1 /proc/uptime 2>/dev/null)" -lt 300 ]; then
+            wait_max=100
+        fi
+        t0=$(date +%s)
+        said=0
+        while ! expose_probe "$(expose_addr)" \
+            && [ $(( $(date +%s) - t0 )) -lt "$wait_max" ]; do
+            # 100 秒窗口内无输出，表现为卡死 —— 超过 5 秒先输出一行
+            if [ "$said" = 0 ] && [ $(( $(date +%s) - t0 )) -ge 5 ]; then
+                say "… 80 端口：等内核 API 应答（最多 ${wait_max} 秒）"
+                said=1
+            fi
+            sleep 1
+        done
+        if expose_probe "$(expose_addr)"; then
+            if expose_on; then expose_ok=1; fi
+        else
+            # API 都不应答时挂上去只会得到 /ui/ 502；保留现状，让最终内核检查报原因。
+            EXPOSE_ERR='内核 API 未应答'
+            say "⚠️ 80 端口：内核 API 未应答，跳过挂载（避免 /ui/ 502）"
+        fi
+    fi
+    if [ "$STEP_MODE" = 1 ]; then
+        STEP_QUIET=0
+        mounted=$(expose_cur)
+        if [ "$expose_ok" = 1 ] && [ "${EXPOSE_SOFT:-0}" = 1 ]; then
+            ui_warn "80 端口：已挂载（${mounted:-$(expose_addr)}），内核未运行（启动后生效）"
+        elif [ "$expose_ok" = 1 ]; then
+            # 不论本次是否调用了 helper（已挂载快捷分支也会成功），步骤 6 都要有 on 行。
+            ui_ok "on"
+            # 打实际挂上的那个地址：HAProxy 路径分流时后端可能不是 config.yaml 里写的那一个
+            # （expose_pick 挑的是"真能应答"的），打错会把人带偏。
+            ui_ok "${mounted:-$(expose_addr)}"
+        elif [ "$cfg_bad" = 1 ]; then
+            if expose_mounted; then
+                ui_warn "80 端口：配置校验未通过，保留现有挂载（修复 config.yaml 后重跑 setup；仍 502 先 mtun-xd expose off）"
+            else
+                ui_warn "80 端口未挂载：配置校验未通过（先修复 config.yaml）"
+            fi
+        elif [ "${expose_quiet:-0}" = 1 ]; then
+            :
+        elif [ -n "$EXPOSE_ERR" ]; then
+            if expose_mounted; then
+                ui_warn "80 端口：本次挂载未生效（${EXPOSE_ERR}），现有挂载保持不动"
+            else
+                ui_warn "80 端口未挂载：${EXPOSE_ERR}（面板仅本机 $(expose_addr) 可访问）"
+            fi
+        else
+            ui_warn "80 端口未挂载：${EXPOSE_ERR:-原因见 /tmp/mtun-xd.log}（面板仅本机 $(expose_addr) 可访问）"
+        fi
+    fi
+    # ⚠️ 最后核一眼内核真在跑没有：上面任何一步"看起来成功"都不代表它起来了
+    #    （配置坏 / 端口被占 / 缺 GEO 都会让进程秒退）。
+    # ⚠️ 开机 5 分钟内启动内核会先等 40 秒（init 脚本里的开机延迟）→ 最多等 60 秒。
+    # 开机 5 分钟内内核有 40 秒延迟；60 秒窗口不够，按 boot-delay 标记加 40 秒。
+    wait_max=60
+    if [ ! -f /var/run/mihomo-boot-delay.done ] && [ "$(cut -d. -f1 /proc/uptime 2>/dev/null)" -lt 300 ]; then
+        wait_max=100
+    fi
+    i=0
+    while [ "$i" -lt "$wait_max" ]; do
+        core_alive && break
+        i=$((i + 1))
+        [ "$i" -lt "$wait_max" ] && sleep 1
+    done
+    core_alive || { say "⚠️ 核心未运行（/etc/init.d/mihomo restart 查看输出）"; ok=0; }
+    core_alive && date +%s > "$START_STAMP" 2>/dev/null
+    if [ "$ok" = "1" ]; then
+        [ "$STEP_MODE" = 1 ] && printf '  ✔ MTUN-XD 安装完成\n'
+    else
+        [ "$STEP_MODE" = 1 ] && ui_fail "安装未完成"
+        # 失败路径会进 /tmp/mtun-xd.log —— 用 brief 形式，日志里不带「（运行中）」
+        show_status brief
+        if [ -s "$STEP_LOG" ]; then
+            printf '\n  详细日志：%s\n' "$STEP_LOG"
+            tail -n 12 "$STEP_LOG" | sed 's/^/    /'
+        fi
+    fi
+    # 收尾不补空行：多出来的那条空行会顶在 shell 提示符前面
+    # ⚠️ 成功/失败要如实返回 —— install.sh 靠它决定 exit 0 还是 1
+    [ "$ok" = "1" ] && return 0
+    return 1
+}
+
+ask_purge() {
+    # stdin 可能不是终端（脚本 / SSH 非交互）；只有当前 stdin 真是终端时才询问。
+    # ⚠️ 不用 `[ -r /dev/tty ]`：OpenWrt 上文件存在，但无控制终端时 open 会报错。
+    local ans=''
+    [ -t 0 ] || return 1
+    printf '  默认保留：\n'
+    printf '  ├─ config.yaml\n'
+    printf '  └─ GEO 数据\n'
+    printf '  是否彻底清除所有数据？[y/N]: '
+    IFS= read -r ans || return 1
+    case "$ans" in
+        y|Y|yes|YES) return 0 ;;
+    esac
+    return 1
+}
+
+# 从 crontab 里删掉本套件那一条。返回值：
+#   0 = 已处理（删完还有别的行，或删完一行不剩都算）
+#   1 = 本来就没有我们的行，什么都没动
+#   2 = 读不了 / 写不进 / 换名失败 —— 原文件保持不动
+#   3 = 文件已经换好，但 cron 没重启成功 —— 改动尚未生效（重启即可，别重跑）
+# ⚠️ 两次 grep 的退出码都要分开看：
+#    · `grep -q` 找有没有我们那行：0=有 1=没有 2+=读不了（权限、IO）。
+#      早先写成 `|| return 1`，把「读不了」当成「没有」，用户的孤儿任务就静默留着。
+#    · `grep -v` 过滤：0=还有别的行 1=**过滤后一行不剩**（我们的任务是唯一那条）——
+#      这是正常结果，要写成空文件（空 crontab 合法），不能当失败；2+ 才是真出错。
+# ⚠️ 临时文件用 mktemp 落在**同目录**（只有同分区 rename 才是原子的，跨分区 mv 会退化成复制）：
+#    固定名 `$cf.mtun-new` 会被同目录的残留或并发重跑抢走。
+# ⚠️ 写回后权限必须是原文件的：mktemp 建的是 600，crontab 可能是别的。
+#    先用 `cp -p` 继承，再按原文件权限校正一次；校正不了就放弃，不留半截。
+CRON_PULL='mihomo-gen-pull'
+
+# 单独一层：重启失败要能跟「文件没换」区分开。真机上 cron 是 procd 服务，
+# restart 退出码就是它自己；测试里整个替换掉。
+cron_restart() {
+    /etc/init.d/cron restart >/dev/null 2>&1
+}
+
+strip_cron_entry() {
+    _cf=$1
+    [ -f "$_cf" ] || return 1
+
+    grep -q "$CRON_PULL" "$_cf" 2>/dev/null
+    _crc=$?
+    case "$_crc" in
+        0) ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+
+    _cnew=$(mktemp "$_cf.XXXXXX" 2>/dev/null) || return 2
+    if ! cp -p "$_cf" "$_cnew" 2>/dev/null; then
+        rm -f "$_cnew" 2>/dev/null
+        return 2
+    fi
+
+    grep -v "$CRON_PULL" "$_cf" > "$_cnew" 2>/dev/null
+    _crc=$?
+    case "$_crc" in
+        0|1) ;;
+        *)
+            rm -f "$_cnew" 2>/dev/null
+            return 2
+            ;;
+    esac
+
+    # 权限：cp -p 已继承；stat 可用时再核一遍，不一致以原文件为准
+    _cm=$(stat -c %a "$_cf" 2>/dev/null)
+    _cn=$(stat -c %a "$_cnew" 2>/dev/null)
+    if [ -n "$_cm" ] && [ -n "$_cn" ] && [ "$_cm" != "$_cn" ]; then
+        if ! chmod "$_cm" "$_cnew" 2>/dev/null; then
+            rm -f "$_cnew" 2>/dev/null
+            return 2
+        fi
+    fi
+
+    if ! mv -f "$_cnew" "$_cf" 2>/dev/null; then
+        rm -f "$_cnew" 2>/dev/null
+        return 2
+    fi
+    # 文件已经换好了：这一步再失败不能报「原文件未改动」，但要如实说「没生效」
+    cron_restart || return 3
+    return 0
+}
+
+# 卸载前记下服务原样：核心是否在跑、是否开机自启，自检脚本是否开机自启。
+# 卸载在删除任何东西之前失败时，靠它把服务恢复（否则「没删掉」却把代理停了）。
+# 参数只为测试可控，真机上传空即用默认路径。
+uninstall_state_snapshot() {
+    _u_init=${1:-/etc/init.d/mihomo}
+    _u_rcd=${2:-/etc/rc.d}
+    _u_sc=${3:-/etc/init.d/mtun-xd-selfcheck}
+    _u_mh_en=0; _u_mh_run=0; _u_sc_en=0
+    if [ -x "$_u_init" ]; then
+        set -- "$_u_rcd"/S[0-9][0-9]mihomo
+        [ -e "$1" ] && _u_mh_en=1
+        core_alive && _u_mh_run=1
+    fi
+    set -- "$_u_rcd"/S[0-9][0-9]mtun-xd-selfcheck
+    [ -e "$1" ] && _u_sc_en=1
+    return 0
+}
+
+# 按快照把服务恢复成卸载前的样子。原本停着的不会因为「卸载没成」被顺手起起来。
+uninstall_state_restore() {
+    _u_init2=${1:-/etc/init.d/mihomo}
+    _u_sc2=${2:-/etc/init.d/mtun-xd-selfcheck}
+    if [ -x "$_u_init2" ]; then
+        [ "${_u_mh_en:-0}" = 1 ] && "$_u_init2" enable >/dev/null 2>&1
+        [ "${_u_mh_run:-0}" = 1 ] && "$_u_init2" start >/dev/null 2>&1
+    fi
+    [ "${_u_sc_en:-0}" = 1 ] && [ -x "$_u_sc2" ] && "$_u_sc2" enable >/dev/null 2>&1
+    return 0
+}
+
+uninstall_all() {
+    : > "$STEP_LOG" 2>/dev/null
+    STEP_QUIET=1
+    # 先把服务原样记下来：下面任何一步在「删除」之前失败，都靠它恢复
+    # （否则会出现「卸载没成功、核心和面板都还在，代理却被停了」）。
+    uninstall_state_snapshot
+    ui_step "1/4 停止服务"
+    # 开机自检那个 init 脚本也别留个指向空文件的 S99 链接
+    /etc/init.d/mtun-xd-selfcheck disable >/dev/null 2>&1 || true
+    [ -x /etc/init.d/mihomo ] && { /etc/init.d/mihomo stop >/dev/null 2>&1; /etc/init.d/mihomo disable >/dev/null 2>&1; }
+    ui_ok "服务已停止"
+
+    # ⚠️ 80 端口还原必须排在所有删除动作之前：它会去改 uhttpd / HAProxy，
+    #    是整轮卸载里唯一可能失败的步骤。放在删核心、删面板之后，一旦失败就停在
+    #    「核心没了、面板没了、包还在」的半卸载态，重试还得从头再走一遍。
+    expose_purge
+    _eprc=$?
+    case "$_eprc" in
+    0) ;;
+    5)
+        # 条目摘了、uhttpd 没重启起来：卸载继续，但必须说清楚，不能报「都好了」
+        say "⚠️ 80 端口：条目已摘除，但 uhttpd 未重启成功 —— 卸载继续，完成后执行 /etc/init.d/uhttpd restart"
+        ;;
+    *)
+        say "✘ 80 端口还原失败，已中止卸载（核心与面板都完整，什么都没删）"
+        case "$_eprc" in
+        4)
+            say "⚠️ 配置也未能自动回滚 —— 请手工恢复备份：${EXPOSE_ROLLBACK_BAK:-（无备份）}"
+            ;;
+        6)
+            say "⚠️ HAProxy 已停止但退出未走完，uhttpd 配置可能已被改动、未做回滚"
+            say "   请检查 80 端口与 ${UHTTPD_CFG:-/etc/config/uhttpd}；备份：${EXPOSE_ROLLBACK_BAK:-（无备份）}"
+            ;;
+        esac
+        uninstall_state_restore
+        if [ "${_u_mh_run:-0}" = 1 ]; then
+            _uw=0
+            while [ "$_uw" -lt 2 ]; do _uw=$((_uw + 1)); core_alive && break; sleep 1; done
+            if core_alive; then
+                say "→ 服务已恢复：核心运行中"
+            else
+                say "→ 已发起启动，核心尚未确认运行（随后用 mtun-xd status 看）"
+            fi
+        else
+            say "→ 服务保持停止（卸载前也是停止状态）；需要时执行 /etc/init.d/mihomo start"
+        fi
+        say "→ 先修 uhttpd / 80 端口占用，再重试卸载"
+        return 1
+        ;;
+    esac
+
+    ui_step "2/4 删除核心"
+    rm -f "$BIN" "$BIN.bak"
+    rm -f /tmp/mtun-xd.log* /tmp/mtun-xd.done /tmp/mtun-xd-wan-guard.lock 2>/dev/null
+    rm -rf /tmp/mtun-xd.self.* /tmp/mtun-xd.install.lock /tmp/mtun-xd-apply.lock /tmp/mtun-xd.pkg-only 2>/dev/null
+    ui_ok "核心已删除"
+
+    ui_step "3/4 卸载面板与配置工具"
+    rm -rf "$UI" "$CGI" "$SUBCGI"
+    # 订阅 CGI 的临时文件、安装/校验日志；它们不在 $UI 里，必须单独清。
+    rm -f /tmp/mihomo-sub.* /tmp/mihomo-sub-err.* /tmp/mtun-uhttpd.* \
+          /tmp/mtun-xd.setup.log /tmp/mtun-xd.cfgtest /tmp/mtun-xd.raw \
+          /tmp/mtun-xd.rc /tmp/mtun-xd.install.log /tmp/mtun-xd-install.sh \
+          /tmp/mtun-xd.boot.log /tmp/mtun-xd.pm.log /tmp/mtun-xd.lock 2>/dev/null
+    # 安装脚本那一侧留下的临时物：后台模式的脚本副本、按文档下载到 /tmp 的 install.sh、
+    # 锁目录，以及被中断的 /tmp/mtun-xd-install.$$ —— 都在 /tmp 根上，不在上面那份清单里。
+    rm -rf /tmp/mtun-xd-install.* /tmp/mtun-xd.install.sh 2>/dev/null
+    # 安装过程中按 PID 生成的运行期目录：/tmp/mtun-xd.$$，正常路径会自己收，
+    # 但被打断、或多次安装留下的旧 PID 目录不会被当前进程的 $TMP 覆盖。
+    for d in /tmp/mtun-xd.[0-9]*; do [ -d "$d" ] && rm -rf "$d"; done
+    # 暂存目录（换面板 / 换配置工具时铺到一半剩下的）—— 正常装完就清了，装到一半被打断会留下
+    rm -rf "$UINEW" "$UIOLD" "$BASE/.config.new" "$BASE/.config.old"
+    # 运行期暂存目录（prerm 那条路不走 exec 分支，不在这里清就会留在 /tmp）
+    rm -rf "$TMP" 2>/dev/null
+    # LuCI 把菜单 / 模块缓存放在 /tmp —— 不清的话，包都卸了、刷新还可能看到那一栏。
+    # ⚠️ 只清这两个缓存的：**别碰 /tmp/luci-sessions**（那会把人从 LuCI 里踢出去）。
+    rm -rf /tmp/luci-modulecache /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
+    # 生成器装的那条「取信」cron（只映射了 9090 的机器靠它落盘）和那个脚本 ——
+    # 同样由本套件安装，一并移除（否则残留一条每分钟执行一次的孤儿任务）。
+    rm -f /usr/bin/mihomo-gen-pull
+    # 80 端口还原已在第 1 步之前做完（那里失败就已经中止，什么都没删）
+    strip_cron_entry /etc/crontabs/root
+    case "$?" in
+        0|1) : ;;   # 0 = 删完还有别的行；1 = 本来就没有我们的行
+        3)   say "⚠️ 定时任务已删除，但 cron 未重启成功 —— 重启后才生效（/etc/init.d/cron restart）" ;;
+        *)   say "⚠️ 定时任务未清理（读取或写入失败，原文件未改动）—— 请手工检查 /etc/crontabs/root" ;;
+    esac
+    ui_ok "面板与配置工具已删除"
+
+    ui_step "4/4 清理数据"
+    # TUN 补的那几样（只撤我们自己建的；标记文件里记着建过什么）
+    if [ -f "$TUN_MARK" ]; then
+        [ -x "$TUN_INIT" ] && "$TUN_INIT" disable >/dev/null 2>&1
+        rm -f "$TUN_INIT" /etc/rc.d/S98mihomo-tun
+        grep -qx 'fwinclude' "$TUN_MARK" 2>/dev/null && rm -f /etc/firewall.include
+        rm -f "$TUN_MARK"
+    fi
+
+    # ── nginx 那套（Kwrt / QWRT：80 归 nginx）先撤 ──────────────────────
+    #    删 nginx 的 locations、删 9091 那个 uhttpd 段、还原 uhttpd.main、清状态文件。
+    #    ⚠️ 必须在**删包之前**（脚本本身就在包里）。
+    if [ -x "$NGINX_HELPER" ] && [ -f "$NGINX_STATE" ]; then
+        sh "$NGINX_HELPER" uninstall >/dev/null 2>&1 \
+            || printf '%s\n' 'nginx 相关配置未清理（看 /etc/nginx/conf.d/mtun-xd.locations）' >>"$STEP_LOG"
+    fi
+    rm -f "$NGINX_STATE" "$NGINX_ADDR"
+    # STATE 丢了但 locations / 备份还在（固件刷掉状态、或装到一半被打断）：按 helper 同一套规则收尾。
+    # 有备份就放回（那份是用户自己的），没备份才删我们这一份。
+    if [ ! -f "$NGINX_STATE" ] && { [ -f "$NGINX_LOC" ] || [ -f "$NGINX_PREV" ]; }; then
+        if [ -f "$NGINX_PREV" ]; then
+            mv -f "$NGINX_PREV" "$NGINX_LOC" 2>/dev/null
+        else
+            rm -f "$NGINX_LOC"
+        fi
+        /etc/init.d/nginx reload >/dev/null 2>&1 || true
+    fi
+    # 旧版 mihomo-suite 的 locations（状态登记可能早已丢失）与迁移备份一并收尾，
+    # 否则卸载后旧文件仍会接管 80，或留下 /etc 下的备份残留。
+    if [ -f /etc/nginx/conf.d/mihomo-suite.locations ]; then
+        rm -f /etc/nginx/conf.d/mihomo-suite.locations
+        /etc/init.d/nginx reload >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/mihomo-kwrt-nginx.legacy.* 2>/dev/null || true
+
+    # ── 「毫无保留」那两样（默认保留 / --purge 全删）────────────────────────
+    #    默认保留：config.yaml、GeoIP/GeoSite、工具密码都不动。
+    #    只有 `--purge` 或交互时明确答 y 才全删；`--keep-config` 强制保留。
+    #    ⚠️ 不可逆：toolpass 删了下次装会现生成一把新的，之前发出去的全都作废。
+    if [ "$KEEP_CONFIG" = 1 ]; then
+        ui_ok "配置 / 密码 / GEO 数据已保留"
+    else
+        rm -rf "$BASE"
+        rm -f "$TOOLFILE"
+        ui_ok "配置 / 密码 / GEO 数据已删除"
+    fi
+    # 我们散在 /etc 下的状态文件（expose 的标记 / 地址缓存 / nginx 那套的 state）
+    rm -f /etc/mtun-xd.* 2>/dev/null
+
+    # 包文件、LuCI 页面与菜单由包管理器管理；本命令绝不递归调用 apk/opkg，
+    # 也不删除 /usr/sbin/mtun-xd、init 脚本或前端资源。清理运行组件后，用户再按需
+    # 执行 apk del / opkg remove 移除包本身。
+    if [ "$KEEP_CONFIG" = 1 ]; then
+        printf '✔ %s\n' '运行组件已清理（配置已保留；包文件请用包管理器移除）'
+    else
+        printf '✔ %s\n' '运行组件与配置已清理（包文件请用包管理器移除）'
+    fi
+}
+
+case "${1:-}" in
+    status) show_status ;;
+    version) installed_pkg_ver ;;
+    doctor) doctor "${2:-}" ;;
+    corestate) corestate ;;
+    panelinfo) panelinfo ;;
+    nettest) nettest "${2:-}" ;;
+    toolpass) toolpass ;;
+    core-state)
+        # 给 LuCI「启动/停止核心」按钮查状态用：只回一行 running / stopped（别加花）
+        core_alive && echo running || echo stopped
+        ;;
+    core-start)
+        [ -x /etc/init.d/mihomo ] && /etc/init.d/mihomo start >/dev/null 2>&1
+        i=0
+        while ! core_alive && [ "$i" -lt 5 ]; do i=$((i + 1)); sleep 1; done
+        core_alive && echo running || echo stopped
+        ;;
+    core-stop)
+        [ -x /etc/init.d/mihomo ] && /etc/init.d/mihomo stop >/dev/null 2>&1
+        i=0
+        while core_alive && [ "$i" -lt 5 ]; do i=$((i + 1)); sleep 1; done
+        core_alive && echo running || echo stopped
+        ;;
+    selfcheck)
+        # 开机自检（由 /etc/init.d/mtun-xd-selfcheck 调；也可以手跑看它要修什么）
+        selfcheck
+        ;;
+    install-log)
+        # 后台安装（`curl … | sh -s -- bg`）的日志 —— 断线重连后用它看装到哪了
+        [ -f /tmp/mtun-xd.install.log ] || {
+            say "没有后台安装日志（仅以 sh -s -- bg 运行时生成）"
+            exit 1
+        }
+        tail -n "${2:-40}" /tmp/mtun-xd.install.log
+        ;;
+    setup)
+        case "${2:-}" in
+            --bg)
+                # LuCI 显式 opt-in：后台更新组件，日志边跑边脱敏，页面轮询 LOG/DONE。
+                log_trim "$LOG"
+                : > "$LOG"
+                rm -f "$DONE"
+                ( { "$0" setup --run 2>&1 </dev/null
+                    echo $? > "$RC"; } | scrub_stream >"$LOG"
+                  rc=$(cat "$RC" 2>/dev/null)
+                  rm -f "$RC" "$RAW"
+                  echo "${rc:-1}" > "$DONE" ) >/dev/null 2>&1 </dev/null &
+                exit 0
+                ;;
+            --run|'')
+                # 同一时间只允许一个会动 /etc/mihomo/ui 的流程（两个标签页同时点升级 /
+                # 页面升级和 setup 撞在一起 → 互相 rm 暂存目录）
+                if lock_acquire; then export MTUN_XD_LOCKED=1; setup
+                else say "⚠️ 另一个套件操作正在进行，稍后再试"; exit 1; fi
+                ;;
+            *) echo "用法: $0 setup [--bg]"; exit 2 ;;
+        esac
+        ;;
+    seed-panel)
+        # 只写本地文件，但**别跟换面板撞上**（那边会把 $UI 整个换名）
+        if lock_acquire; then seed_panel_cfg
+        else say "⚠️ 另一个套件操作正在进行，稍后再试"; exit 1; fi
+        ;;
+    update-panel)
+        # 单独的一步：只换面板，核心 / 配置工具一概不碰。
+        if lock_acquire; then upgrade_ui
+        else say "⚠️ 另一个套件操作正在进行，稍后再试"; exit 1; fi
+        ;;
+    ui|core|tool|console|update-suite)
+        case "${2:-}" in
+            --bg)   # fork 到后台：rpcd 的 file exec 要等管道 EOF，同步跑必然把前端拖超时
+                log_trim "$LOG"
+                : > "$LOG"
+                rm -f "$DONE"
+                # ⚠️ 边跑边洗：以前是先写 "$RAW"、跑完再 scrub_stream 进 "$LOG"，
+                #    页面上只能在结束时一次性看到日志。现在命令的 stdout 直接进管道，
+                #    scrub_stream 每行 fflush，前端 1.5 秒一轮就能逐行刷出来。
+                #    退出码走单独的文件（管道的 $? 是 awk 的，不是命令的）。
+                case "$1" in
+                    console|update-suite)
+                        # 套件升级会覆盖 /usr/sbin/mtun-xd ⇒ 从副本跑；这层父 shell 只留日志与 DONE。
+                        if ! cp "$0" "$SELFCOPY" 2>/dev/null; then
+                            echo "✘ 套件：临时副本写入失败（/tmp 可能已满）" > "$LOG"
+                            echo 1 > "$DONE"
+                            exit 1
+                        fi
+                        ( { MTUN_XD_SELFCOPY=1 sh "$SELFCOPY" "$1" --run 2>&1 </dev/null
+                            echo $? > "$RC"; } | scrub_stream >"$LOG"
+                          rc=$(cat "$RC" 2>/dev/null)
+                          rm -f "$RC" "$RAW" "$SELFCOPY"
+                          echo "${rc:-1}" > "$DONE" ) >/dev/null 2>&1 </dev/null &
+                        ;;
+                    *)
+                        ( { "$0" "$1" --run 2>&1 </dev/null
+                            echo $? > "$RC"; } | scrub_stream >"$LOG"
+                          rc=$(cat "$RC" 2>/dev/null)
+                          rm -f "$RC" "$RAW"
+                          echo "${rc:-1}" > "$DONE" ) >/dev/null 2>&1 </dev/null &
+                        ;;
+                esac
+                exit 0
+                ;;
+            --run|'')
+                # 套件升级会覆盖 /usr/sbin/mtun-xd：前台直接调用也先换成副本再 exec。
+                case "$1" in
+                    console|update-suite)
+                        if [ "${MTUN_XD_SELFCOPY:-0}" != 1 ]; then
+                            cp "$0" "$SELFCOPY" 2>/dev/null \
+                                || { say "✘ 套件：临时副本写入失败（/tmp 可能已满）"; exit 1; }
+                            MTUN_XD_SELFCOPY=1 exec sh "$SELFCOPY" "$1" --run
+                        fi
+                        ;;
+                esac
+                # 后台子进程 / 直接 CLI 调用都在这里拿锁（获取失败就记一行、退出 1，
+                # 页面会从 LOG/DONE 里看到失败）
+                lock_acquire || { say "⚠️ 另一个套件操作正在进行，稍后再试"; exit 1; }
+                # 锁在这层手上 —— 子进程（install.sh / generator.sh / seed-panel）不要再抢一次
+                export MTUN_XD_LOCKED=1
+                ;;
+            *) echo "用法: $0 ui|core|tool|console|update-suite [--bg]"; exit 2 ;;
+        esac
+        case "$1" in
+            ui)      upgrade_ui ;;
+            core)    upgrade_core ;;
+            tool)    install_tool ;;
+            console|update-suite) upgrade_suite ;;
+        esac
+        ;;
+    uninstall)
+        # 默认保留配置（安全）；`--purge` 才全删，`--keep-config` 强制保留。
+        # 只清理运行组件，不调用包管理器；包文件由 apk/opkg 单独移除。
+        printf '▶ 清理 MTUN-XD 运行组件\n'
+        case "${2:-}" in
+            --keep-config|keep) KEEP_CONFIG=1 ;;
+            --purge|--all|purge) KEEP_CONFIG=0 ;;
+            '')
+                if ask_purge; then
+                    KEEP_CONFIG=0
+                else
+                    KEEP_CONFIG=1
+                fi
+                ;;
+            *) echo "用法: $0 uninstall [--purge|--keep-config]"; exit 2 ;;
+        esac
+        # 卸的时候别跟正在跑的升级撞上（那会把正在写的目录删掉）
+        if lock_acquire; then uninstall_all
+        else say "⚠️ 另一个套件操作正在进行，稍后再试"; exit 1; fi
+        ;;
+    expose)
+        # 没带参数就当 status（安全默认）：on / off / status
+        case "${2:-status}" in
+            on)
+                rm -f "$EXPOSE_OFF_MARK"
+                if command -v uci >/dev/null 2>&1; then
+                    uci -q set mtun-xd.main.expose=1 2>/dev/null && uci -q commit mtun-xd 2>/dev/null || true
+                fi
+                expose_on
+                ;;
+            off)
+                if command -v uci >/dev/null 2>&1; then
+                    uci -q set mtun-xd.main.expose=0 2>/dev/null && uci -q commit mtun-xd 2>/dev/null || true
+                fi
+                expose_off
+                ;;
+            status) expose_status ;;
+            ensure) expose_ensure ;;
+            *) echo "用法: $0 expose on|off|status|ensure"; exit 2 ;;
+        esac
+        ;;
+    *)
+        echo "用法: $0 setup|status|version|ui|core|tool|update-suite|seed-panel|expose"
+        echo "      $0 update-suite [--bg]  升级套件三包并做收尾对齐（console 同义）"
+        echo "      $0 uninstall [--purge|--keep-config]"
+        echo "          默认保留 config.yaml / GEO；--purge 连这些一起删"
+        echo "      $0 update-panel | install-log | selfcheck | doctor [--verbose] | panelinfo | nettest [baidu|google|github] | corestate"
+        exit 2
+        ;;
+esac
