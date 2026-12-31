@@ -538,13 +538,3 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
 +    EXPECT_FALSE(select_unique_wireless_section(two, selected));
 +    EXPECT_TRUE(selected.empty());
 +}
---- a/framework/tlvf/src/include/tlvf/AssociationRequestFrame/assoc_frame_bitfields.h
-+++ b/framework/tlvf/src/include/tlvf/AssociationRequestFrame/assoc_frame_bitfields.h
-@@ -4,6 +4,7 @@
- 
- #include <asm/byteorder.h>
- #include <cstddef>
-+#include <cstdint>
- #include <memory>
- 
- namespace assoc_frame {

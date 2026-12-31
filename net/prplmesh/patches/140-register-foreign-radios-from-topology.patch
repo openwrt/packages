@@ -30,7 +30,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
 
 --- a/controller/src/beerocks/master/db/db.cpp
 +++ b/controller/src/beerocks/master/db/db.cpp
-@@ -7129,9 +7129,17 @@ bool db::handle_current_op_class(const s
+@@ -7370,9 +7370,17 @@ bool db::handle_current_op_class(const s
          return false;
      }
  
@@ -52,7 +52,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
  
 --- a/controller/src/beerocks/master/tasks/topology_task.cpp
 +++ b/controller/src/beerocks/master/tasks/topology_task.cpp
-@@ -303,9 +303,26 @@ bool topology_task::handle_topology_resp
+@@ -308,9 +308,26 @@ bool topology_task::handle_topology_resp
              // Update BSSes in the Agent
              auto radio = database.get_radio(src_mac, radio_entry.radio_uid());
              if (!radio) {

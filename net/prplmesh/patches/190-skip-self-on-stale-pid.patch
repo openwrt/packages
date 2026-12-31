@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrei Ovcharenko <a@krot.name>
+Date: Mon, 28 Dec 2026 04:21:00 +0300
+Subject: [PATCH] bcl: do not signal the current process on PID reuse
+
+When a stale PID file matches the newly started process, both the PID
+and command name pass is_pid_running(). Sending SIGTERM to ourselves
+then waiting for our own exit can lead to a 15-second busy loop and
+SIGKILL. Only stop a different process.
+
+Upstream-Status: Pending
+Signed-off-by: Andrei Ovcharenko <a@krot.name>
+---
+
+--- a/common/beerocks/bcl/source/beerocks_os_utils.cpp
++++ b/common/beerocks/bcl/source/beerocks_os_utils.cpp
+@@ -95,7 +95,7 @@ std::string os_utils::system_call_with_o
+ void os_utils::kill_pid(const std::string &path, const std::string &file_name)
+ {
+     int pid_out;
+-    if (is_pid_running(path, file_name, &pid_out)) {
++    if (is_pid_running(path, file_name, &pid_out) && pid_out != getpid()) {
+         LOG(DEBUG) << __FUNCTION__ << " SIGTERM pid=" << pid_out << std::endl;
+         kill(pid_out, SIGTERM);
+         auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(15);

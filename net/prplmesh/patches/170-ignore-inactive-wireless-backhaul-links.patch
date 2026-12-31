@@ -24,7 +24,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
 
 --- a/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp
 +++ b/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp
-@@ -1724,8 +1724,18 @@ bool LinkMetricsCollectionTask::get_neig
+@@ -1873,8 +1873,18 @@ bool LinkMetricsCollectionTask::get_neig
  
      for (const auto &bh_wifi_info : db->backhaul.backhaul_links) {
          auto radio = db->radio(bh_wifi_info.iface_name);
