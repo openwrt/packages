@@ -38,6 +38,7 @@ IoT devices can therefore neither look for services in your LAN nor see what is 
 * IPv4 and IPv6, no option required. IPv6 is skipped on networks where it is disabled
 * Packets are forwarded verbatim. There is no cache and no record is re-encoded, so clients get exactly what the device has sent
 * Uses OpenWrt network names, the service follows interface changes automatically
+* Optional firewall rules for mDNS, active only while the service is running
 * Small ucode daemon, runs as dedicated user `mdns-gate` without any capabilities
 * Runs in a read-only jail which only contains the daemon and its libraries, if `procd-ujail` is installed
 * Rate limit of 200 packets per second and interface, contains floods and loops with other reflectors
@@ -75,11 +76,12 @@ ps w | grep '[c]lient='
 <a id="config-options"></a>
 ## Config options
 
-| Option  | Type   | Default | Description                                                        |
-| :------ | :----- | :------ | :----------------------------------------------------------------- |
-| enabled | option | 0       | enable the mdns-gate service                                       |
-| client  | list   | lan     | networks which look for services                                   |
-| service | list   | iot     | networks which offer services                                      |
+| Option   | Type   | Default | Description                                                        |
+| :------- | :----- | :------ | :----------------------------------------------------------------- |
+| enabled  | option | 0       | enable the mdns-gate service                                       |
+| firewall | option | 0       | accept mDNS from the firewall zones of all networks listed below   |
+| client   | list   | lan     | networks which look for services                                   |
+| service  | list   | iot     | networks which offer services                                      |
 
 Use the network names from `/etc/config/network`, not device names. This applies to VLANs as well: use the network on top of the VLAN, e.g. `iot` for the device `br-lan.30`. A network can be listed as client and service at the same time. If all networks have both roles, everything except probes is forwarded in all directions.
 
@@ -87,7 +89,9 @@ Use the network names from `/etc/config/network`, not device names. This applies
 ## Firewall
 mdns-gate only takes care of the discovery. The firewall has to permit two things:
 
-**1. mDNS to the router.** Needed for every zone that rejects input, typically guest and IoT:
+**1. mDNS to the router.** Needed for every zone that rejects input, typically guest and IoT. Set `option firewall '1'` and mdns-gate accepts UDP port 5353 from the zones of its client and service networks. Nothing is written to `/etc/config/firewall`, the rules disappear when the service is stopped. The firewall places them before your own rules, so they also win over a rule that rejects mDNS in one of these zones. Upstream networks, i.e. networks with a default route, are excluded. Restart mdns-gate after moving a network to another zone.
+
+If you prefer to manage it yourself, leave the option disabled and add a rule for every zone:
 
 ```
 config rule
@@ -98,9 +102,9 @@ config rule
 	option target 'ACCEPT'
 ```
 
-This rule covers IPv4 and IPv6. A zone or rule with `option family 'ipv4'` keeps IPv6 responses away from mdns-gate, discovery then works via IPv4 only.
+Both variants cover IPv4 and IPv6. A zone or rule with `option family 'ipv4'` keeps IPv6 responses away from mdns-gate, discovery then works via IPv4 only.
 
-**2. The connection to the device itself.** After the discovery, clients talk directly to the device:
+**2. The connection to the device itself.** After the discovery, clients talk directly to the device. mdns-gate never opens this path on its own:
 
 ```
 config forwarding
@@ -136,6 +140,8 @@ logread -e mdns-gate
 ```
 
 * **`network 'xyz' is not available, skipped`**: the network is down or doesn't exist. The service restarts by itself as soon as the network comes up
+* **`network 'xyz' has no firewall zone, no rule added`**: `option firewall` is enabled, but the network is not part of any zone
+* **`network 'xyz' is an upstream network, no rule added`**: the network has a default route. If this is really intended, e.g. behind another router, add your own rule
 * **`no IPv4 address, IPv4 skipped`**: the device has no usable IPv4 address, only IPv6 is forwarded there
 * **`limit of 200 packets per second reached, is there another reflector?`**: usually a loop, disable the other reflector. Otherwise a device in this network floods mDNS. The message is logged at most once per minute
 

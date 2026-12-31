@@ -17,27 +17,57 @@ if [ "${action}" = "restart" ] && ! "${mdns_init}" running; then
 	exec "${mdns_init}" start
 fi
 
-# append "<role>=<device>" for every network that is up
+# append "<role>=<device>" for every network that is up,
+# only accept valid UCI names, they become part of a jsonfilter expression
 #
 f_append() {
 	local device network="${1}" role="${2}"
 
-	if network_get_device device "${network}"; then
+	if [ -n "${network##*[!A-Za-z0-9_]*}" ] && network_get_device device "${network}"; then
 		args="${args} ${role}=${device}"
+		networks="${networks} ${network}"
 	else
 		logger -t "mdns-gate" -p "daemon.warn" "network '${network}' is not available, skipped"
 	fi
 }
 
-f_trigger() {
-	procd_add_interface_trigger "interface.*.up" "${1}" "${mdns_init}" restart
+# accept mDNS from the firewall zone of every network, once per zone and never from upstream
+#
+f_firewall() {
+	local zone gateway network="${1}"
+
+	if ! zone="$(fw4 -q network "${network}" 2>/dev/null)"; then
+		logger -t "mdns-gate" -p "daemon.warn" "network '${network}' has no firewall zone, no rule added"
+		return 0
+	fi
+
+	if network_get_gateway gateway "${network}" || network_get_gateway6 gateway "${network}"; then
+		logger -t "mdns-gate" -p "daemon.warn" "network '${network}' is an upstream network, no rule added"
+		return 0
+	fi
+
+	case " ${zones} " in
+	*" ${zone} "*) return 0 ;;
+	esac
+	zones="${zones} ${zone}"
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string src "${zone}"
+	json_add_string proto udp
+	json_add_string src_port 5353
+	json_add_string dest_port 5353
+	json_add_string target ACCEPT
+	json_close_object
 }
 
 start_service() {
-	local enabled args=""
+	local enabled firewall network args="" networks="" zones=""
 
+	reload_firewall=""
 	config_load mdns-gate
 	config_get_bool enabled global enabled 0
+	config_get_bool firewall global firewall 0
 	[ "${enabled}" = "1" ] || return 0
 
 	# procd would silently start the service as root if the user is unknown
@@ -55,8 +85,8 @@ start_service() {
 	# wait for the interface trigger if one side is still missing
 	#
 	case "${args}" in
-		*client=*service=*) ;;
-		*) return 0 ;;
+	*client=*service=*) ;;
+	*) return 0 ;;
 	esac
 
 	procd_open_instance "mdns-gate"
@@ -69,13 +99,37 @@ start_service() {
 	procd_set_param stderr 1
 	procd_add_jail mdns-gate procfs ronly
 	procd_add_jail_mount /usr/lib/ucode/fs.so /usr/lib/ucode/socket.so
+
+	# procd reloads the firewall if this data changes, but it misses removed rules
+	# if the networks have changed as well
+	#
+	if [ "${firewall}" = "1" ]; then
+		procd_open_data
+		json_add_array firewall
+		for network in ${networks}; do
+			f_firewall "${network}"
+		done
+		json_close_array
+		procd_close_data
+	elif ubus call service get_data '{"name":"mdns-gate","type":"firewall"}' 2>/dev/null | grep -q '"firewall"'; then
+		reload_firewall="1"
+	fi
 	procd_close_instance
 }
 
+service_started() {
+	[ -z "${reload_firewall}" ] || procd_set_config_changed firewall
+}
+
 service_triggers() {
+	local network client service
+
 	procd_add_reload_trigger "mdns-gate"
 
 	config_load mdns-gate
-	config_list_foreach global client f_trigger
-	config_list_foreach global service f_trigger
+	config_get client global client
+	config_get service global service
+	for network in ${client} ${service}; do
+		procd_add_interface_trigger "interface.*.up" "${network}" "${mdns_init}" restart
+	done
 }
