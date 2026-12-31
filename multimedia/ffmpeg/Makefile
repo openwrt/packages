@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ffmpeg
 PKG_VERSION:=6.1.4
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://ffmpeg.org/releases/
@@ -228,9 +228,9 @@ PKG_CONFIG_DEPENDS:= \
 include $(INCLUDE_DIR)/package.mk
 
 define Package/ffmpeg/Default
- TITLE:=FFmpeg
- URL:=https://ffmpeg.org/
- DEPENDS+= +libatomic
+  TITLE:=FFmpeg
+  URL:=https://ffmpeg.org/
+  DEPENDS+= +libatomic
 endef
 
 define Package/ffmpeg/Default/description
@@ -244,21 +244,22 @@ endef
 
 
 define Package/ffmpeg
-$(call Package/ffmpeg/Default)
- SECTION:=multimedia
- CATEGORY:=Multimedia
- TITLE+= program
- DEPENDS+= +libffmpeg-full
- VARIANT:=full
+  $(call Package/ffmpeg/Default)
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE+= program
+  DEPENDS+= +libffmpeg-full
+  VARIANT:=full
+  CONFLICTS:=ffmpeg-custom
 endef
 
 define Package/ffmpeg-custom
-$(call Package/ffmpeg/Default)
- SECTION:=multimedia
- CATEGORY:=Multimedia
- TITLE+= program (custom)
- DEPENDS+= @!ALL libffmpeg-custom
- VARIANT:=custom
+  $(call Package/ffmpeg/Default)
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE+= program (custom)
+  DEPENDS+= @!ALL libffmpeg-custom
+  VARIANT:=custom
 endef
 
 define Package/ffmpeg/description
@@ -270,21 +271,22 @@ endef
 Package/ffmpeg-custom/description = $(Package/ffmpeg/description)
 
 define Package/ffprobe
-$(call Package/ffmpeg/Default)
- SECTION:=multimedia
- CATEGORY:=Multimedia
- TITLE+= CLI media identifier
- DEPENDS+= +libffmpeg-full
- VARIANT:=full
+  $(call Package/ffmpeg/Default)
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE+= CLI media identifier
+  DEPENDS+= +libffmpeg-full
+  VARIANT:=full
+  CONFLICTS:=ffprobe-custom
 endef
 
 define Package/ffprobe-custom
-$(call Package/ffmpeg/Default)
- SECTION:=multimedia
- CATEGORY:=Multimedia
- TITLE+= CLI media identifier (custom)
- DEPENDS+= @!ALL libffmpeg-custom
- VARIANT:=custom
+  $(call Package/ffmpeg/Default)
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE+= CLI media identifier (custom)
+  DEPENDS+= @!ALL libffmpeg-custom
+  VARIANT:=custom
 endef
 
 define Package/ffprobe/description
@@ -296,26 +298,26 @@ endef
 Package/ffprobe-custom/description = $(Package/ffprobe/description)
 
 define Package/libffmpeg/Default
-$(call Package/ffmpeg/Default)
- SECTION:=libs
- CATEGORY:=Libraries
- TITLE+= libraries
- DEPENDS+= +libpthread +zlib +libbz2
- PROVIDES:= libffmpeg
+  $(call Package/ffmpeg/Default)
+  SECTION:=libs
+  CATEGORY:=Libraries
+  TITLE+= libraries
+  DEPENDS+= +libpthread +zlib +libbz2
+  PROVIDES:=@libffmpeg
 endef
 
 
 # Package build suppressed when CONFIG_ALL=y
 define Package/libffmpeg-custom
-$(call Package/libffmpeg/Default)
- TITLE+= (custom)
- DEPENDS+= @!ALL \
-           +FFMPEG_CUSTOM_SELECT_libopus:libopus \
-           +PACKAGE_libx264:libx264 +PACKAGE_lame-lib:lame-lib \
-           +FFMPEG_CUSTOM_SELECT_libshine:shine \
-           +PACKAGE_fdk-aac:fdk-aac
- VARIANT:=custom
- MENU:=1
+  $(call Package/libffmpeg/Default)
+  TITLE+= (custom)
+  DEPENDS+= @!ALL \
+    +FFMPEG_CUSTOM_SELECT_libopus:libopus \
+    +PACKAGE_libx264:libx264 +PACKAGE_lame-lib:lame-lib \
+    +FFMPEG_CUSTOM_SELECT_libshine:shine \
+    +PACKAGE_fdk-aac:fdk-aac
+  VARIANT:=custom
+  MENU:=1
 endef
 
 define Package/libffmpeg-custom/config
@@ -330,10 +332,10 @@ endef
 
 
 define Package/libffmpeg-audio-dec
-$(call Package/libffmpeg/Default)
- TITLE+= (audio)
- VARIANT:=audio-dec
- CONFLICTS:=libffmpeg-full
+  $(call Package/libffmpeg/Default)
+  TITLE+= (audio)
+  VARIANT:=audio-dec
+  CONFLICTS:=libffmpeg-mini libffmpeg-custom
 endef
 
 define Package/libffmpeg-audio-dec/description
@@ -344,16 +346,17 @@ endef
 
 
 define Package/libffmpeg-full
-$(call Package/libffmpeg/Default)
- TITLE+= (full)
- DEPENDS+= +alsa-lib +libgnutls +PACKAGE_libopus:libopus \
+  $(call Package/libffmpeg/Default)
+  TITLE+= (full)
+  DEPENDS+= +alsa-lib +libgnutls +PACKAGE_libopus:libopus \
     +PACKAGE_libv4l:libv4l \
     +SOFT_FLOAT:shine \
     +!SOFT_FLOAT:lame-lib \
     +PACKAGE_libx264:libx264 \
     +!PACKAGE_libx264:fdk-aac
- VARIANT:=full
- PROVIDES+=libffmpeg-mini libffmpeg-audio-dec
+  VARIANT:=full
+  PROVIDES:=libffmpeg @libffmpeg-mini @libffmpeg-audio-dec
+  CONFLICTS:=libffmpeg-audio-dec libffmpeg-mini libffmpeg-custom
 endef
 
 
@@ -365,10 +368,10 @@ endef
 
 
 define Package/libffmpeg-mini
-$(call Package/libffmpeg/Default)
- TITLE+= (mini)
- VARIANT:=mini
- CONFLICTS:=libffmpeg-full
+  $(call Package/libffmpeg/Default)
+  TITLE+= (mini)
+  VARIANT:=mini
+  CONFLICTS:=libffmpeg-custom
 endef
 
 define Package/libffmpeg-mini/description
@@ -770,7 +773,7 @@ $(eval $(call BuildPackage,ffmpeg))
 $(eval $(call BuildPackage,ffprobe))
 $(eval $(call BuildPackage,ffmpeg-custom))
 $(eval $(call BuildPackage,ffprobe-custom))
-$(eval $(call BuildPackage,libffmpeg-audio-dec))
 $(eval $(call BuildPackage,libffmpeg-full))
+$(eval $(call BuildPackage,libffmpeg-audio-dec))
 $(eval $(call BuildPackage,libffmpeg-mini))
 $(eval $(call BuildPackage,libffmpeg-custom))
