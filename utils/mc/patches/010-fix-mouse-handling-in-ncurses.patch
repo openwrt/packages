@@ -1,0 +1,68 @@
+From 51bfcb948a07a837b26c4e7463ff18b6443233c4 Mon Sep 17 00:00:00 2001
+From: Egmont Koblinger <egmont@gmail.com>
+Date: Fri, 17 Oct 2025 19:32:47 +0200
+Subject: [PATCH] Ticket #4144: Fix mouse handling in ncurses
+
+mc incorrectly assumed that ncurses's KEY_MOUSE signaled the legacy mouse
+protocol's prefix "\e[M". Instead, it signals if the mouse prefix defined
+in terminfo's "kmous" capability is seen.
+
+This breaks with terminal types that use the SGR extended mouse mode with
+its "\e[<" prefix, including xterm-like descriptions where terminfo
+upgraded this value in version 6.1.
+
+Upstream-Status: Backport [https://github.com/MidnightCommander/mc/commit/51bfcb948a07a837b26c4e7463ff18b6443233c4]
+Signed-off-by: Egmont Koblinger <egmont@gmail.com>
+---
+--- a/lib/tty/key.c
++++ b/lib/tty/key.c
+@@ -2103,12 +2103,11 @@ tty_get_event (struct Gpm_Event *event,
+ #endif /* KEY_MOUSE */
+                           || c == MCKEY_EXTENDED_MOUSE))
+     {
+-        /* Mouse event. See tickets 2956 and 3954 for extended mode detection. */
++        /* Mouse event. See tickets 2956, 3954 and 4144 for extended mode detection. */
+         gboolean extended = c == MCKEY_EXTENDED_MOUSE;
+ 
+ #ifdef KEY_MOUSE
+-        extended = extended || (c == KEY_MOUSE && xmouse_seq == NULL
+-                                && xmouse_extended_seq != NULL);
++        extended = extended || (c == KEY_MOUSE && ncurses_key_mouse_means_extended);
+ #endif /* KEY_MOUSE */
+ 
+         xmouse_get_event (event, extended);
+--- a/lib/tty/mouse.c
++++ b/lib/tty/mouse.c
+@@ -49,6 +49,7 @@ gboolean mouse_enabled = FALSE;
+ int mouse_fd = -1;              /* for when gpm_fd changes to < 0 and the old one must be cleared from select_set */
+ const char *xmouse_seq;
+ const char *xmouse_extended_seq;
++gboolean ncurses_key_mouse_means_extended = FALSE;
+ 
+ /*** file scope macro definitions ****************************************************************/
+ 
+--- a/lib/tty/mouse.h
++++ b/lib/tty/mouse.h
+@@ -103,6 +103,9 @@ extern const char *xmouse_seq;
+ /* String indicating that an SGR extended mouse event has occurred, namely "\E[<" */
+ extern const char *xmouse_extended_seq;
+ 
++/* Whether ncurses's KEY_MOUSE refers to an SGR extended mouse event */
++extern gboolean ncurses_key_mouse_means_extended;
++
+ /*** declarations of public functions ************************************************************/
+ 
+ /* General (i.e. both for xterm and gpm) mouse support definitions */
+--- a/lib/tty/tty.c
++++ b/lib/tty/tty.c
+@@ -408,7 +408,10 @@ tty_init_xterm_support (gboolean is_xter
+     if (xmouse_seq != NULL)
+     {
+         if (strcmp (xmouse_seq, ESC_STR "[<") == 0)
++        {
+             xmouse_seq = ESC_STR "[M";
++            ncurses_key_mouse_means_extended = TRUE;
++        }
+ 
+         xmouse_extended_seq = ESC_STR "[<";
+     }

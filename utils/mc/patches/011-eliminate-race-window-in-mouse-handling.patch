@@ -1,0 +1,77 @@
+From 8800d96150f49dbea62b0fce6b21ffc28144e48b Mon Sep 17 00:00:00 2001
+From: Egmont Koblinger <egmont@gmail.com>
+Date: Fri, 17 Oct 2025 19:38:20 +0200
+Subject: [PATCH] Eliminate a tiny-tiny race window in mouse handling
+
+Switching on mouse support (1000 or 1002), followed by enabling extended
+mode (1006) in a separate step, or switching them off in the opposite
+order, if combined with bad alignment of all other stars (printf's output
+buffer getting full in between and thus flushing it, or some transport
+layer splitting the data there) could theoretically leave a tiny-tiny
+race window where the terminal could send legacy mouse coordinates, which,
+in turn, wouldn't cause any problem.
+
+Still, let's do it in an atomic step. Swapping the order would also have
+been a good solution.
+
+Upstream-Status: Backport [https://github.com/MidnightCommander/mc/commit/8800d96150f49dbea62b0fce6b21ffc28144e48b]
+Signed-off-by: Egmont Koblinger <egmont@gmail.com>
+---
+--- a/lib/tty/mouse.c
++++ b/lib/tty/mouse.c
+@@ -139,11 +139,8 @@ enable_mouse (void)
+         /* save old highlight mouse tracking */
+         printf (ESC_STR "[?1001s");
+ 
+-        /* enable mouse tracking */
+-        printf (ESC_STR "[?1000h");
+-
+-        /* enable SGR extended mouse reporting */
+-        printf (ESC_STR "[?1006h");
++        /* enable mouse tracking and SGR extended mouse reporting */
++        printf (ESC_STR "[?1000;1006h");
+ 
+         fflush (stdout);
+         mouse_enabled = TRUE;
+@@ -153,11 +150,8 @@ enable_mouse (void)
+         /* save old highlight mouse tracking */
+         printf (ESC_STR "[?1001s");
+ 
+-        /* enable mouse tracking */
+-        printf (ESC_STR "[?1002h");
+-
+-        /* enable SGR extended mouse reporting */
+-        printf (ESC_STR "[?1006h");
++        /* enable mouse tracking and SGR extended mouse reporting */
++        printf (ESC_STR "[?1002;1006h");
+ 
+         fflush (stdout);
+         mouse_enabled = TRUE;
+@@ -186,11 +180,8 @@ disable_mouse (void)
+         break;
+ #endif
+     case MOUSE_XTERM_NORMAL_TRACKING:
+-        /* disable SGR extended mouse reporting */
+-        printf (ESC_STR "[?1006l");
+-
+-        /* disable mouse tracking */
+-        printf (ESC_STR "[?1000l");
++        /* disable SGR extended mouse reporting and mouse tracking */
++        printf (ESC_STR "[?1006;1000l");
+ 
+         /* restore old highlight mouse tracking */
+         printf (ESC_STR "[?1001r");
+@@ -198,11 +189,8 @@ disable_mouse (void)
+         fflush (stdout);
+         break;
+     case MOUSE_XTERM_BUTTON_EVENT_TRACKING:
+-        /* disable SGR extended mouse reporting */
+-        printf (ESC_STR "[?1006l");
+-
+-        /* disable mouse tracking */
+-        printf (ESC_STR "[?1002l");
++        /* disable SGR extended mouse reporting and mouse tracking */
++        printf (ESC_STR "[?1006;1002l");
+ 
+         /* restore old highlight mouse tracking */
+         printf (ESC_STR "[?1001r");
