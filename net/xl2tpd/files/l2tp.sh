@@ -57,7 +57,7 @@ proto_l2tp_setup() {
 
 	json_get_vars server hostname
 	host="${server%:*}"
-	for ip in $(resolveip -t 5 "$host"); do
+	for ip in $(resolveip -4 -t 5 "$host"); do
 		( proto_add_host_dependency "$interface" "$ip" )
 		serv_addr=1
 	done
