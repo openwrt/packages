@@ -207,21 +207,26 @@ auto is_enabled(const uci::package& pkg) -> bool
 void init_lan()
 {
     std::exception_ptr ex;
+    std::exception_ptr thread_ex;
     std::unique_ptr<uci::package> config;
-    bool config_enabled = false;
-    std::mutex configuring;
+    std::promise<bool> enabled;
+    auto config_enabled = enabled.get_future();
 
-    configuring.lock();
-    auto thrd = std::thread([&config, &config_enabled, &configuring, &ex] {
+    auto thrd = std::thread([&config, &enabled, &thread_ex] {
+        auto answered = false;
         try {
             config = std::make_unique<uci::package>("nginx");
-            config_enabled = is_enabled(*config);
-            configuring.unlock();
-            check_ssl(*config, config_enabled);
+            const auto uci_enabled = is_enabled(*config);
+            enabled.set_value(uci_enabled);
+            answered = true;
+            check_ssl(*config, uci_enabled);
         }
         catch (...) {
             std::cerr << "init_lan error: checking UCI file /etc/config/nginx\n";
-            ex = std::current_exception();
+            thread_ex = std::current_exception();
+            if (!answered) {
+                enabled.set_value(false);
+            }
         }
     });
 
@@ -233,8 +238,7 @@ void init_lan()
         ex = std::current_exception();
     }
 
-    configuring.lock();
-    if (config_enabled) {
+    if (config_enabled.get()) {
         try {
             init_uci(*config);
         }
@@ -246,6 +250,9 @@ void init_lan()
     }
 
     thrd.join();
+    if (thread_ex) {
+        std::rethrow_exception(thread_ex);
+    }
     if (ex) {
         std::rethrow_exception(ex);
     }
