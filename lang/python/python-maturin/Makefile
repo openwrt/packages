@@ -5,11 +5,17 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-maturin
-PKG_VERSION:=1.9.6
-PKG_RELEASE:=1
+PKG_VERSION:=1.15.0
+PKG_RELEASE:=2
 
 PYPI_NAME:=maturin
-PKG_HASH:=2c2ae37144811d365509889ed7220b0598487f1278c2441829c3abf56cc6324a
+PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION)-vendor.tar.zst
+PKG_SOURCE_URL:=@OPENWRT
+PKG_SOURCE_PROTO:=cargo-vendor-archive
+PKG_VENDOR_FILE:=$(PYPI_NAME)-$(PKG_VERSION).tar.gz
+PKG_VENDOR_URL:=https://files.pythonhosted.org/packages/source/m/$(PYPI_NAME)
+PKG_VENDOR_HASH:=94b26cc8e8aba61a5f2099715fe640e18c5f678e9a500408b38761263954228a
+PKG_HASH:=0572e3feb48168bd94c3c1a7f624d860aa44ef7ac50fc9619ac93a8ca786c900
 
 PKG_MAINTAINER:=Luca Barbato <lu_zero@luminem.org>
 PKG_LICENSE:=Apache-2.0 MIT
@@ -30,6 +36,7 @@ include $(INCLUDE_DIR)/host-build.mk
 include $(INCLUDE_DIR)/package.mk
 include ../python3-package.mk
 include ../python3-host-build.mk
+include $(INCLUDE_DIR)/rust-values.mk
 
 define Package/python3-maturin
   SECTION:=lang

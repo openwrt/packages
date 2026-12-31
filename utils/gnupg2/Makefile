@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gnupg
-PKG_VERSION:=2.4.8
+PKG_VERSION:=2.5.25
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://gnupg.org/ftp/gcrypt/gnupg
-PKG_HASH:=b58c80d79b04d3243ff49c1c3fc6b5f83138eb3784689563bcdd060595318616
+PKG_HASH:=cb92f9dd4815d2206682a0eb93e9dec884cf9bcead374ae6a7ca91df9f250091
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -34,19 +34,21 @@ define Package/gnupg2/Default
   SUBMENU:=Encryption
   DEPENDS:=+libgpg-error +libnpth +libassuan +libksba +libgcrypt +zlib +libncurses +libreadline $(ICONV_DEPENDS) $(INTL_DEPENDS)
   TITLE:=GNU privacy guard (version 2) - a free PGP replacement
-  URL:=http://www.gnupg.org/
+  URL:=https://gnupg.org/
 endef
 
 define Package/gnupg2
   $(call Package/gnupg2/Default)
   MENU:=1
   ALTERNATIVES:=300:/usr/bin/gpg:/usr/bin/gpg2
+  PROVIDES:=gnupg
 endef
 
 define Package/gpgv2
   $(call Package/gnupg2/Default)
   TITLE:=GnuPG signature verification only (version 2)
   ALTERNATIVES:=300:/usr/bin/gpgv:/usr/bin/gpgv2
+  PROVIDES:=gpgv
 endef
 
 define Package/gnupg2-dirmngr
@@ -57,8 +59,9 @@ endef
 
 define Package/gnupg2-utils
   $(call Package/gnupg2/Default)
-  DEPENDS:=gnupg2 +libcurl
+  DEPENDS:=+gnupg2 +libcurl
   TITLE:=Key management utilities for GnuPG (version 2)
+  PROVIDES:=gnupg-utils
 endef
 
 define Package/gnupg2/description
@@ -86,7 +89,7 @@ access to OCSP providers.  Dirmngr is invoked internally by 'gpg',
 endef
 
 define Package/gnupg2-utils/description
- Key management utilies for GnuPG (version 2).
+ Key management utilities for GnuPG (version 2).
  This package is needed to import keys from a keyserver.
 endef
 

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=httptunnel
 PKG_VERSION:=3.3
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/larsbrinkhoff/httptunnel.git
@@ -24,7 +24,7 @@ define Package/httptunnel
  TITLE:=Bidirectional data stream tunnelled in HTTP requests.
  SECTION:=net
  CATEGORY:=Network
- URL:=http://github.com/larsbrinkhoff/httptunnel.git
+ URL:=https://github.com/larsbrinkhoff/httptunnel
 endef
 
 define Package/httptunnel/description

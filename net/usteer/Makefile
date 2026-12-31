@@ -3,13 +3,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=usteer
-PKG_SOURCE_DATE:=2025-10-04
-PKG_SOURCE_VERSION:=1d6524c6e6b58853f053c7816249a8f68ad9b0e8
+PKG_SOURCE_DATE:=2026-12-16
+PKG_SOURCE_VERSION:=e6549816573ec55f77aa5228db1d59db7299eb24
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=https://git.openwrt.org/project/usteer.git
-PKG_MIRROR_HASH:=5f0525c441a023c07e6cb1b9e895ee0fdd84cd67043a905c2954caaa934e4eb8
+PKG_MIRROR_HASH:=5f8078883e9325920a97d45f8840649d8f1eacc5788c5531fac97da36b458e06
 
 PKG_MAINTAINER:=David Bauer <mail@david-bauer.net>
 PKG_LICENSE:=GPL-2.0-only
@@ -29,6 +29,8 @@ endef
 define Package/usteer/conffiles
 /etc/config/usteer
 endef
+
+TARGET_CFLAGS += -Wno-unused-result
 
 define Package/usteer/install
 	$(INSTALL_DIR) $(1)/sbin $(1)/etc/init.d $(1)/etc/config

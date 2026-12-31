@@ -1,0 +1,21 @@
+From 09437c2de1e7b0a8231d212ccad9740af48aa683 Mon Sep 17 00:00:00 2001
+From: quest <quest@mac.com>
+Date: Tue, 6 May 2025 18:59:03 -1000
+Subject: [PATCH] Fix usage definition in main.c
+
+Backport the upstream prototype. GCC 15 defaults to C23, where an
+empty parameter list declares a function taking no arguments.
+
+Upstream-Status: Backport [https://github.com/netdiscover-scanner/netdiscover/commit/09437c2de1e7b0a8231d212ccad9740af48aa683]
+
+--- a/src/main.c
++++ b/src/main.c
+@@ -51,7 +51,7 @@ void *inject_arp(void *arg);
+ void *screen_refresh(void *arg);
+ void *parsable_screen_refresh(void *arg);
+ void scan_range(char *disp, char *sip);
+-void usage();
++void usage(char *comando);
+ 
+ char *current_network;
+ int parsable_output;

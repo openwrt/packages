@@ -1,19 +1,22 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libjwt
-PKG_VERSION:=1.17.1
+PKG_VERSION:=3.8.0
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/benmcollins/libjwt/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=568cb5c272622e6ae045708594f1eded64fbfc101112d20de51875fce7653c83
+PKG_HASH:=7af71a58aa4b3ebd487361000c80191624a07883436cb1b5f5303488f29778ec
 
 PKG_LICENSE:=MPL-2.0
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 
 CMAKE_OPTIONS += \
-        -DBUILD_SHARED_LIBS=ON
+	-DBUILD_SHARED_LIBS=ON \
+	-DWITH_GNUTLS=OFF \
+	-DWITH_MBEDTLS=OFF \
+	-DWITH_TESTS=OFF
 CMAKE_INSTALL:=1
 
 include $(INCLUDE_DIR)/package.mk
@@ -25,7 +28,7 @@ define Package/libjwt
   TITLE:=libjwt
   URL:=https://github.com/benmcollins/libjwt
   DEPENDS:=+libopenssl +jansson
-  ABI_VERSION:=0
+  ABI_VERSION:=14
 endef
 
 define Package/libjwt/description
@@ -36,8 +39,7 @@ endef
 
 define Package/libjwt/install
 	$(INSTALL_DIR) $(1)/usr/lib
-	$(INSTALL_DATA) $(PKG_INSTALL_DIR)/usr/lib/libjwt.so $(1)/usr/lib/libjwt.so.0
-	$(LN) libjwt.so.0 $(1)/usr/lib/libjwt.so
+	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libjwt.so* $(1)/usr/lib/
 endef
 
 $(eval $(call BuildPackage,libjwt))

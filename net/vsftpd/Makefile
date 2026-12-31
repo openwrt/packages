@@ -9,14 +9,15 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=vsftpd
 PKG_VERSION:=3.0.5
-PKG_RELEASE:=6
+PKG_RELEASE:=10
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://security.appspot.com/downloads/
 PKG_HASH:=26b602ae454b0ba6d99ef44a09b6b9e0dfa7f67228106736df1f278c70bc91d3
 
 PKG_MAINTAINER:=Cezary Jackiewicz <cezary@eko.one.pl>
-PKG_LICENSE:=GPLv2
+PKG_LICENSE:=GPL-2.0-only
+PKG_LICENSE_FILES:=COPYING COPYRIGHT LICENSE
 PKG_CPE_ID:=cpe:/a:vsftpd_project:vsftpd
 
 include $(INCLUDE_DIR)/package.mk
@@ -27,6 +28,7 @@ define Package/vsftpd/Default
   CATEGORY:=Network
   TITLE:=Fast and secure FTP server
   URL:=https://security.appspot.com/vsftpd.html
+  DEPENDS+=+USE_GLIBC:libcrypt-compat
 endef
 
 
@@ -39,6 +41,7 @@ endef
 define Package/vsftpd-tls
 $(call Package/vsftpd/Default)
   VARIANT:=tls
+  CONFLICTS:=vsftpd
   TITLE+= (TLS)
   DEPENDS+=+libopenssl
 endef

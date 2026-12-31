@@ -13,15 +13,15 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nmap
-PKG_VERSION:=7.95
-PKG_RELEASE:=1
+PKG_VERSION:=7.993
+PKG_RELEASE:=2
 PKG_MAINTAINER:=Nuno Gonçalves <nunojpg@gmail.com>
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://nmap.org/dist/
-PKG_HASH:=e14ab530e47b5afd88f1c8a2bac7f89cd8fe6b478e22d255c5b9bddb7a1c5778
+PKG_HASH:=270e55f04915bfcecb5db8feb959d4c5ba86a48c094520a4f1c07571e1c79c59
 
-PKG_LICENSE:=NPSL-0.94-or-NPSL-0.95
+PKG_LICENSE:=NPSL-0.95
 PKG_LICENSE_FILES:=LICENSE
 PKG_CPE_ID:=cpe:/a:nmap:nmap
 
@@ -29,7 +29,6 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_DEPENDS:=python-setuptools/host
 PKG_INSTALL:=1
 PYTHON3_PKG_BUILD:=0
-PYTHON3_PKG_FORCE_DISTUTILS_SETUP:=1
 
 include $(INCLUDE_DIR)/package.mk
 include ../../lang/python/python3-package.mk
@@ -57,6 +56,7 @@ define Package/nmap-ssl
 $(call Package/nmap/default)
   DEPENDS:=$(NMAP_DEPENDS) $(SSL_DEPENDS)
   VARIANT:=ssl
+  CONFLICTS:=nmap
   TITLE:=Nmap (with OpenSSL support)
 endef
 
@@ -64,6 +64,7 @@ define Package/nmap-full
 $(call Package/nmap/default)
   DEPENDS:=$(NMAP_DEPENDS) $(SSL_DEPENDS) +liblua5.4 +libssh2
   VARIANT:=full
+  CONFLICTS:=nmap nmap-ssl
   TITLE:=Nmap (with OpenSSL and scripting support)
 endef
 
@@ -78,6 +79,7 @@ define Package/ncat-ssl
 $(call Package/nmap/default)
   DEPENDS:=$(NCAT_DEPENDS) $(SSL_DEPENDS)
   VARIANT:=ssl
+  CONFLICTS:=ncat
   TITLE:=Ncat (with OpenSSL support)
 endef
 
@@ -85,6 +87,7 @@ define Package/ncat-full
 $(call Package/nmap/default)
   DEPENDS:=$(NCAT_DEPENDS) $(SSL_DEPENDS) +liblua5.4
   VARIANT:=full
+  CONFLICTS:=ncat ncat-ssl
   TITLE:=Ncat (with OpenSSL and scripting support)
 endef
 
@@ -99,6 +102,7 @@ define Package/nping-ssl
 $(call Package/nmap/default)
   DEPENDS:=$(NPING_DEPENDS) $(SSL_DEPENDS)
   VARIANT:=ssl
+  CONFLICTS:=nping
   TITLE:=Nping (with OpenSSL support)
 endef
 
@@ -147,7 +151,7 @@ CONFIGURE_VARS += \
 	ac_cv_dnet_bsd_bpf=no
 
 PYTHON3_PKG_SETUP_DIR:=ndiff
-PYTHON3_PKG_SETUP_ARGS:=
+PYTHON3_PKG_WHEEL_NAME:=ndiff
 
 define Build/Compile
 	$(call Build/Compile/Default,)

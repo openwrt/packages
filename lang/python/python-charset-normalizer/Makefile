@@ -8,26 +8,37 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-charset-normalizer
-PKG_VERSION:=3.3.2
+PKG_VERSION:=3.5.3
 PKG_RELEASE:=1
 
 PYPI_NAME:=charset-normalizer
-PKG_HASH:=f30c3cb33b24454a82faecaf01b19c18562b1e89558fb6c56de4d9118a032fd5
+PYPI_SOURCE_NAME:=charset_normalizer
+PKG_HASH:=a250888753faa289e2997962fbb17c4960cbdb58575533ca6fceee68c224bdff
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
-PKG_MAINTAINER:=Jeffery To <jeffery.to@gmail.com>
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
+
+HOST_BUILD_DEPENDS:= \
+	python3/host \
+	python-build/host \
+	python-installer/host \
+	python-wheel/host \
+	python-setuptools/host
+PKG_BUILD_DEPENDS:=python-setuptools/host
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/host-build.mk
 include ../python3-package.mk
+include ../python3-host-build.mk
 
 define Package/python3-charset-normalizer
   SECTION:=lang
   CATEGORY:=Languages
   SUBMENU:=Python
   TITLE:=Real First Universal Charset Detector
-  URL:=https://github.com/Ousret/charset_normalizer
+  URL:=https://github.com/jawah/charset_normalizer
   DEPENDS:=+python3-light +python3-codecs +python3-logging
 endef
 
@@ -41,3 +52,4 @@ endef
 $(eval $(call Py3Package,python3-charset-normalizer))
 $(eval $(call BuildPackage,python3-charset-normalizer))
 $(eval $(call BuildPackage,python3-charset-normalizer-src))
+$(eval $(call HostBuild))

@@ -3,16 +3,19 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tayga
-PKG_VERSION:=0.9.5
+PKG_VERSION:=0.9.7
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/apalrd/tayga/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=d44cc1158f60623d1bcd245f811957a162092c8f5e725489438de12e5500ae49
+PKG_HASH:=dbb37813e3b27c2d60a48b4ae246b80c730704e3aaa0ce34cb784d461b27feb3
+#PKG_SOURCE_PROTO:=git
+#PKG_SOURCE_URL:=https://github.com/apalrd/tayga.git
+#PKG_SOURCE_VERSION:=64d331fab3830d80fd4e55d73d85b69ebd1c2c38
+#PKG_SOURCE_DATE:=2026-12-23
 PKG_LICENSE:=GPL-2.0-or-later
-PKG_LICENSE_FILES:=COPYING
-
-PKG_FIXUP:=autoreconf
+PKG_LICENSE_FILES:=LICENSE
+PKG_MAINTAINER:=Goetz Goerisch <goetz+git@goerisch.eu>
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -22,7 +25,6 @@ define Package/tayga
   DEPENDS:=+ip @IPV6 +kmod-tun
   TITLE:=Out-of-kernel stateless NAT64 implementation
   URL:=https://github.com/apalrd/tayga/
-  MAINTAINER:=Ondrej Caletka <ondrej@caletka.cz>
 endef
 
 define Package/tayga/description

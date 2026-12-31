@@ -1,0 +1,24 @@
+From bde76fb717c8e56e5859472ba1e890abc5b94e63 Mon Sep 17 00:00:00 2001
+From: Sam James <sam@gentoo.org>
+Date: Tue, 18 Apr 2023 08:12:21 +0100
+Subject: [PATCH] JSON: Fix build with GCC 13
+
+GCC 13 (as usual for new compiler releases) shuffles around some internal includes so some
+are no longer transitively included.
+
+See https://gnu.org/software/gcc/gcc-13/porting_to.html.
+
+Bug: https://bugs.gentoo.org/895122
+
+Upstream-Status: Backport [libshared commit bde76fb717c8]
+---
+--- a/src/libshared/src/JSON.h
++++ b/src/libshared/src/JSON.h
+@@ -27,6 +27,7 @@
+ #ifndef INCLUDED_JSON
+ #define INCLUDED_JSON
+ 
++#include <cstdint>
+ #include <map>
+ #include <vector>
+ #include <string>

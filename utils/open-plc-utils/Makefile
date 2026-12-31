@@ -8,12 +8,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=open-plc-utils
-PKG_RELEASE:=6
+PKG_SOURCE_DATE:=2026-09-08
+PKG_SOURCE_VERSION:=5e0295719d70058221273ac0e780fcd82e28ea0f
+PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/qca/open-plc-utils.git
-PKG_SOURCE_VERSION:=1ba7d5a042e4e8ff6858b08e113eec5dc4e89cf2
-PKG_MIRROR_HASH:=8a3c22fc9acf700b9ac5ba9a8ca4c27577173ad9401c65e78ab0076374bb03e4
+PKG_MIRROR_HASH:=fd8c698c9c6c03f777d22c6389d999ad5adfb94d6f01dfd9000db4b0c226228d
 
 PKG_MAINTAINER:=Michael Heimpold <mhei@heimpold.de>
 
@@ -79,9 +80,8 @@ define Build/Compile
 		EXTRA_CFLAGS="$(TARGET_CPPFLAGS) $(TARGET_CFLAGS)" \
 		LDFLAGS="$(TARGET_CFLAGS) $(TARGET_LDFLAGS)" \
 		CROSS="$(TARGET_CROSS)" \
-		ROOTFS="$(PKG_INSTALL_DIR)" \
-		OWNER="$(shell id -u $(shell whoami))" \
-		GROUP="$(shell id -g $(shell whoami))" \
+		DESTDIR="$(PKG_INSTALL_DIR)" \
+		prefix="/usr" \
 		all install
 endef
 
@@ -92,7 +92,7 @@ endef
 define BuildPlugin
   define Package/$(1)/install
 	$(INSTALL_DIR) $$(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/local/bin/$(subst open-plc-utils-,,$(1)) \
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/$(subst open-plc-utils-,,$(1)) \
 		$$(1)/usr/bin/
   endef
 

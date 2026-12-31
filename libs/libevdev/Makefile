@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libevdev
-PKG_VERSION:=1.13.4
+PKG_VERSION:=1.14.0
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://www.freedesktop.org/software/libevdev/
-PKG_HASH:=f00ab8d42ad8b905296fab67e13b871f1a424839331516642100f82ad88127cd
+PKG_HASH:=5a0966c7110648665983848bad696c7acba614a2160d2865d535397101007332
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=MIT
@@ -24,6 +24,7 @@ define Package/libevdev
   CATEGORY:=Libraries
   TITLE:=a wrapper library for evdev devices
   URL:=https://www.freedesktop.org/wiki/Software/libevdev/
+  DEPENDS:=input-support
 endef
 
 define Package/libevdev/description

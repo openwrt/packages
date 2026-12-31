@@ -79,13 +79,16 @@ add_sync_file() {
 }
 
 is_sync_file() {
+	[ -z "$1" ] || [ -z "$SYNC_FILES_LIST" ] && return 1
 	list_contains SYNC_FILES_LIST "$1"
 }
 
 is_sync_file_in_folder() {
- 	local f="$1"
-	while [ "$f" != "" ]; do
+	local f="$1"
+	[ -z "$SYNC_FILES_LIST" ] && return 1
+	while [ "${f%/*}" != "$f" ]; do
 		f="${f%/*}"
+		[ -z "$f" ] && break
 		if list_contains SYNC_FILES_LIST "$f"; then
 			return 0
 		fi
@@ -232,6 +235,7 @@ _notify_fault() {
 _notify_sync() {
 	[ -z "$RSYNC_SOURCE" ] && return
 	[ -z "$RSYNC_TARGET" ] && return
+	[ -z "$SYNC_FILES_LIST" ] && return
 
 	if ! is_update_target; then
 		log_notice "skip $RSYNC_TARGET. Update target not set. To set use \"set_update_target 1\""

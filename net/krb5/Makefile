@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=krb5
-PKG_VERSION:=1.22.1
+PKG_VERSION:=1.22.5
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=W. Michael Petullo <mike@flyn.org>
@@ -19,7 +19,7 @@ PKG_CPE_ID:=cpe:/a:mit:kerberos_5
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://web.mit.edu/kerberos/dist/krb5/1.22
-PKG_HASH:=1a8832b8cad923ebbf1394f67e2efcf41e3a49f460285a66e35adec8fa0053af
+PKG_HASH:=b46a99a5e56ea8f027e9315dd0a149f37b72257d56c61d415d6293d43674f43d
 
 PKG_BUILD_PARALLEL:=1
 PKG_INSTALL:=1
@@ -42,13 +42,22 @@ define Package/krb5-libs
 	TITLE:=Kerberos
 	DEPENDS:=+libncurses +libss +libcomerr
 	TITLE:=Kerberos 5 Shared Libraries
-	URL:=http://web.mit.edu/kerberos/
+	URL:=https://web.mit.edu/kerberos/
+endef
+
+define Package/krb5-libs/conffiles
+/etc/krb5.conf
+/etc/krb5.keytab
 endef
 
 define Package/krb5-server
 	$(call Package/krb5/Default)
 	DEPENDS:=+krb5-libs +libpthread
 	TITLE:=Kerberos 5 Server
+endef
+
+define Package/krb5-server/conffiles
+/etc/krb5kdc/
 endef
 
 define Package/krb5-server-extras
@@ -64,7 +73,7 @@ define Package/krb5-client
 endef
 
 define Package/krb5/description
-  Kerberos is a network authentication protocol. 
+  Kerberos is a network authentication protocol.
   It is designed to provide strong authentication for client/server applications by using secret-key cryptography.
 endef
 

@@ -3,12 +3,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=telegraf
-PKG_VERSION:=1.37.0
+PKG_VERSION:=1.41.0
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/influxdata/telegraf/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=1f05448f5026bff30f8a2b7ec04936c7967b7bb28d86d09f15a617c02071bb77
+PKG_HASH:=8146fbfcff3a00c7031fa6f2a6cc94288d719d86fe70c717d5c7c66f2a69c5f8
 
 PKG_MAINTAINER:=Niklas Thorild <niklas@thorild.se>
 PKG_LICENSE:=MIT
@@ -22,16 +22,17 @@ GO_PKG:=github.com/influxdata/telegraf
 GO_PKG_BUILD_PKG:=github.com/influxdata/telegraf/cmd/telegraf
 GO_PKG_LDFLAGS_X := \
   github.com/influxdata/telegraf/internal.Version=$(PKG_VERSION) \
-  github.com/influxdata/telegraf/internal.Branch=HEAD \
-  github.com/influxdata/telegraf/internal.Commit=f80cc596
+  github.com/influxdata/telegraf/internal.Branch=HEAD
 
-ifeq ($(CONFIG_mips)$(CONFIG_mipsel),y)
+ifneq ($(filter arm mips mipsel,$(ARCH)),)
   TARGET_LDFLAGS += -static
 endif
 
 TELEGRAF_SMALL_PLUGINS:=custom \
 	inputs.cpu \
+	inputs.disk \
 	inputs.ethtool \
+	inputs.http \
 	inputs.internal \
 	inputs.interrupts \
 	inputs.ipset \
@@ -43,7 +44,6 @@ TELEGRAF_SMALL_PLUGINS:=custom \
 	inputs.ping \
 	inputs.processes \
 	inputs.procstat \
-	inputs.prometheus \
 	inputs.sensors \
 	inputs.snmp \
 	inputs.socket_listener \
@@ -66,22 +66,23 @@ include $(INCLUDE_DIR)/package.mk
 include ../../lang/golang/golang-package.mk
 
 define Package/telegraf/Default
-	SECTION:=utils
-	CATEGORY:=Utilities
-	TITLE:=Telegraf
-	DEPENDS:=$(GO_ARCH_DEPENDS)
+  SECTION:=utils
+  CATEGORY:=Utilities
+  TITLE:=Telegraf
+  DEPENDS:=$(GO_ARCH_DEPENDS)
 endef
 
 define Package/telegraf-full
-	$(call Package/telegraf/Default)
-	TITLE+= (Full)
-	VARIANT:=full
+  $(call Package/telegraf/Default)
+  TITLE+= (Full)
+  VARIANT:=full
+  CONFLICTS:=telegraf
 endef
 
 define Package/telegraf
-	$(call Package/telegraf/Default)
-	TITLE+= (Small)
-	VARIANT:=small
+  $(call Package/telegraf/Default)
+  TITLE+= (Small)
+  VARIANT:=small
 endef
 
 define Package/telegraf/description/Default

@@ -1,0 +1,67 @@
+From fa6abea8c982b69cc0d127275c022734fdfac8a4 Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Sat, 26 Dec 2026 22:25:45 +0000
+Subject: [PATCH] Compile the SDL panel only when SDL2 is linked (#12834)
+
+Panel_sdl.hpp turns the SDL panel on as soon as it finds the SDL2
+headers, but only some of the native environments link the library. The
+buildroot environment does not, so it fails to link when the headers
+happen to be installed:
+
+  undefined reference to `SDL_CreateThread'
+
+Set MESHTASTIC_USE_SDL where pkg-config finds SDL2 and check it in the
+header, the same way as MESHTASTIC_USE_AVAHI. Buildroot users who add
+the flags of SDL2 to PLATFORMIO_BUILD_FLAGS have to set it there too.
+
+Upstream-Status: Backport [https://github.com/meshtastic/firmware/commit/fa6abea8c982b69cc0d127275c022734fdfac8a4]
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+---
+ src/graphics/Panel_sdl.hpp                         | 4 ++--
+ variants/native/portduino-buildroot/platformio.ini | 1 +
+ variants/native/portduino/platformio.ini           | 2 ++
+ 3 files changed, 5 insertions(+), 2 deletions(-)
+
+--- a/src/graphics/Panel_sdl.hpp
++++ b/src/graphics/Panel_sdl.hpp
+@@ -22,10 +22,10 @@ Porting for SDL:
+ 
+ #define SDL_MAIN_HANDLED
+ // cppcheck-suppress preprocessorErrorDirective
+-#if __has_include(<SDL2/SDL.h>)
++#if defined(MESHTASTIC_USE_SDL) && __has_include(<SDL2/SDL.h>)
+ #include <SDL2/SDL.h>
+ #include <SDL2/SDL_main.h>
+-#elif __has_include(<SDL.h>)
++#elif defined(MESHTASTIC_USE_SDL) && __has_include(<SDL.h>)
+ #include <SDL.h>
+ #include <SDL_main.h>
+ #endif
+--- a/variants/native/portduino-buildroot/platformio.ini
++++ b/variants/native/portduino-buildroot/platformio.ini
+@@ -2,6 +2,7 @@
+ extends = portduino_base
+ ; Optional libraries should be appended to `PLATFORMIO_BUILD_FLAGS`
+ ; environment variable in the buildroot environment.
++; The SDL panel needs `-DMESHTASTIC_USE_SDL=1` there next to the flags of SDL2.
+ build_flags = ${portduino_base.build_flags} -O0 -I variants/native/portduino-buildroot
+ board = buildroot
+ board_level = extra
+--- a/variants/native/portduino/platformio.ini
++++ b/variants/native/portduino/platformio.ini
+@@ -19,6 +19,7 @@ build_flags = ${native_base.build_flags}
+   !pkg-config --libs libulfius --silence-errors || :
+   !pkg-config --libs openssl --silence-errors || :
+   !pkg-config --cflags --libs sdl2 --silence-errors || :
++  !pkg-config --exists sdl2 && echo -DMESHTASTIC_USE_SDL=1 || :
+   !pkg-config --cflags --libs libbsd-overlay --silence-errors || :
+ 
+ [env:native-tft]
+@@ -45,6 +46,7 @@ build_flags = ${native_base.build_flags}
+   !pkg-config --libs libulfius --silence-errors || :
+   !pkg-config --libs openssl --silence-errors || :
+   !pkg-config --cflags --libs sdl2 --silence-errors || :
++  !pkg-config --exists sdl2 && echo -DMESHTASTIC_USE_SDL=1 || :
+   !pkg-config --cflags --libs libbsd-overlay --silence-errors || :
+ build_src_filter =
+   ${native_base.build_src_filter}

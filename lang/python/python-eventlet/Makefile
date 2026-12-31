@@ -8,15 +8,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-eventlet
-PKG_VERSION:=0.40.3
+PKG_VERSION:=0.41.4
 PKG_RELEASE:=1
 
 PYPI_NAME:=eventlet
-PKG_HASH:=290852db0065d78cec17a821b78c8a51cafb820a792796a354592ae4d5fceeb0
+PKG_HASH:=8921bea095741145b8a075e0d1ea3395b9518512926256a41ea0cb60bd57f73b
 
-PKG_MAINTAINER:=Jan Pavlinec <jan.pavlinec1@gmail.com>
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
+PKG_CPE_ID:=cpe:/a:eventlet:eventlet
 
 PKG_BUILD_DEPENDS:= \
 	python3/host \
@@ -38,10 +39,9 @@ define Package/python3-eventlet
 	+python3-light \
 	+python3-dns \
 	+python3-greenlet \
-	+python3-email \
+	+python3-urllib \
 	+python3-logging \
-	+python3-openssl \
-	+python3-urllib
+	+python3-openssl
 endef
 
 define Package/python3-eventlet/description

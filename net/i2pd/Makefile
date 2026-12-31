@@ -1,7 +1,7 @@
 #
 # Copyright (C) 2015, 2016 gxcreator
 # Copyright (C) 2017 OpenWrt.org
-# Copyright (C) 2021-2024 PurpleI2P team
+# Copyright (C) 2021-2026 PurpleI2P team
 #
 # This is free software, licensed under the GNU General Public License v2.
 # See /LICENSE for more information.
@@ -10,14 +10,14 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=i2pd
-PKG_VERSION:=2.58.0
-PKG_RELEASE:=2
+PKG_VERSION:=3.0.0.1
+PKG_RELEASE:=1
 PKG_BUILD_PARALLEL:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/PurpleI2P/i2pd
 PKG_SOURCE_VERSION:=$(PKG_VERSION)
-PKG_MIRROR_HASH:=e2a8374e12d8df40b35974fd9d7d10b1c37461f41bbdb6ae09c22ecca6da4a53
+PKG_MIRROR_HASH:=f66eb344caa4e0ad305238b84b4f90a3c79cde3533dfe34b104b8e2cb2958710
 
 PKG_MAINTAINER:=David Yang <mmyangfl@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
@@ -29,12 +29,12 @@ PKG_BUILD_DEPENDS:=boost
 include $(INCLUDE_DIR)/package.mk
 
 define Package/i2pd
-	SECTION:=net
-	CATEGORY:=Network
-	DEPENDS:=+libopenssl +boost +boost-program_options +libatomic +zlib
-	TITLE:=full-featured C++ implementation of I2P client
-	URL:=https://github.com/PurpleI2P/i2pd
-	USERID:=i2pd:i2pd
+  SECTION:=net
+  CATEGORY:=Network
+  DEPENDS:=+libopenssl +boost +boost-json +boost-program_options +boost-url +libatomic +zlib
+  TITLE:=full-featured C++ implementation of I2P client
+  URL:=https://github.com/PurpleI2P/i2pd
+  USERID:=i2pd:i2pd
 endef
 
 define Package/i2pd/description

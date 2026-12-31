@@ -22,6 +22,23 @@ PYTHON3PATH:=$(PYTHON3_LIB_DIR):$(STAGING_DIR)/$(PYTHON3_PKG_DIR):$(PKG_INSTALL_
 
 -include $(PYTHON3_LIB_DIR)/openwrt/Makefile-vars
 
+# Error if shebang to host python interpreter would exceed 127 characters
+# (124 characters plus shebang and newline)
+# This is used to alert user when python-installer would fail to correctly
+# set a Python program's shebang line.
+# See https://github.com/openwrt/packages/issues/28310
+PYTHON3_PKG_HOST_BIN_MAX_PATH_LEN:=124
+
+define CheckHostPythonShebang
+	set -e; \
+	HOST_PYTHON3_BIN="$(HOST_PYTHON3_BIN)"; \
+	if \
+		[ $$$${#HOST_PYTHON3_BIN} -gt $(PYTHON3_PKG_HOST_BIN_MAX_PATH_LEN) ]; then \
+		echo >&2 "Path to host python too long; python program install would fail";\
+		exit 1; \
+	fi
+endef
+
 # These configure args are needed in detection of path to Python header files
 # using autotools.
 CONFIGURE_ARGS += \
@@ -89,8 +106,11 @@ define Python3/CompileAll
 endef
 
 # $(1) => target directory
+# $(2) => source files to keep, relative to $(PYTHON3_PKG_DIR) (optional)
 define Python3/DeleteSourceFiles
-	$(FIND) $(1) -type f -name '*.py' -delete
+	$(FIND) $(1) -type f -name '*.py' \
+		$(foreach f,$(2),-not -path '$(1)$(PYTHON3_PKG_DIR)/$(f)') \
+		-delete
 endef
 
 # $(1) => target directory
@@ -161,7 +181,7 @@ define Py3Package
 	$$(call Py3Package/ProcessFilespec,$(1),$(PKG_INSTALL_DIR),$$(1))
 	$(FIND) $$(1) -name '*.exe' -delete
 	$$(call Python3/CompileAll,$$(1))
-	$$(call Python3/DeleteSourceFiles,$$(1))
+	$$(call Python3/DeleteSourceFiles,$$(1),$(PYTHON3_PKG_KEEP_SOURCES))
 	$$(call Python3/DeleteEmptyDirs,$$(1))
 	if [ -d "$$(1)/usr/bin" ]; then \
 		$$(call Python3/FixShebang,$$(1)/usr/bin/*) ; \
@@ -172,6 +192,7 @@ define Py3Package
 	$$(call Py3Package/$(1)/install,$$(1))
 	$$(call Py3Package/ProcessFilespec,$(1),$(PKG_INSTALL_DIR),$$(1))
 	$$(call Python3/DeleteNonSourceFiles,$$(1))
+	$(if $(PYTHON3_PKG_KEEP_SOURCES),$(RM) $(addprefix $$(1)$(PYTHON3_PKG_DIR)/,$(PYTHON3_PKG_KEEP_SOURCES)))
 	$$(call Python3/DeleteEmptyDirs,$$(1))
     endef
   endif # Package/$(1)/install
@@ -264,9 +285,11 @@ define Py3Build/Compile/Default
 endef
 
 define Py3Build/Install/Default
+	$(call CheckHostPythonShebang)
 	$(call Python3/Run, \
 		$(PKG_BUILD_DIR), \
 		-m installer \
+			--overwrite-existing \
 			--destdir "$(PKG_INSTALL_DIR)" \
 			--no-compile-bytecode \
 			--prefix /usr \

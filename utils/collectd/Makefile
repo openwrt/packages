@@ -8,17 +8,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
-PKG_VERSION:=5.12.0
-PKG_RELEASE:=54
+PKG_VERSION:=5.13.4
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
-PKG_SOURCE_URL:=https://collectd.org/files/ \
-	https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
-PKG_HASH:=5bae043042c19c31f77eb8464e56a01a5454e0b39fa07cf7ad0f1bfc9c3a09d6
+PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
+PKG_HASH:=fb203a8ca242e815a31470abbe19e3f0dd9e0bb53300ba6c485a6d5a32016de6
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>, Hannu Nyman <hannu.nyman@iki.fi>
+PKG_MAINTAINER:=Hannu Nyman <hannu.nyman@iki.fi>
 PKG_CPE_ID:=cpe:/a:collectd:collectd
 PKG_LICENSE:=MIT GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
@@ -53,6 +52,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	dpdkstat \
 	dpdk_telemetry \
 	drbd \
+	epics \
 	fhcount \
 	genericjmx \
 	gmond \
@@ -81,6 +81,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	memcachec \
 	memcached \
 	mic \
+	mmc \
 	monitorus \
 	multimeter \
 	netapp \
@@ -102,6 +103,7 @@ COLLECTD_PLUGINS_DISABLED:= \
 	pinba \
 	procevent \
 	python \
+	ras \
 	redfish \
 	redis \
 	rrdcached \
@@ -140,6 +142,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	ascent \
 	bind \
 	chrony \
+	connectivity \
 	conntrack \
 	contextswitch \
 	cpu \
@@ -209,6 +212,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	vmem \
 	wireless \
 	write_graphite \
+	write_homeassistant \
 	write_http \
 	write_prometheus
 
@@ -232,8 +236,7 @@ $(call Package/collectd/Default)
   DEPENDS:= +libpthread \
 	  +zlib \
 	  +libltdl \
-	  +jshn \
-	  +PACKAGE_collectd-mod-lua:liblua
+	  +jshn
   MENU:=1
 endef
 
@@ -272,16 +275,9 @@ CONFIGURE_VARS+= \
 	LDFLAGS="$$$$LDFLAGS -lm -lz" \
 	KERNEL_DIR="$(LINUX_DIR)"
 
-ifneq ($(CONFIG_PACKAGE_collectd-mod-lua),)
-CONFIGURE_VARS+= \
-	LDFLAGS="$$$$LDFLAGS -llua"
-endif
-
 ifneq ($(CONFIG_PACKAGE_COLLECTD_ENCRYPTED_NETWORK),)
 CONFIGURE_ARGS+= \
-	--with-libgcrypt=$(STAGING_DIR)/usr
-CONFIGURE_VARS+= \
-	GCRYPT_LIBS="-lgcrypt"
+	--with-libgcrypt
 else
 CONFIGURE_ARGS+= \
 	--without-libgcrypt
@@ -327,11 +323,6 @@ endif
 # exception: mod-netlink needs libnetlink from iproute
 ifneq ($(CONFIG_PACKAGE_collectd-mod-netlink),)
   CONFIGURE_ARGS+= --with-libnetlink="$(STAGING_DIR)/usr"
-endif
-
-# exception: mod-modbus needs libmodbus
-ifneq ($(CONFIG_PACKAGE_collectd-mod-modbus),)
-  CONFIGURE_ARGS+= --with-libmodbus="$(STAGING_DIR)/usr"
 endif
 
 # exception: mod-rrdtool needs rrdtool-1.0.x
@@ -392,10 +383,10 @@ define BuildPlugin
 			$(PKG_INSTALL_DIR)/usr/lib/collectd/$$$$$$$${m}.so \
 			$$(1)/usr/lib/collectd/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
@@ -418,10 +409,10 @@ define BuildScriptLuaPlugin
 		${INSTALL_DATA} \
 			./files/lua-scripts/$$$$$$$${m}.lua $$(1)/usr/lib/collectd-mod-lua/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
@@ -444,10 +435,10 @@ define BuildScriptPlugin
 		${INSTALL_BIN} \
 			./files/exec-scripts/$$$$$$$${m}.sh $$(1)/usr/libexec/collectd/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
@@ -463,6 +454,7 @@ $(eval $(call BuildPlugin,apcups,apcups status input,apcups,))
 $(eval $(call BuildPlugin,ascent,ascent status input,ascent,+PACKAGE_collectd-mod-ascent:libcurl +PACKAGE_collectd-mod-ascent:libxml2))
 $(eval $(call BuildPlugin,bind,BIND server/zone input,bind,+PACKAGE_collectd-mod-bind:libcurl +PACKAGE_collectd-mod-bind:libxml2))
 $(eval $(call BuildPlugin,chrony,chrony status input,chrony,))
+$(eval $(call BuildPlugin,connectivity,network interface up/down input,connectivity,+PACKAGE_collectd-mod-connectivity:libmnl))
 $(eval $(call BuildPlugin,conntrack,connection tracking table size input,conntrack,))
 $(eval $(call BuildPlugin,contextswitch,context switch input,contextswitch,))
 $(eval $(call BuildPlugin,cpu,CPU input,cpu,))
@@ -533,6 +525,7 @@ $(eval $(call BuildPlugin,users,user logged in status input,users,))
 $(eval $(call BuildPlugin,vmem,virtual memory usage input,vmem,))
 $(eval $(call BuildPlugin,wireless,wireless status input,wireless,))
 $(eval $(call BuildPlugin,write-graphite,Carbon/Graphite output,write_graphite,+PACKAGE_collectd-mod-write-graphite:libpthread))
+$(eval $(call BuildPlugin,write-homeassistant,Home Assistant MQTT discovery output,write_homeassistant,+PACKAGE_collectd-mod-write-homeassistant:libmosquitto))
 $(eval $(call BuildPlugin,write-http,HTTP POST output,write_http,+PACKAGE_collectd-mod-write-http:libcurl))
 $(eval $(call BuildPlugin,write-prometheus,Prometheus output,write_prometheus,+PACKAGE_collectd-mod-write-prometheus:libprotobuf-c +PACKAGE_collectd-mod-write-prometheus:libmicrohttpd))
 

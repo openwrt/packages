@@ -18,7 +18,7 @@ PKG_HASH:=af0a5035f3f3df876ca15aea13486bfed6b3ef5409dee016db0be67755c35fcc
 
 PKG_BUILD_DIR :=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_REAL_VERSION)
 
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+PKG_MAINTAINER:=
 PKG_LICENSE:=GPL-2.0
 PKG_CPE_ID:=cpe:/a:owfs:owfs
 
@@ -59,7 +59,7 @@ define Package/owfs/Default/description
   software designer to create monitoring or control applications. There are
   some performance enhancements in the implementation, including data caching,
   parallel access to bus masters, and aggregation of device communication.
-  Still the fundemental goal has been ease of use, flexibility and correctness
+  Still the fundamental goal has been ease of use, flexibility and correctness
   rather than speed.
 endef
 

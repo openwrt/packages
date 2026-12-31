@@ -5,18 +5,20 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-pyodbc
-PKG_VERSION:=5.0.1
+PKG_VERSION:=5.5.0
 PKG_RELEASE:=1
 
 PYPI_NAME:=pyodbc
-PKG_HASH:=03d7d0b04d5a9156099ce8d03e92f3956783746fa9234eb6f5b5cfc12b645011
+PKG_HASH:=7a78873cac66b2857bf490a24a3e3aada24f839534e97c67e177f691e7d701ac
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE.txt
-PKG_MAINTAINER:=Jeffery To <jeffery.to@gmail.com>
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 
 # for odbc_config
-PKG_BUILD_DEPENDS:=unixodbc/host
+PKG_BUILD_DEPENDS:= \
+	python-setuptools/host \
+	unixodbc/host
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk

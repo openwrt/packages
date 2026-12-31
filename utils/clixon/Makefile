@@ -7,12 +7,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=clixon
-PKG_VERSION:=7.6.0
-PKG_RELEASE:=1
+PKG_VERSION:=7.8.0
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/clicon/$(PKG_NAME)/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=bf5aba228738bd597d359b0f9aff49d479724a30641359aad455606716627067
+PKG_HASH:=e40876959f55b341a3b15435318a0d86ff17f6b02090d3bebf66a281b5b61c52
 PKG_MAINTAINER:=Olof Hagsand <olof@hagsand.se>, Philip Prindeville <philipp@redfish-solutions.com>
 
 PKG_LICENSE:=Apache-2.0
@@ -30,7 +30,7 @@ define Package/clixon
   URL:=https://www.clicon.org
   TITLE:=YANG-based toolchain
   DEPENDS:=+cligen +libopenssl +libnghttp2 +libcurl \
-	 @(PACKAGE_openssh-server||PACKAGE_openssh-server-pam)
+	 @(PACKAGE_openssh-server||PACKAGE_openssh-server-pam||PACKAGE_openssh-server-gssapi||PACKAGE_openssh-server-pam-gssapi)
   USERID:=clicon=61:clicon=61
 endef
 

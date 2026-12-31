@@ -15,10 +15,11 @@ PKG_BUILD_DIR:=$(BUILD_DIR)/rrdtool-$(PKG_VERSION)
 PKG_SOURCE:=rrdtool-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://oss.oetiker.ch/rrdtool/pub/archive/rrdtool-1.0.x
 PKG_HASH:=42aa7c213dedbd95d33ca84d92f4187880f7e96062c6a3fb05bfb16f77ba2a91
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+PKG_MAINTAINER:=
 
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING COPYRIGHT
+PKG_CPE_ID:=cpe:/a:rrdtool_project:rrdtool
 
 PKG_FIXUP:=autoreconf
 PKG_CHECK_FORMAT_SECURITY:=0
@@ -27,7 +28,7 @@ include $(INCLUDE_DIR)/package.mk
 
 define Package/rrdtool1/Default
   TITLE:=Round Robin Database (RRD)
-  URL:=http://oss.oetiker.ch/rrdtool/
+  URL:=https://oss.oetiker.ch/rrdtool/
 endef
 
 define Package/rrdtool1/description/Default

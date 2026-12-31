@@ -8,20 +8,27 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-pip
-PKG_VERSION:=23.3.1
+PKG_VERSION:=26.3
 PKG_RELEASE:=1
 
 PYPI_NAME:=pip
-PKG_HASH:=1fcaa041308d01f14575f6d0d2ea4b75a3e2871fe4f9c694976f908768e14174
+PKG_HASH:=6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE.txt
-PKG_MAINTAINER:=Jeffery To <jeffery.to@gmail.com>
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_CPE_ID:=cpe:/a:pypa:pip
+
+PKG_BUILD_DEPENDS:=python-setuptools/host
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
 include ../python3-package.mk
+
+# pip runs these files as scripts by path, so keep them as sources
+PYTHON3_PKG_KEEP_SOURCES:= \
+	pip/__pip-runner__.py \
+	pip/_vendor/pyproject_hooks/_in_process/_in_process.py
 
 define Package/python3-pip
   SECTION:=lang
@@ -43,9 +50,8 @@ endef
 
 define Py3Package/python3-pip/install
 	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/pip$(PYTHON3_VERSION) $(1)/usr/bin/
-	$(LN) pip$(PYTHON3_VERSION) $(1)/usr/bin/pip3
-	$(LN) pip$(PYTHON3_VERSION) $(1)/usr/bin/pip
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/pip3 $(1)/usr/bin/
+	$(LN) pip3 $(1)/usr/bin/pip
 
 	$(INSTALL_DIR) $(1)/etc
 	$(INSTALL_DATA) ./files/pip.conf $(1)/etc/

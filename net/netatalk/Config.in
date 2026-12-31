@@ -2,6 +2,7 @@ if PACKAGE_netatalk-full
 
 	config PACKAGE_NETATALK_APPLETALK
 		bool "Enable AppleTalk support."
+		depends on LINUX_6_18
 		default y
 
 	config PACKAGE_NETATALK_ZEROCONF

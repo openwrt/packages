@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=dmapd
 PKG_VERSION:=0.0.96
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=W. Michael Petullo <mike@flyn.org>
 
@@ -31,7 +31,7 @@ define Package/dmapd
   CATEGORY:=Network
   DEPENDS:=+libdmapsharing +libdb47 +vips +libgst1pbutils +totem-pl-parser
   TITLE:= dmapd
-  URL:=http://www.flyn.org/projects/dmapd/
+  URL:=https://www.flyn.org/projects/dmapd/
   USERID:=dmapd=56:dmapd=56
 endef
 

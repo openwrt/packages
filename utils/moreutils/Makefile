@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=moreutils
 PKG_VERSION:=0.69
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://git.kitenet.net/index.cgi/moreutils.git/snapshot
@@ -53,6 +53,8 @@ define Package/moreutils/description
 	- vipe: insert a text editor into a pipe
 	- zrun: automatically uncompress arguments to command
 endef
+
+MAKE_FLAGS += INSTALL_BIN=install
 
 define Package/moreutils/install
 	$(INSTALL_DIR) $(1)/usr/bin

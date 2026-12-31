@@ -219,6 +219,12 @@ match_current_device() {
 }
 
 
+# Set an option of the current device unless it already has a value. Most values
+# come from the printer, so pass them on as they are and never through eval.
+set_if_unset() {
+	[ -n "$(uci -q get "$UCI_DEV.$1")" ] || uci -q set "$UCI_DEV.$1=$2"
+}
+
 get_and_store_printer_info() {
 	# gets /sys/bus/usb/devices/2-1:1.0/ieee1284_id:
 	# MFG:Hewlett-Packard
@@ -241,8 +247,7 @@ get_and_store_printer_info() {
 	# Build array of /dev/usb/lpX character devices already configured
 	match_current_device
 
-	uqgddu_cmd='uci -q get '"$DAEMON".@"$DAEMON"[$UCI_DEV_CFG_NUMBER]
-	uqsddu_cmd='uci -q set '"$DAEMON".@"$DAEMON"[$UCI_DEV_CFG_NUMBER]
+	UCI_DEV="$DAEMON.@${DAEMON}[$UCI_DEV_CFG_NUMBER]"
 
 	# set Internal Field Separator to semicolon found in ieee1284_id files
 	IFS=";"
@@ -281,30 +286,30 @@ get_and_store_printer_info() {
 		[ "$DEBUG" ] && echo ${MFG:+MFG=$MFG} ${MDL:+MDL=$MDL} ${CMD:+CMD=$CMD} ${CLS:+CLS=$CLS} ${DES:+DES=$DES} ${SN:+SN=$SN}
 
 		[ "$DEBUG" ] && echo 'uci set' for UCI_DEV_CFG_NUMBER: $UCI_DEV_CFG_NUMBER
-		[ -z "$(eval "$uqgddu_cmd".bidirectional)" ] && eval "$uqsddu_cmd.bidirectional='$BIDIR'"
-		[ -z "$(eval "$uqgddu_cmd".port)" ] && eval "$uqsddu_cmd.port='0'"
-		[ -z "$(eval "$uqgddu_cmd".enabled)" ] && eval "$uqsddu_cmd.enabled='1'"
-		[ -z "$(eval "$uqgddu_cmd".usbvidpid)" ] && [ -n "$THIS_USB_VIDPID" ] && eval "$uqsddu_cmd.usbvidpid='$THIS_USB_VIDPID'"
+		set_if_unset bidirectional "$BIDIR"
+		set_if_unset port 0
+		set_if_unset enabled 1
+		[ -n "$THIS_USB_VIDPID" ] && set_if_unset usbvidpid "$THIS_USB_VIDPID"
 		# Safe to default to on for mDNS if we found one of the mandatory properties (e.g. MDL)
-		[ -z "$(eval "$uqgddu_cmd".mdns)" ] && [ -n "$MDL" ] && eval "$uqsddu_cmd.mdns='1'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_ty)" ] && [ -n "$DES" ] && eval "$uqsddu_cmd.mdns_ty='$DES'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_product)" ] && [ -n "$DES" ] && eval "$uqsddu_cmd.mdns_product='($DES)'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_mfg)" ] && [ -n "$MFG" ] && eval "$uqsddu_cmd.mdns_mfg='$MFG'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_mdl)" ] && [ -n "$MDL" ] && eval "$uqsddu_cmd.mdns_mdl='$MDL'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_cmd)" ] && [ -n "$CMD" ] && eval "$uqsddu_cmd.mdns_cmd='$CMD'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_note)" ] && eval "$uqsddu_cmd.mdns_note='Located near router'"
+		[ -n "$MDL" ] && set_if_unset mdns 1
+		[ -n "$DES" ] && set_if_unset mdns_ty "$DES"
+		[ -n "$DES" ] && set_if_unset mdns_product "($DES)"
+		[ -n "$MFG" ] && set_if_unset mdns_mfg "$MFG"
+		[ -n "$MDL" ] && set_if_unset mdns_mdl "$MDL"
+		[ -n "$CMD" ] && set_if_unset mdns_cmd "$CMD"
+		set_if_unset mdns_note "Located near router"
 		# Optional ieee1284_id parameters
-		[ -z "$(eval "$uqgddu_cmd".mdns_cid)" ] && [ -n "$CID" ] && eval "$uqsddu_cmd.mdns_cid='$CID'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_cls)" ] && [ -n "$CLS" ] && eval "$uqsddu_cmd.mdns_cls='$CLS'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_cmt)" ] && [ -n "$CMT" ] && eval "$uqsddu_cmd.mdns_cmt='$CMT'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_drv)" ] && [ -n "$DRV" ] && eval "$uqsddu_cmd.mdns_drv='$DRV'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_sn)" ] && [ -n "$SN" ] && eval "$uqsddu_cmd.mdns_sn='$SN'"
-		[ -z "$(eval "$uqgddu_cmd".mdns_ver)" ] && [ -n "$VER" ] && eval "$uqsddu_cmd.mdns_ver='$VER'"
+		[ -n "$CID" ] && set_if_unset mdns_cid "$CID"
+		[ -n "$CLS" ] && set_if_unset mdns_cls "$CLS"
+		[ -n "$CMT" ] && set_if_unset mdns_cmt "$CMT"
+		[ -n "$DRV" ] && set_if_unset mdns_drv "$DRV"
+		[ -n "$SN" ] && set_if_unset mdns_sn "$SN"
+		[ -n "$VER" ] && set_if_unset mdns_ver "$VER"
 
 		# No previously configured device? Configure this instance. Set CHAR_DEV so we can send driver.
-		[ $UCI_DEV_CFG_NUMBER -eq -1 ] && eval "$uqsddu_cmd.device=/dev/'$DEVNAME'" && CHAR_DEV=/dev/"$DEVNAME"
+		[ $UCI_DEV_CFG_NUMBER -eq -1 ] && uci -q set "$UCI_DEV.device=/dev/$DEVNAME" && CHAR_DEV=/dev/"$DEVNAME"
 
-		if [ -n "$MFG" ] && [ -n "$MDL" ] && [ -n "$DRIVER_BLOBNAME_TAIL" ] && [ -z "$(eval "$uqgddu_cmd".driver_file)" ]; then
+		if [ -n "$MFG" ] && [ -n "$MDL" ] && [ -n "$DRIVER_BLOBNAME_TAIL" ] && [ -z "$(uci -q get "$UCI_DEV.driver_file")" ]; then
 			DRIVER_FILE="$MFG"_"$MDL"_"$DRIVER_BLOBNAME_TAIL"
 			# Make blob filename more friendly: change space to underscore
 			DRIVER_FILE="$DRIVER_HOME"/"$(echo "$DRIVER_FILE" | sed 's/ /_/g')"

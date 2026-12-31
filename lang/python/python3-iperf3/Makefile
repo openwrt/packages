@@ -9,7 +9,7 @@ PKG_HASH:=d50eebbf2dcf445a173f98a82f9c433e0302d3dfb7987e1f21b86b35ef63ce26
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk

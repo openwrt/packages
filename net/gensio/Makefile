@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gensio
-PKG_VERSION:=2.8.4
+PKG_VERSION:=3.0.6
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=@SF/ser2net
-PKG_HASH:=28807dce0373f04271d44e1cdd38aa9486f3dd3060867b9acd370ece10404f62
+PKG_HASH:=1a7db1e1182ccef44dd04fe0cc9ef333bedcdb64256262b245d7337dfe1a1a67
 
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
@@ -46,7 +46,12 @@ CONFIGURE_ARGS += \
 	--$(if $(CONFIG_GENSIO_PTHREADS),with,without)-pthreads \
 	--$(if $(CONFIG_GENSIO_GLIB),with,without)-glib \
 	--$(if $(CONFIG_GENSIO_TCL),with,without)-tcl \
-	--without-afskmdm \
+	--without-fsk \
+	--without-hdlc \
+	--without-convcode \
+	--without-axfec \
+	--without-soapy \
+	--without-libsoapy \
 	--without-alsa \
 	--without-ax25 \
 	--without-cm108gpio \
@@ -98,7 +103,7 @@ define Package/gensio/Default/description
  I/O types. You create a gensio object (or a gensio), and you can use
  that gensio without having to know too much about what is going on
  underneath. You can stack gensio on top of another one to add protocol
- funcionality. For instance, you can create a TCP gensio, stack SSL on
+ functionality. For instance, you can create a TCP gensio, stack SSL on
  top of that, and stack Telnet on top of that. It supports a number of
  network I/O and serial ports.  Gensio can be used for sending and
  receiving ports, and it also supports establishing encrypted and

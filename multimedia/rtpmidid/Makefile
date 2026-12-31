@@ -1,13 +1,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=rtpmidid
-PKG_VERSION:=24.12
-PKG_RELEASE:=1
+PKG_VERSION:=26.01
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/davidmoreno/rtpmidid
 PKG_SOURCE_VERSION:=v$(PKG_VERSION)
-PKG_MIRROR_HASH:=f302061c147833d6c5fe06aa0f8220185e6a29e4840355f26be231c618bc3334
+PKG_MIRROR_HASH:=f4774f0b27b14aa0529ef566cdec9f04480ae9ba498650d454ed23ef96822a03
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=GPL-3.0-or-later LGPL-2.1-or-later
@@ -20,7 +20,8 @@ include $(INCLUDE_DIR)/cmake.mk
 # Force c++17 and libfmt and re-evaluate at the next release.
 CMAKE_OPTIONS += \
 	-DCPP_VERSION=17 \
-	-DUSE_FMT=ON
+	-DUSE_FMT=ON \
+	-DRTPMIDID_VERSION=$(PKG_VERSION)
 
 define Package/rtpmidid
   SECTION:=sound

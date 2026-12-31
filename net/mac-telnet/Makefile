@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mac-telnet
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=https://github.com/jow-/MAC-Telnet.git
@@ -16,7 +16,8 @@ PKG_MIRROR_HASH:=0a991ee0b773c9f46673f28d491895e352e91ee1bef6a57d3b18558d75096e2
 PKG_BUILD_FLAGS:=gc-sections
 
 PKG_LICENSE:=GPL-2.0-or-later
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+PKG_MAINTAINER:=
+PKG_CPE_ID:=cpe:/a:mac-telnet_project:mac-telnet
 
 include $(INCLUDE_DIR)/package.mk
 

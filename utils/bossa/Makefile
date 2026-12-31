@@ -11,7 +11,7 @@ PKG_SOURCE_URL:=https://codeload.github.com/shumatech/BOSSA/tar.gz/$(PKG_VERSION
 PKG_HASH:=ca650455dfa36cbd029010167347525bea424717a71a691381c0811591c93e72
 PKG_BUILD_DIR:=$(BUILD_DIR)/BOSSA-$(PKG_VERSION)
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
 
@@ -22,7 +22,7 @@ define Package/bossa
   CATEGORY:=Utilities
   DEPENDS:=+libstdcpp
   TITLE:=Utility to flash ARM microcontrollers
-  URL:=http://www.shumatech.com/web/products/bossa
+  URL:=https://www.shumatech.com/web/products/bossa
 endef
 
 define Package/bossa/description

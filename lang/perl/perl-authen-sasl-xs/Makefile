@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=perl-authen-sasl-xs
 PKG_VERSION:=1.00
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE_NAME:=Authen-SASL-XS
 PKG_SOURCE_URL:=https://www.cpan.org/authors/id/G/GB/GBARR/
@@ -29,7 +29,7 @@ define Package/perl-authen-sasl-xs
   SECTION:=lang
   CATEGORY:=Languages
   TITLE:=Authen::XS hooks into libsasl.
-  URL:=http://search.cpan.org/dist/$(PKG_SOURCE_NAME)/
+  URL:=https://metacpan.org/dist/Authen-SASL-XS/
   DEPENDS:=perl +perlbase-dynaloader +perl-authen-sasl +libsasl2
 endef
 

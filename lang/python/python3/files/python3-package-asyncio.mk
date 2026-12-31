@@ -8,7 +8,7 @@
 define Package/python3-asyncio
 $(call Package/python3/Default)
   TITLE+= asyncio module
-  DEPENDS:=+python3-light
+  DEPENDS:=+python3-light +python3-logging
 endef
 
 define Package/python3-asyncio/description

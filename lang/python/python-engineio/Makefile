@@ -8,16 +8,19 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-engineio
-PKG_VERSION:=4.5.1
+PKG_VERSION:=4.15.2
 PKG_RELEASE:=1
 
 PYPI_NAME:=python-engineio
-PKG_HASH:=b167a1b208fcdce5dbe96a61a6ca22391cfa6715d796c22de93e3adf9c07ae0c
+PYPI_SOURCE_NAME:=python_engineio
+PKG_HASH:=e0e3e5229cc0caa586a97099c30ee9a547458b4ebae4635f72a6e171c82ab491
 
-PKG_MAINTAINER:=Jan Pavlinec <jan.pavlinec1@gmail.com>
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
 PKG_CPE_ID:=cpe:/a:python-engineio_project:python-engineio
+
+PKG_BUILD_DEPENDS:=python-setuptools/host
 
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
@@ -34,7 +37,8 @@ define Package/python3-engineio
 	+python3-asyncio \
 	+python3-logging \
 	+python3-openssl \
-	+python3-urllib
+	+python3-urllib \
+	+python3-simple-websocket
 endef
 
 define Package/python3-engineio/description

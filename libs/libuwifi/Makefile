@@ -1,6 +1,6 @@
 #
 # Copyright (C) 2016 Bruno Randolf (br1@einfach.org)
-#               2019 Nick Hainke (vincent@systemli.org)
+#               2019 Nick Hainke (nick.hainke@posteo.de)
 #
 #
 include $(TOPDIR)/rules.mk
@@ -14,7 +14,7 @@ PKG_SOURCE_DATE:=2024-03-27
 PKG_SOURCE_VERSION:=9006d3b379927854fb077e1013ed297b66920547
 PKG_MIRROR_HASH:=905c6696fb43fab730b1a485a17bd49fd77eeceaec99b8b51b890be6bd0ccde4
 
-PKG_MAINTAINER:=Bruno Randolf <br1@einfach.org>, Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Bruno Randolf <br1@einfach.org>, Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=LGPL-3.0-only
 PKG_LICENSE_FILES:=COPYING
 

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=oci-runtime-tools
-PKG_VERSION:=1.1.0.20241108
+PKG_VERSION:=1.3.0.20261017
 PKG_RELEASE:=1
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
@@ -10,8 +10,8 @@ PKG_SOURCE_PROTO:=git
 PKG_SOURCE_NAME:=runtime-tools
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/opencontainers/runtime-tools.git
-PKG_SOURCE_VERSION:=f7e3563b0271e5cd52d5c915684ea11ef2779572
-PKG_MIRROR_HASH:=a4f11db65a85d30af565b5aebdd72acb37e7d2f776f5e37de9a2f9b5562952b8
+PKG_SOURCE_VERSION:=bd3b0bd00f44e15f0f1ff4130c61dbea1b1c56cc
+PKG_MIRROR_HASH:=7307a431d37432cab07426072f431d43bad216c9398641c6e933a7c2aa61432d
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 
@@ -20,9 +20,22 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=github.com/opencontainers/runtime-tools/
-GO_PKG_LDFLAGS_X:=main.gitCommit=$(PKG_SOURCE_VERSION) main.version=$(PKG_SOURCE_VERSION)
+GO_PKG_LDFLAGS_X:=main.gitCommit=$(PKG_SOURCE_VERSION) main.version=$(PKG_VERSION)
 
 BUSYBOX_STATIC_VERSION:=1.31.0
+
+ifdef CONFIG_i386
+  ROOTFS_ARCHIVE:=rootfs-386.tar.gz
+endif
+ifdef CONFIG_i686
+  ROOTFS_ARCHIVE:=rootfs-386.tar.gz
+endif
+ifdef CONFIG_x86_64
+  ROOTFS_ARCHIVE:=rootfs-amd64.tar.gz
+endif
+ifdef CONFIG_aarch64
+  ROOTFS_ARCHIVE:=rootfs-arm64.tar.gz
+endif
 
 include $(INCLUDE_DIR)/package.mk
 include ../../lang/golang/golang-package.mk
@@ -52,7 +65,7 @@ define Package/oci-runtime-tests
   CATEGORY:=Utilities
   TITLE:=OCI runtimetest tool
   URL:=https://github.com/opencontainers/runtime-tools
-  DEPENDS:=@(aarch64||i386||i686||x86_64) oci-runtime-tool +tar
+  DEPENDS:=@(aarch64||i386||i686||x86_64) oci-runtime-tool +tar +unshare
 endef
 
 define Package/oci-runtime-tests/description
@@ -82,6 +95,14 @@ endef
 
 define Build/Compile
 	$(call GoPackage/Build/Compile)
+	$(GO_GENERAL_BUILD_CONFIG_VARS) \
+	$(GO_PKG_BUILD_CONFIG_VARS) \
+	GO_BUILD_PKG="$(GO_PKG)cmd/runtimetest" \
+	$(GO_PKG_VARS) \
+	CGO_ENABLED=0 \
+	$(SHELL) $(GO_INCLUDE_DIR)golang-build.sh build \
+		-v -buildvcs=false -trimpath -tags "netgo osusergo" \
+		-ldflags "$(patsubst %,-X %,$(GO_PKG_LDFLAGS_X))"
 	$(call GoPackage/Package/Install/Bin,$(PKG_INSTALL_DIR))
 endef
 
@@ -98,15 +119,9 @@ define Package/oci-runtime-tests/install
 		$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/$$$${testbin} \
 			$(1)/usr/libexec/oci-runtime-test/$$$${testbin}.t ; \
 	done )
-ifdef CONFIG_x86
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/rootfs-386.tar.gz $(1)/usr/libexec/oci-runtime-test
-ifdef CONFIG_x86_64
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/rootfs-amd64.tar.gz $(1)/usr/libexec/oci-runtime-test
-endif
-endif
-ifdef CONFIG_aarch64
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/rootfs-arm64.tar.gz $(1)/usr/libexec/oci-runtime-test
-endif
+	$(INSTALL_DIR) $(1)/usr/share/oci-runtime-test
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/$(ROOTFS_ARCHIVE) $(1)/usr/share/oci-runtime-test/
+	$(LN) ../../share/oci-runtime-test/$(ROOTFS_ARCHIVE) $(1)/usr/libexec/oci-runtime-test/
 endef
 
 $(eval $(call GoBinPackage,oci-runtime-tools))

@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=keepalived
 PKG_VERSION:=2.3.3
-PKG_RELEASE:=2
+PKG_RELEASE:=8
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://www.keepalived.org/software
@@ -48,17 +48,20 @@ endef
 # The +kmod-nf-ipvs line should be +KEEPALIVED_LVS:kmod-nf-ipvs,
 # but make menuconfig then reports :error: recursive dependency detected!
 # !!FIXME DEPENDS:= +KEEPALIVED_LVS:kmod-nf-ipvs
+# VMAC related nftables rules use nft-dup-inet to prevent duplicate IGMP/MLD packets
 define Package/keepalived
   SECTION:=net
   CATEGORY:=Network
   TITLE:=VRRP with failover and monitoring daemon for LVS clusters
-  URL:=http://www.keepalived.org/
+  URL:=https://www.keepalived.org/
   DEPENDS:= \
     +libnl-genl \
     +libmagic \
     +libkmod \
     +kmod-nf-ipvs \
     +libjson-c \
+    +ucode \
+    +KEEPALIVED_NFTABLES:kmod-nft-dup-inet \
     +KEEPALIVED_NFTABLES:libnftnl \
     +KEEPALIVED_VRRP:kmod-macvlan \
     +KEEPALIVED_VRRP:libnl-route \

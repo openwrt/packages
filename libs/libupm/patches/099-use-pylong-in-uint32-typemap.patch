@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hauke Mehrtens <hauke@hauke-m.de>
+Date: Sat, 28 Nov 2026 03:11:34 +0100
+Subject: [PATCH] Use the Python 3 integer API in the uint32 typemap
+
+SWIG 4.5 removed the PyInt_AsLong compatibility alias. Use the
+Python 3 function that the alias mapped to.
+
+--- a/src/carrays_uint32_t.i
++++ b/src/carrays_uint32_t.i
+@@ -45,7 +45,7 @@
+   long v;
+   int res = SWIG_AsVal_long ($input, &v);
+   if (SWIG_IsOK(res)) {
+-    $1 = PyInt_AsLong($input);
++    $1 = PyLong_AsLong($input);
+   }
+   else {
+     SWIG_exception_fail(SWIG_ArgError(res), "failed to convert uint32");

@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=monit
-PKG_VERSION:=5.34.0
-PKG_RELEASE:=1
+PKG_VERSION:=6.0.0
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://bitbucket.org/tildeslash/monit/downloads/
-PKG_HASH:=37f514cd8973bbce104cb8517ff3fc504052a083703eee0d0e873db26b919820
+PKG_SOURCE_URL:=https://mmonit.com/monit/dist/
+PKG_HASH:=ddacd2a8120aeb2351e4486ee04a17782b5004aee99f2041d829bc4dcf2a5b3b
 
 PKG_MAINTAINER:=Yaroslav Petrov <info@lank.me>
 PKG_LICENSE:=AGPL-3.0
@@ -53,6 +53,7 @@ define Package/monit-nossl
 $(call Package/monit/Default)
   TITLE+= (without SSL support)
   VARIANT:=nossl
+  CONFLICTS:=monit
 endef
 
 define Package/monit-nossl/description

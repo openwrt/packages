@@ -13,7 +13,7 @@ PKG_SOURCE_URL:=https://github.com/sii/sipcalc
 PKG_SOURCE_VERSION:=9b97dbca1a0ccaaeb322b8f0a4100dc234cfcc8c
 PKG_MIRROR_HASH:=5a9c39c037898128e2909619ee505c0accbce09e85e503d63d18ba805b2af785
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=COPYING
 

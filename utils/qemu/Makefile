@@ -9,11 +9,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qemu
-PKG_VERSION:=10.1.3
-PKG_RELEASE:=1
+PKG_VERSION:=11.1.3
+PKG_RELEASE:=2
+
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://download.qemu.org/
-PKG_HASH:=fbaa7a0d7a9a1deb5695b125916746ec28fe0de6275d4454f3e3bbaf8b339b53
+PKG_HASH:=5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE tcg/LICENSE
 PKG_MAINTAINER:=Yousong Zhou <yszhou4tech@gmail.com>
@@ -25,15 +26,16 @@ PKG_BUILD_FLAGS:=no-mips16
 
 PKG_BUILD_DEPENDS+=spice-protocol
 PKG_BUILD_DEPENDS+=python3/host
+PKG_BUILD_DEPENDS+=python-setuptools/host
 
 include $(INCLUDE_DIR)/nls.mk
 include $(INCLUDE_DIR)/package.mk
 include ../../lang/python/python3-host.mk
 
-QEMU_DEPS_IN_GUEST := @(TARGET_x86||TARGET_x86_64||TARGET_armsr||TARGET_malta)
-QEMU_DEPS_IN_HOST := @(TARGET_x86_64||TARGET_armsr_armv8||TARGET_sunxi)
-QEMU_DEPS_IN_HOST += +libstdcpp
-QEMU_DEPS_IN_HOST += $(ICONV_DEPENDS)
+QEMU_DEPS_IN_GUEST :=@(TARGET_x86_64||TARGET_armsr_armv8||TARGET_malta_le64||TARGET_malta_be64)
+QEMU_DEPS_IN_HOST :=@(TARGET_x86_64||TARGET_armsr_armv8||TARGET_sunxi_cortexa53||TARGET_rockchip_armv8)
+QEMU_DEPS_IN_HOST +=+libstdcpp
+QEMU_DEPS_IN_HOST +=$(ICONV_DEPENDS)
 
 define Package/virtio-console-helper
   SECTION:=utils
@@ -54,7 +56,7 @@ define Package/qemu-ga
   CATEGORY:=Utilities
   SUBMENU:=Virtualization
   TITLE:=QEMU Guest Agent
-  URL:=http://www.qemu.org
+  URL:=https://www.qemu.org
   DEPENDS:= +glib2 +virtio-console-helper +libstdcpp +libudev $(QEMU_DEPS_IN_GUEST)
 endef
 
@@ -75,7 +77,7 @@ define Package/qemu-bridge-helper
   CATEGORY:=Utilities
   SUBMENU:=Virtualization
   TITLE:=QEMU bridge helper
-  URL:=http://www.qemu.org
+  URL:=https://www.qemu.org
   DEPENDS:=+glib2 $(QEMU_DEPS_IN_HOST)
 endef
 
@@ -92,7 +94,7 @@ define Package/qemu-img
  CATEGORY:=Utilities
  SUBMENU:=Virtualization
  TITLE:=QEMU Image utility
- URL:=http://www.qemu.org
+ URL:=https://www.qemu.org
  DEPENDS:=+glib2 +QEMU_ZSTD:libzstd $(QEMU_DEPS_IN_HOST)
 endef
 
@@ -107,7 +109,7 @@ define Package/qemu-nbd
  CATEGORY:=Utilities
  SUBMENU:=Virtualization
  TITLE:=QEMU Network Block Device Utility
- URL:=http://www.qemu.org
+ URL:=https://www.qemu.org
  DEPENDS:=+glib2 +QEMU_ZSTD:libzstd $(QEMU_DEPS_IN_HOST) +kmod-nbd
 endef
 
@@ -125,7 +127,7 @@ define qemu-firmware
     CATEGORY:=Utilities
     SUBMENU:=Virtualization
     TITLE:=$(qemu-firmware-$(1)-title)
-    URL:=http://www.qemu.org
+    URL:=https://www.qemu.org
     DEPENDS:=$(QEMU_DEPS_IN_HOST)
   endef
 
@@ -191,7 +193,7 @@ define qemu-target
     CATEGORY:=Utilities
     SUBMENU:=Virtualization
     TITLE:=QEMU target $(1)
-    URL:=http://www.qemu.org
+    URL:=https://www.qemu.org
     DEPENDS:= +glib2 +libpthread +zlib +libbpf $(QEMU_DEPS_IN_HOST) $(qemu-target-$(1)-deps) \
 	+QEMU_UI_VNC:qemu-keymaps \
 	+QEMU_UI_VNC:libpng \
@@ -230,9 +232,8 @@ qemu-target-x86_64-softmmu-deps:= \
 	+qemu-firmware-seavgabios
 qemu-target-x86_64-softmmu-extra-files:= \
 	usr/share/qemu/kvmvapic.bin \
-	usr/share/qemu/linuxboot.bin \
 	usr/share/qemu/linuxboot_dma.bin \
-	usr/share/qemu/multiboot.bin \
+	usr/share/qemu/multiboot_dma.bin \
 	usr/share/qemu/pvh.bin
 
 $(foreach target,$(qemu-target-list), \
@@ -310,64 +311,69 @@ CONFIGURE_ARGS +=			\
 	--extra-ldflags="$(TARGET_LDFLAGS) $(EXTRA_LDFLAGS)"	\
 
 # VHost features
-CONFIGURE_ARGS +=			\
-	--enable-vhost-crypto		\
-	--enable-vhost-kernel		\
-	--enable-vhost-net		\
-	--enable-vhost-user		\
-	--enable-vhost-user-blk-server	\
-	--enable-vhost-vdpa		\
+CONFIGURE_ARGS += \
+	--enable-vhost-crypto \
+	--enable-vhost-kernel \
+	--enable-vhost-net \
+	--enable-vhost-user \
+	--enable-vhost-user-blk-server \
+	--enable-vhost-vdpa
 
 # Image formats support
-CONFIGURE_ARGS +=			\
-	--disable-bochs			\
-	--disable-cloop			\
-	--disable-dmg			\
-	--disable-qcow1			\
-	--disable-vdi			\
-	--disable-vvfat			\
-	--disable-qed			\
-	--disable-parallels		\
+CONFIGURE_ARGS += \
+	--disable-bochs \
+	--disable-cloop \
+	--disable-dmg \
+	--disable-parallels \
+	--disable-qcow1 \
+	--disable-qed \
+	--disable-vdi \
+	--disable-vhdx \
+	--disable-vmdk \
+	--disable-vpc \
+	--disable-vvfat
 
 # system/user-mode emulation
-CONFIGURE_ARGS +=			\
-	--disable-user			\
-	--disable-bsd-user		\
-	--disable-linux-user		\
-	--enable-system			\
+CONFIGURE_ARGS += \
+	--enable-system \
+	--disable-bsd-user \
+	--disable-linux-user \
+	--disable-user
 
 # accel
-CONFIGURE_ARGS +=			\
-	--disable-hvf			\
-	--disable-whpx			\
-	--disable-xen			\
-	--enable-kvm			\
-	--enable-tcg			\
+CONFIGURE_ARGS += \
+	--enable-kvm \
+	--enable-tcg \
+	--disable-hvf \
+	--disable-mshv \
+	--disable-nitro \
+	--disable-whpx \
+	--disable-xen
 
 # UI
-CONFIGURE_ARGS +=			\
-	--disable-cocoa			\
-	--disable-gtk			\
-	--disable-sdl			\
-	--disable-sdl-image		\
-	--$(if $(CONFIG_QEMU_UI_SPICE),enable,disable)-spice			\
-	--disable-virglrenderer		\
-	--$(if $(CONFIG_QEMU_UI_VNC),enable,disable)-vnc			\
-	--$(if $(CONFIG_QEMU_UI_VNC_JPEG),enable,disable)-vnc-jpeg		\
-	--$(if $(CONFIG_QEMU_UI_VNC_SASL),enable,disable)-vnc-sasl		\
-	--disable-dbus-display		\
-	--disable-vte			\
-	--enable-curses			\
-	--enable-iconv			\
+CONFIGURE_ARGS += \
+	--enable-curses \
+	--enable-iconv \
+	--disable-cocoa \
+	--disable-dbus-display \
+	--disable-gtk \
+	--disable-sdl \
+	--disable-sdl-image \
+	--disable-virglrenderer \
+	--disable-vte \
+	--$(if $(CONFIG_QEMU_UI_SPICE),enable,disable)-spice \
+	--$(if $(CONFIG_QEMU_UI_VNC),enable,disable)-vnc \
+	--$(if $(CONFIG_QEMU_UI_VNC_JPEG),enable,disable)-vnc-jpeg \
+	--$(if $(CONFIG_QEMU_UI_VNC_SASL),enable,disable)-vnc-sasl
 
 # Features for performance & no external dependency
-CONFIGURE_ARGS +=			\
-	--enable-coroutine-pool		\
-	--enable-crypto-afalg		\
-	--enable-membarrier		\
-	--enable-replication		\
-	--enable-lto			\
-	--enable-tools			\
+CONFIGURE_ARGS += \
+	--enable-coroutine-pool \
+	--enable-crypto-afalg \
+	--enable-lto \
+	--enable-membarrier \
+	--enable-replication \
+	--enable-tools
 
 # Review configure options not explicitly specified here
 #
@@ -377,75 +383,78 @@ CONFIGURE_ARGS +=			\
 #	  grep -qE "(--enable|--disable)${arg#--disable}" "$openwrt_makefile" || echo "$arg"
 #	done
 #
-CONFIGURE_ARGS +=			\
-	--audio-drv-list=''		\
-	--disable-af-xdp                \
-	--disable-attr			\
-	--disable-auth-pam		\
-	--disable-brlapi		\
-	--disable-bzip2			\
-	--disable-cap-ng		\
-	--disable-capstone		\
-	--disable-containers		\
-	--disable-curl			\
-	--disable-debug-info		\
-	--disable-debug-mutex		\
-	--disable-debug-tcg		\
-	--disable-docs			\
-	--disable-fuse			\
-	--disable-gcrypt		\
-	--disable-download		\
-	--disable-glusterfs		\
-	--disable-gnutls		\
-	--disable-guest-agent-msi	\
-	--disable-libiscsi		\
-	--disable-libnfs		\
-	--disable-libpmem		\
-	--disable-libssh		\
-	--$(if $(CONFIG_QEMU_DEV_USB),enable,disable)-libusb		\
-	--disable-libkeyutils           \
-	--disable-linux-aio		\
-	--disable-linux-io-uring	\
-	--disable-lzfse			\
-	--disable-lzo			\
-	--disable-modules		\
-	--disable-module-upgrades	\
-	--disable-mpath			\
-	--disable-netmap		\
-	--disable-nettle		\
-	--disable-numa			\
-	--disable-opengl		\
-	--disable-plugins		\
-	--disable-qom-cast-debug	\
-	--disable-rbd			\
-	--disable-rdma			\
-	--disable-rust			\
-	--disable-rutabaga-gfx          \
-	--disable-asan			\
-	--disable-tsan			\
-	--disable-ubsan			\
-	--disable-fuzzing		\
-	--disable-safe-stack		\
-	--$(if $(CONFIG_QEMU_SECCOMP),enable,disable)-seccomp		\
-	--disable-smartcard		\
-	--disable-snappy		\
-	--disable-sparse		\
-	--disable-strip			\
-	--disable-tcg-interpreter	\
-	--disable-tpm			\
-	--disable-usb-redir		\
-	--disable-vde			\
-	--disable-virtfs		\
-	--disable-werror		\
-	--disable-xen-pci-passthrough	\
-	--disable-xkbcommon		\
-	--$(if $(CONFIG_QEMU_ZSTD),enable,disable)-zstd			\
-	--disable-selinux		\
-	--disable-oss			\
-	--disable-alsa			\
-	--disable-pa			\
-	--disable-vduse-blk-export	\
-	--disable-libdw			\
+CONFIGURE_ARGS += \
+	--audio-drv-list='' \
+	--disable-af-xdp \
+	--disable-alsa \
+	--disable-asan \
+	--disable-attr \
+	--disable-auth-pam \
+	--disable-brlapi \
+	--disable-bzip2 \
+	--disable-cap-ng \
+	--disable-capstone \
+	--disable-containers \
+	--disable-curl \
+	--disable-debug-info \
+	--disable-debug-mutex \
+	--disable-debug-tcg \
+	--disable-docs \
+	--disable-download \
+	--disable-fuse \
+	--disable-gcrypt \
+	--disable-fuzzing \
+	--disable-gnutls \
+	--disable-guest-agent-msi \
+	--disable-hv-balloon \
+	--disable-libcbor \
+	--disable-libdw \
+	--disable-libiscsi \
+	--disable-libnfs \
+	--disable-libpmem \
+	--disable-libssh \
+	--disable-libkeyutils \
+	--disable-linux-aio \
+	--disable-linux-io-uring \
+	--disable-lzfse \
+	--disable-lzo \
+	--disable-modules \
+	--disable-module-upgrades \
+	--disable-mpath \
+	--disable-netmap \
+	--disable-nettle \
+	--disable-numa \
+	--disable-opengl \
+	--disable-oss \
+	--disable-pa \
+	--disable-passt \
+	--disable-pipewire \
+	--disable-plugins \
+	--disable-qom-cast-debug \
+	--disable-rbd \
+	--disable-rdma \
+	--disable-rust \
+	--disable-rutabaga-gfx \
+	--disable-safe-stack \
+	--disable-selinux \
+	--disable-smartcard \
+	--disable-tsan \
+	--disable-snappy \
+	--disable-sparse \
+	--disable-strip \
+	--disable-tcg-interpreter \
+	--disable-tpm \
+	--disable-ubsan \
+	--disable-usb-redir \
+	--disable-vde \
+	--disable-vduse-blk-export \
+	--disable-virtfs \
+	--disable-werror \
+	--disable-xen-pci-passthrough \
+	--disable-xkbcommon \
+	--$(if $(CONFIG_QEMU_DEV_USB),enable,disable)-libusb \
+	--$(if $(CONFIG_QEMU_SECCOMP),enable,disable)-seccomp \
+	--$(if $(CONFIG_QEMU_ZSTD),enable,disable)-zstd
 
 CONFIGURE_ARGS += --target-list='$(foreach target,$(qemu-target-list),$(if $(CONFIG_PACKAGE_qemu-$(target)),$(target)))'
 CONFIGURE_ARGS += $(if $(CONFIG_PACKAGE_qemu-ga),--enable-guest-agent)

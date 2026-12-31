@@ -8,15 +8,15 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=freeradius3
-PKG_VERSION:=3.2.7
+PKG_VERSION:=3.2.11
 PKG_VERSION_UNDERSCORE:=$(subst .,_,${PKG_VERSION})
-PKG_RELEASE:=3
+PKG_RELEASE:=1
 
 PKG_SOURCE:=freeradius-server-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/FreeRADIUS/freeradius-server/releases/download/release_$(PKG_VERSION_UNDERSCORE)/
-PKG_HASH:=3fd3b7725faa8b5e6c5a331a395e392ea9f7eceb3c0d42e82e82c32f2ff5b098
+PKG_HASH:=6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114
 
-PKG_MAINTAINER:=
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=GPL-2.0
 PKG_LICENSE_FILES:=COPYRIGHT LICENSE
 PKG_CPE_ID:=cpe:/a:freeradius:freeradius
@@ -46,7 +46,7 @@ endef
 
 define Package/freeradius3
   $(call Package/freeradius3/Default)
-  DEPENDS:=+freeradius3-common
+  DEPENDS:=+freeradius3-common +FREERADIUS3_OPENSSL:libopenssl +FREERADIUS3_OPENSSL:libopenssl-legacy
   TITLE:=A flexible RADIUS server (version 3)
 endef
 
@@ -63,7 +63,7 @@ endef
 define Package/freeradius3-common
   $(call Package/freeradius3/Default)
   TITLE:=common files
-  DEPENDS:= +USE_GLIBC:libcrypt-compat +USE_GLIBC:libpthread +USE_GLIBC:libbsd +FREERADIUS3_OPENSSL:libopenssl +libcap +libpcap +libncurses +libreadline +libtalloc +libatomic
+  DEPENDS:=+USE_GLIBC:libcrypt-compat +USE_GLIBC:libpthread +USE_GLIBC:libbsd +FREERADIUS3_OPENSSL:libopenssl +FREERADIUS3_OPENSSL:libopenssl-legacy +libcap +libpcap +libncurses +libreadline +libtalloc +libatomic
 endef
 
 define Package/freeradius3-default
@@ -80,6 +80,7 @@ define Package/freeradius3-default
 +freeradius3-mod-eap-md5 \
 +freeradius3-mod-eap-mschapv2 \
 +freeradius3-mod-eap-peap \
++freeradius3-mod-eap-psk \
 +freeradius3-mod-eap-pwd \
 +freeradius3-mod-eap-tls \
 +freeradius3-mod-eap-ttls \
@@ -274,6 +275,12 @@ define Package/freeradius3-mod-eap-peap
   $(call Package/freeradius3/Default)
   DEPENDS:=freeradius3-mod-eap @FREERADIUS3_OPENSSL
   TITLE:=EAP/PEAP module
+endef
+
+define Package/freeradius3-mod-eap-psk
+  $(call Package/freeradius3/Default)
+  DEPENDS:=freeradius3-mod-eap @FREERADIUS3_OPENSSL
+  TITLE:=EAP/PSK module
 endef
 
 define Package/freeradius3-mod-eap-pwd
@@ -538,17 +545,6 @@ define Package/freeradius3-mod-rest/conffiles
 /etc/freeradius3/mods-available/rest
 endef
 
-define Package/freeradius3-mod-soh
-  $(call Package/freeradius3/Default)
-  DEPENDS:=freeradius3
-  TITLE:=SoH module
-endef
-
-define Package/freeradius3-mod-soh/conffiles
-/etc/freeradius3/mods-available/soh
-/etc/freeradius3/sites-available/soh
-endef
-
 define Package/freeradius3-mod-sometimes
   $(call Package/freeradius3/Default)
   DEPENDS:=freeradius3
@@ -710,7 +706,7 @@ endef
 
 define Package/freeradius3-utils
   $(call Package/freeradius3/Default)
-  DEPENDS:=+freeradius3-common
+  DEPENDS:=+freeradius3-common +FREERADIUS3_OPENSSL:libopenssl +FREERADIUS3_OPENSSL:libopenssl-legacy
   TITLE:=Misc. client utilities
 endef
 
@@ -742,6 +738,7 @@ CONFIGURE_ARGS+= \
 	--without-rlm_couchbase \
 	--without-rlm_eap_ikev2 \
 	--without-rlm_eap_tnc \
+	--without-rlm_kafka \
 	--without-rlm_perl \
 	--without-rlm_python \
 	--without-rlm_sql_db2 \
@@ -761,7 +758,7 @@ PKG_DICTIONARIES:= \
 	microsoft \
 	wispr \
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-cache-redis),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-cache-redis),)
   CONFIGURE_ARGS+= \
 		--with-rlm_cache_redis \
 		--with-rlm_cache_redis-include-dir="$(STAGING_DIR)/usr/include" \
@@ -770,7 +767,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_cache_redis
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-eap-fast),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-eap-fast),)
   CONFIGURE_ARGS+= \
 		--with-rlm_eap_fast \
 		--with-rlm_eap_fast-include-dir="$(STAGING_DIR)/usr/include" \
@@ -780,7 +777,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_eap_fast
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-eap-peap),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-eap-peap),)
   CONFIGURE_ARGS+= \
 		--with-rlm_eap_peap \
 		--with-rlm_eap_peap-include-dir="$(STAGING_DIR)/usr/include" \
@@ -790,7 +787,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_eap_peap
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-eap-pwd),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-eap-pwd),)
   CONFIGURE_ARGS+= \
 		--with-rlm_eap_pwd \
 		--with-rlm_eap_pwd-include-dir="$(STAGING_DIR)/usr/include" \
@@ -800,7 +797,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_eap_pwd
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-eap-tls),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-eap-tls),)
   CONFIGURE_ARGS+= \
 		--with-rlm_eap_tls \
 		--with-rlm_eap_tls-include-dir="$(STAGING_DIR)/usr/include" \
@@ -810,7 +807,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_eap_tls
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-eap-ttls),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-eap-ttls),)
   CONFIGURE_ARGS+= \
 		--with-rlm_eap_ttls \
 		--with-rlm_eap_ttls-include-dir="$(STAGING_DIR)/usr/include" \
@@ -820,7 +817,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_eap_ttls
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-ippool),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-ippool),)
   CONFIGURE_ARGS+= --with-rlm_ippool \
 		--with-rlm_ippool-include-dir="$(STAGING_DIR)/usr/include" \
 		--with-rlm_ippool-lib-dir="$(STAGING_DIR)/usr/lib"
@@ -828,7 +825,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_ippool
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-json),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-json),)
   CONFIGURE_ARGS+= --with-rlm_json \
 		--with-rlm_json-include-dir="$(STAGING_DIR)/usr/include" \
 		--with-rlm_json-lib-dir="$(STAGING_DIR)/usr/lib"
@@ -836,7 +833,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_json
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-krb5),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-krb5),)
   CONFIGURE_ARGS+= \
 		--with-rlm_krb5 \
 		--with-rlm-krb5-dir="$(STAGING_DIR)/host/bin/krb5-config"
@@ -844,7 +841,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_krb5
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-ldap),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-ldap),)
   CONFIGURE_ARGS+= --with-rlm_ldap \
 		--with-rlm_ldap-include-dir="$(STAGING_DIR)/usr/include" \
 		--with-rlm_ldap-lib-dir="$(STAGING_DIR)/usr/lib"
@@ -852,22 +849,25 @@ else
   CONFIGURE_ARGS+= --without-rlm_ldap
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-python3),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-python3),)
   CFLAGS+= -fPIC
   CONFIGURE_ARGS+= \
 		--with-modules="rlm_python3" \
 		--with-rlm-python3-config-bin="$(STAGING_DIR)/host/bin/python$(PYTHON3_VERSION)-config"
+  CONFIGURE_VARS+= \
+		PYTHON3_CFLAGS="-I$(PYTHON3_INC_DIR)" \
+		PYTHON3_LDFLAGS="-L$(STAGING_DIR)/usr/lib -lpython$(PYTHON3_VERSION)"
 else
   CONFIGURE_ARGS+= --without-rlm_python3
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-radutmp),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-radutmp),)
   CONFIGURE_ARGS+= --with-rlm_radutmp
 else
   CONFIGURE_ARGS+= --without-rlm_radutmp
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-redis),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-redis),)
   CONFIGURE_ARGS+= \
 		--with-rlm_redis \
 		--with-rlm_redis-include-dir="$(STAGING_DIR)/usr/include" \
@@ -876,7 +876,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_redis
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-rediswho),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-rediswho),)
   CONFIGURE_ARGS+= \
 		--with-rlm_rediswho \
 		--with-rlm_rediswho-include-dir="$(STAGING_DIR)/usr/include" \
@@ -885,19 +885,19 @@ else
   CONFIGURE_ARGS+= --without-rlm_rediswho
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-rest),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-rest),)
   CONFIGURE_ARGS+= --with-rlm_rest
 else
   CONFIGURE_ARGS+= --without-rlm_rest
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sql),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sql),)
   CONFIGURE_ARGS+= --with-rlm_sql
 else
   CONFIGURE_ARGS+= --without-rlm_sql
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sql-mysql),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sql-mysql),)
   CONFIGURE_ARGS+= \
 		--with-rlm_sql_mysql \
 		--with-mysql-include-dir="$(STAGING_DIR)/usr/include/mysql"
@@ -905,19 +905,19 @@ else
   CONFIGURE_ARGS+= --without-rlm_sql_mysql
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sql-postgresql),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sql-postgresql),)
   CONFIGURE_ARGS+= --with-rlm_sql_postgresql
 else
   CONFIGURE_ARGS+= --without-rlm_sql_postgresql
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sql-sqlite),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sql-sqlite),)
   CONFIGURE_ARGS+= --with-rlm_sql_sqlite
 else
   CONFIGURE_ARGS+= --without-rlm_sql_sqlite
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sql-unixodbc),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sql-unixodbc),)
   CONFIGURE_ARGS+= \
 		--with-rlm_sql_unixodbc \
 		--with-rlm_sql_unixodbc-include-dir="$(STAGING_DIR)/usr/include" \
@@ -926,19 +926,19 @@ else
   CONFIGURE_ARGS+= --without-rlm_sql_unixodbc
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sqlcounter),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sqlcounter),)
   CONFIGURE_ARGS+= --with-rlm_sqlcounter
 else
   CONFIGURE_ARGS+= --without-rlm_sqlcounter
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-sqlippool),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-sqlippool),)
   CONFIGURE_ARGS+= --with-rlm_sqlippool
 else
   CONFIGURE_ARGS+= --without-rlm_sqlippool
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-unbound),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-unbound),)
   CONFIGURE_ARGS+= \
 		--with-rlm_unbound \
 		--with-rlm_unbound-include-dir="$(STAGING_DIR)/usr/include" \
@@ -947,7 +947,7 @@ else
   CONFIGURE_ARGS+= --without-rlm_unbound
 endif
 
-ifneq ($(SDK)$(CONFIG_PACKAGE_freeradius3-mod-unix),)
+ifneq ($(CONFIG_PACKAGE_freeradius3-mod-unix),)
   CONFIGURE_ARGS+= --with-rlm_unix
 else
   CONFIGURE_ARGS+= --without-rlm_unix
@@ -1077,6 +1077,7 @@ $(eval $(call BuildPlugin,freeradius3-mod-eap-gtc,rlm_eap_gtc,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-md5,rlm_eap_md5,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-mschapv2,rlm_eap_mschapv2,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-peap,rlm_eap_peap,))
+$(eval $(call BuildPlugin,freeradius3-mod-eap-psk,rlm_eap_psk,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-pwd,rlm_eap_pwd,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-sim,rlm_eap_sim,))
 $(eval $(call BuildPlugin,freeradius3-mod-eap-tls,rlm_eap_tls,))
@@ -1103,7 +1104,6 @@ $(eval $(call BuildPlugin,freeradius3-mod-redis,rlm_redis,))
 $(eval $(call BuildPlugin,freeradius3-mod-rediswho,rlm_rediswho,))
 $(eval $(call BuildPlugin,freeradius3-mod-replicate,rlm_replicate,))
 $(eval $(call BuildPlugin,freeradius3-mod-rest,rlm_rest,))
-$(eval $(call BuildPlugin,freeradius3-mod-soh,rlm_soh,))
 $(eval $(call BuildPlugin,freeradius3-mod-sometimes,rlm_sometimes,))
 $(eval $(call BuildPlugin,freeradius3-mod-sql,rlm_sql,))
 $(eval $(call BuildPlugin,freeradius3-mod-sql-map,rlm_sql_map,))

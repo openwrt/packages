@@ -8,14 +8,14 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=fio
-PKG_VERSION:=3.37
+PKG_VERSION:=3.43
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
-PKG_SOURCE_URL:=http://brick.kernel.dk/snaps
-PKG_HASH:=88f0fd6549ca07f7387e784a91706ab11e36d5c12ec26540f1b2d33c6f2d8327
+PKG_SOURCE_URL:=https://brick.kernel.dk/snaps
+PKG_HASH:=5e74e333f47fd4f311599b57c7c846b3a9f4f6b00411cbe7103791ad7e484c23
 
-PKG_MAINTAINER:=
+PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
 
@@ -28,7 +28,7 @@ define Package/fio
   SECTION:=utils
   CATEGORY:=Utilities
   SUBMENU:=Disc
-  DEPENDS:=+libaio +zlib
+  DEPENDS:=+libaio +zlib +libatomic
   TITLE:=I/O testing and benchmarking tool
   URL:=https://github.com/axboe/fio
 endef
@@ -41,7 +41,7 @@ define Package/fio/description
 endef
 
 TARGET_CFLAGS := $(filter-out -O%,$(TARGET_CFLAGS))
-TARGET_LDFLAGS += -Wl,--gc-sections
+TARGET_LDFLAGS += -Wl,--gc-sections -latomic
 
 CONFIGURE_ARGS = \
 	--disable-numa \

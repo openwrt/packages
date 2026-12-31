@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=jupp
 PKG_VERSION:=3.1.40
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-1.0
 PKG_LICENSE_FILES:=COPYING
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
@@ -45,6 +45,8 @@ define Package/jupp/chmod_plus_x
 	chmod +x ${PKG_BUILD_DIR}/configure
 endef
 Hooks/Configure/Pre += Package/jupp/chmod_plus_x
+
+TARGET_CFLAGS += -std=gnu17
 
 CONFIGURE_ARGS+= \
 	--disable-selinux \

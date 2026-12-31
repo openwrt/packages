@@ -6,7 +6,7 @@ PKG_NAME:=ubnt-manager
 PKG_VERSION:=1
 PKG_RELEASE:=2
 
-PKG_MAINTAINER:=Nick Hainke <vincent@systemli.org>
+PKG_MAINTAINER:=Nick Hainke <nick.hainke@posteo.de>
 PKG_LICENSE:=GPL-2.0-only
 
 include $(INCLUDE_DIR)/package.mk
@@ -14,13 +14,13 @@ include $(INCLUDE_DIR)/package.mk
 define Package/ubnt-manager
   SECTION:=utils
   CATEGORY:=Utilities
-  TITLE:=Managment app for Ubiquiti devices
+  TITLE:=Management app for Ubiquiti devices
   PKGARCH:=all
   DEPENDS:=dropbear
 endef
 
 define Package/ubnt-manager/description
-Managment app for Ubiquiti devices.
+Management app for Ubiquiti devices.
 endef
 
 define Package/ubnt-manager/conffiles

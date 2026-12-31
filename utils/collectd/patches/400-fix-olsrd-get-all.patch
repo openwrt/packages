@@ -1,6 +1,6 @@
 --- a/src/olsrd.c
 +++ b/src/olsrd.c
-@@ -582,7 +582,7 @@ static int olsrd_read(void) /* {{{ */
+@@ -597,7 +597,7 @@ static int olsrd_read(void) /* {{{ */
    if (fh == NULL)
      return -1;
  
@@ -8,4 +8,4 @@
 +  fputs("/all \r\n", fh);
    fflush(fh);
  
-   while (fgets(buffer, sizeof(buffer), fh) != NULL) {
+   /* The error flag may have been set while reading a table. */

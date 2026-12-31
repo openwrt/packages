@@ -8,15 +8,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=iperf
-PKG_VERSION:=3.20
+PKG_VERSION:=3.22.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://downloads.es.net/pub/iperf
-PKG_HASH:=3acc572d1ecca4e0b20359c7bf0132ddc80d982efeee20c86f6726a9a6094388
+PKG_HASH:=b9c1cc6c7e16152e0fff7921bd3a88d9d242c4670edf4df6ef815e89d9b260a4
 
 PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
 PKG_LICENSE:=BSD-3-Clause
+PKG_LICENSE_FILES:=LICENSE
 PKG_CPE_ID:=cpe:/a:es:iperf3
 
 PKG_BUILD_PARALLEL:=1
@@ -38,18 +39,20 @@ endef
 define Package/iperf3
 $(call Package/iperf3/default)
   VARIANT:=nossl
+  DEFAULT_VARIANT:=1
   DEPENDS:=+libiperf3
+  CONFLICTS:=iperf3-ssl
 endef
 
 define Package/iperf3-ssl
 $(call Package/iperf3/default)
   TITLE+= with iperf_auth support
   VARIANT:=ssl
-  DEPENDS:=+libopenssl +libatomic
-  CONFLICTS:=iperf3
+  DEPENDS:=+libiperf3-ssl
+  PROVIDES:=iperf3
 endef
 
-define Package/libiperf3
+define Package/libiperf3/default
   SECTION:=libs
   CATEGORY:=Libraries
   TITLE:=Internet Protocol bandwidth measuring library
@@ -57,11 +60,26 @@ define Package/libiperf3
   DEPENDS+=+libatomic
 endef
 
+define Package/libiperf3
+$(call Package/libiperf3/default)
+  VARIANT:=nossl
+  DEFAULT_VARIANT:=1
+  CONFLICTS:=libiperf3-ssl
+endef
+
+define Package/libiperf3-ssl
+$(call Package/libiperf3/default)
+  TITLE+= with iperf_auth support
+  VARIANT:=ssl
+  DEPENDS+=+libopenssl
+  PROVIDES:=libiperf3
+endef
+
 TARGET_CFLAGS += -D_GNU_SOURCE
 TARGET_LDFLAGS += -latomic
 
 ifeq ($(BUILD_VARIANT),ssl)
-	CONFIGURE_ARGS += --with-openssl="$(STAGING_DIR)/usr" --disable-shared
+	CONFIGURE_ARGS += --with-openssl="$(STAGING_DIR)/usr"
 else
 	CONFIGURE_ARGS += --without-openssl
 endif
@@ -80,6 +98,8 @@ define Package/libiperf3/description
  Libiperf is a library providing an API for iperf3 functionality.
 endef
 
+Package/libiperf3-ssl/description = $(Package/libiperf3/description)
+
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/lib
 	$(INSTALL_DIR) $(1)/usr/include
@@ -93,21 +113,23 @@ define Build/Prepare
 	touch $(PKG_BUILD_DIR)/README
 endef
 
-define Package/iperf3/install
+define Package/iperf3/install/default
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/iperf3 $(1)/usr/bin/
 endef
 
-define Package/iperf3-ssl/install
-	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/iperf3 $(1)/usr/bin/
-endef
+Package/iperf3/install = $(Package/iperf3/install/default)
+Package/iperf3-ssl/install = $(Package/iperf3/install/default)
 
-define Package/libiperf3/install
+define Package/libiperf3/install/default
 	$(INSTALL_DIR) $(1)/usr/lib
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libiperf.so.* $(1)/usr/lib
 endef
 
+Package/libiperf3/install = $(Package/libiperf3/install/default)
+Package/libiperf3-ssl/install = $(Package/libiperf3/install/default)
+
 $(eval $(call BuildPackage,iperf3))
 $(eval $(call BuildPackage,iperf3-ssl))
 $(eval $(call BuildPackage,libiperf3))
+$(eval $(call BuildPackage,libiperf3-ssl))

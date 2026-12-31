@@ -8,13 +8,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libmad
-PKG_VERSION:=0.16.4
-PKG_RELEASE:=4
+PKG_VERSION:=0.16.5
+PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_VERSION:=$(PKG_VERSION)
 PKG_SOURCE_URL:=https://codeberg.org/tenacityteam/libmad
-PKG_MIRROR_HASH:=6a9cca07873ed6e7ace90652cc681d825260bd2866f2f92673b39dcd99523c3c
+PKG_MIRROR_HASH:=41bc88e5d2ee7567f68716b6a0ebee8c158f438b6152bb89b78b92eae56ceb3a
 
 PKG_MAINTAINER:=Ted Hess <thess@kitschensync.net>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -31,7 +31,7 @@ define Package/libmad
   SECTION:=libs
   CATEGORY:=Libraries
   TITLE:=An high-quality MPEG audio decoding library
-  URL:=http://www.underbit.com/products/mad/
+  URL:=https://codeberg.org/tenacityteam/libmad
 endef
 
 define Package/libmad/description

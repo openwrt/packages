@@ -9,12 +9,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mosquitto
-PKG_VERSION:=2.0.22
-PKG_RELEASE:=1
+PKG_VERSION:=2.0.23
+PKG_RELEASE:=2
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+#hack: adjust to upstream rebuild and silent re-release of 2.0.23
+PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION)-rebuild1.tar.gz
+PKG_SOURCE_URL_FILE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+
+#PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://mosquitto.org/files/source/
-PKG_HASH:=2f752589ef7db40260b633fbdb536e9a04b446a315138d64a7ff3c14e2de6b68
+PKG_HASH:=dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660
 
 PKG_LICENSE:=EPL-2.0
 PKG_LICENSE_FILES:=LICENSE.txt
@@ -27,7 +31,7 @@ define Package/mosquitto/default
   SECTION:=net
   CATEGORY:=Network
   TITLE:=mosquitto - an MQTT message broker
-  URL:=http://www.mosquitto.org/
+  URL:=https://mosquitto.org/
   MAINTAINER:=Karl Palsson <karlp@etactica.com>
   DEPENDS:= +librt
   USERID:=mosquitto=200:mosquitto=200
@@ -39,6 +43,7 @@ define Package/mosquitto-ssl
     DEPENDS+= +libopenssl +MOSQUITTO_LWS:libwebsockets-openssl +MOSQUITTO_DYNAMIC_SECURITY:cJSON
     VARIANT:=ssl
     PROVIDES:=mosquitto
+  CONFLICTS:=mosquitto-nossl
 endef
 
 define Package/mosquitto-nossl
@@ -83,6 +88,7 @@ define Package/mosquitto-client-ssl
     TITLE+= (With SSL support)
     DEPENDS+=+libmosquitto-ssl
     VARIANT:=ssl
+  CONFLICTS:=mosquitto-client-nossl
 endef
 define Package/mosquitto-client-nossl
     $(call Package/mosquitto-client/default)
@@ -120,6 +126,7 @@ define Package/libmosquitto-ssl
     TITLE+= (With SSL Support)
     DEPENDS+= +libopenssl
     VARIANT=ssl
+  CONFLICTS:=libmosquitto-nossl
 endef
 define Package/libmosquitto-nossl
     $(call Package/libmosquitto/default)
@@ -132,7 +139,7 @@ define Package/libmosquitto/default/description
 use by any third party software that wants to communicate with _any_
 MQTT server.
 
-Should be useable for communicating with any MQTT v3.1/3.1.1/5 compatible
+Should be usable for communicating with any MQTT v3.1/3.1.1/5 compatible
 server, in addition to Mosquitto.
 endef
 
@@ -214,13 +221,13 @@ endef
 # This installs files on the target.  Compare with Build/InstallDev
 define Package/libmosquitto-ssl/install
 	$(INSTALL_DIR) $(1)/usr/lib
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/lib/libmosquitto.so.* $(1)/usr/lib/
+	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libmosquitto.so.* $(1)/usr/lib/
 endef
 Package/libmosquitto-nossl/install = $(Package/libmosquitto-ssl/install)
 
 define Package/libmosquittopp/install
 	$(INSTALL_DIR) $(1)/usr/lib
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/lib/libmosquittopp.so.* $(1)/usr/lib/
+	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libmosquittopp.so.* $(1)/usr/lib/
 endef
 
 # Applies to all...

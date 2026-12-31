@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=conserver
-PKG_VERSION:=8.2.7
+PKG_VERSION:=8.4.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/conserver/conserver/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=b88f1880f4090b42370e075ca9c8a6062fb553ee33f155b204714c43dc71cef3
+PKG_HASH:=beb88d9e164341f8b292ba35684d66d87b987b30008c41930499e82fe229eb35
 
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=LICENSE
@@ -28,7 +28,7 @@ define Package/conserver
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Connect multiple user to a serial console with logging
-  URL:=http://www.conserver.com/
+  URL:=https://conserver.com/
   DEPENDS:=+libopenssl
   MAINTAINER:=Bjørn Mork <bjorn@mork.no>
   VARIANT:=default
@@ -76,6 +76,7 @@ endef
 Package/conserver-ipmi/conffiles=$(Package/conserver/conffiles)
 
 CONFIGURE_ARGS += \
+	--without-stripping \
 	--with-openssl \
 	$(if $(CONFIG_IPV6),--with-ipv6) \
 	--sysconfdir=/etc/conserver \

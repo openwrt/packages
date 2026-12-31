@@ -1,23 +1,22 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=libtorrent-rasterbar
-PKG_VERSION:=2.0.11
-PKG_RELEASE:=2
+PKG_VERSION:=2.0.16
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/arvidn/libtorrent/releases/download/v$(PKG_VERSION)/
-PKG_HASH:=f0db58580f4f29ade6cc40fa4ba80e2c9a70c90265cd77332d3cdec37ecf1e6d
+PKG_HASH:=8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b
 
 PKG_MAINTAINER:=David Yang <mmyangfl@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
 PKG_LICENSE_FILES:=COPYING
 
-PKG_BUILD_DEPENDS:=boost
+PKG_BUILD_DEPENDS:=boost PACKAGE_python3-libtorrent:python-setuptools/host
 PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_python3-libtorrent
 
 CMAKE_INSTALL:=1
 PYTHON3_PKG_BUILD:=0
-PYTHON3_PKG_WHEEL_NAME:=libtorrent
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
@@ -41,7 +40,7 @@ define Package/python3-libtorrent
   CATEGORY:=Languages
   SUBMENU:=Python
   TITLE+= (Python 3)
-  DEPENDS:=+libtorrent-rasterbar +boost-python3
+  DEPENDS:=+libtorrent-rasterbar +boost +boost-python3 +python3-light
 endef
 
 define Package/libtorrent-rasterbar/description
@@ -56,30 +55,10 @@ endef
 
 ifneq ($(CONFIG_PACKAGE_python3-libtorrent),)
 CMAKE_OPTIONS += \
+	-DPython3_EXECUTABLE=$(HOST_PYTHON3_BIN) \
 	-Dpython-bindings=ON \
 	-Dpython-egg-info=ON
 endif
-
-define Build/Configure
-	$(call Build/Configure/Default)
-ifneq ($(CONFIG_PACKAGE_python3-libtorrent),)
-	$(call Py3Build/Configure)
-endif
-endef
-
-define Build/Compile
-	$(call Build/Compile/Default)
-ifneq ($(CONFIG_PACKAGE_python3-libtorrent),)
-	$(call Py3Build/Compile)
-endif
-endef
-
-define Build/Install
-	$(call Build/Install/Default)
-ifneq ($(CONFIG_PACKAGE_python3-libtorrent),)
-	$(call Py3Build/Install/Default)
-endif
-endef
 
 define Package/libtorrent-rasterbar/install
 	$(INSTALL_DIR) $(1)/usr/lib

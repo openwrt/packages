@@ -1,13 +1,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=stlink
-PKG_VERSION:=1.8.0
-PKG_RELEASE:=2
+PKG_VERSION:=1.9.0
+PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_VERSION:=v$(PKG_VERSION)
 PKG_SOURCE_URL:=https://github.com/stlink-org/stlink
-PKG_MIRROR_HASH:=6211ce88fe699d5e810f6bb1dc7baaa7c66e8e0dcbd773f03f2d4524f1961512
+PKG_MIRROR_HASH:=d175eb2cee379df23e74bf3ac1ff81440458321f7ae9b369fb8a538e52887a37
 
 PKG_MAINTAINER:=Daniel Golle <daniel@makrotopia.org>
 PKG_LICENSE:=BSD-3-Clause
@@ -69,12 +69,12 @@ endef
 $(foreach file,$(FILES),$(eval $(call PartInstall,$(file))))
 
 define Package/stlink/install
-	$(INSTALL_DIR) $(1)/usr/lib $(1)/usr/share/stlink/chips/
+	$(INSTALL_DIR) $(1)/usr/lib $(1)/usr/share/stlink/config/chips/
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libstlink.so.$(ABI_VERSION)* \
 		$(1)/usr/lib/
 	$(INSTALL_DATA) \
-		$(PKG_INSTALL_DIR)/usr/share/stlink/chips/*.chip \
-		$(1)/usr/share/stlink/chips/
+		$(PKG_INSTALL_DIR)/usr/share/stlink/config/chips/*.chip \
+		$(1)/usr/share/stlink/config/chips/
 endef
 
 $(eval $(call BuildPackage,stlink))

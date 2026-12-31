@@ -12,7 +12,7 @@ PKG_NAME:=softethervpn
 PKG_REALVERSION:=4.38-9760
 PKG_VERSION:=$(word 1,$(subst -, ,$(PKG_REALVERSION)))
 PKG_VERREL:=rtm
-PKG_RELEASE:=3
+PKG_RELEASE:=5
 
 PKG_SOURCE:=softether-src-v$(PKG_REALVERSION)-$(PKG_VERREL).tar.gz
 PKG_SOURCE_URL:=https://github.com/SoftEtherVPN/SoftEtherVPN_Stable/releases/download/v$(PKG_REALVERSION)-$(PKG_VERREL)
@@ -44,12 +44,12 @@ HOST_MAKE_FLAGS += \
 define Host/Configure
 endef
 
-HOST_CFLAGS += $(if $(CONFIG_HOST_OS_MACOS),-Wno-implicit-function-declaration,)
+HOST_CFLAGS += -std=gnu17 $(if $(CONFIG_HOST_OS_MACOS),-Wno-implicit-function-declaration,)
 
 define Host/Compile
 	# Build hamcorebuilder using host compiler and let it generate
 	# the hamcore.se2 archive file
-	# CFLAGS, CPPFLAGS & LDFLAGS need to be passed with CC because they are being ingored
+	# CFLAGS, CPPFLAGS & LDFLAGS need to be passed with CC because they are being ignored
 	CC="$(HOSTCC) $(HOST_CFLAGS) $(HOST_CPPFLAGS) $(HOST_LDFLAGS)" $(MAKE) $(HOST_MAKE_FLAGS) \
 		src/bin/BuiltHamcoreFiles/unix/hamcore.se2
 endef
@@ -62,6 +62,7 @@ endef
 
 # Tune CFLAGS for target
 TARGET_CFLAGS += \
+	-std=gnu17 \
 	$(if $(CONFIG_OPENSSL_WITH_SSL3),,-DSSL_OP_NO_SSLv3) \
 	$(if $(filter mips mipsel,$(ARCH)),-minterlink-mips16)
 
@@ -90,7 +91,8 @@ define Package/softethervpn/default
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Free Cross-platform Multi-protocol VPN server and client
-  URL:=http://www.softether.org/
+  URL:=https://www.softether.org/
+  CONFLICTS:=softethervpn5-libs
 endef
 
 define Package/softethervpn/description

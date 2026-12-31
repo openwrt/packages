@@ -1,0 +1,40 @@
+From 8507076533ce3ecf9e2d35799ae4629486445c45 Mon Sep 17 00:00:00 2001
+From: Apollon Oikonomopoulos <apoikos@debian.org>
+Date: Tue, 18 Mar 2025 10:34:27 +0100
+Subject: [PATCH] fix handle_sigterm_pid1() signature (#663)
+
+This is a signal handler, so it should accept a signal number as the
+only argument, otherwise GCC 15 fails with the following error:
+
+  main.c: In function 'set_sig_handlers':
+  main.c:75:23: error: assignment to '__sighandler_t' {aka 'void (*)(int)'} from incompatible pointer type 'void (*)(void)' [-Wincompatible-pointer-types]
+     75 |         sa.sa_handler = handle_sigterm_pid1;
+        |                       ^
+  main.c:40:1: note: 'handle_sigterm_pid1' declared here
+     40 | handle_sigterm_pid1()
+        | ^~~~~~~~~~~~~~~~~~~
+  In file included from main.c:3:
+  /usr/include/signal.h:72:16: note: '__sighandler_t' declared here
+     72 | typedef void (*__sighandler_t) (int);
+        |                ^~~~~~~~~~~~~~
+
+See also https://bugs.debian.org/1096364.
+
+Co-authored-by: Yury Smolski <yury@smolski.net>
+
+Upstream-Status: Backport [https://github.com/beanstalkd/beanstalkd/commit/8507076533ce3ecf9e2d35799ae4629486445c45]
+---
+ main.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/main.c
++++ b/main.c
+@@ -37,7 +37,7 @@ su(const char *user)
+ }
+ 
+ static void
+-handle_sigterm_pid1()
++handle_sigterm_pid1(int _unused)
+ {
+     exit(143);
+ }

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nlbwmon
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/jow-/nlbwmon.git
@@ -11,7 +11,7 @@ PKG_MIRROR_HASH:=f8dd6bbf4d0122d2925183b9b19b8d1d3f21f0c129a2546814bbd7e8cc5ef0b
 
 CMAKE_INSTALL:=1
 
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+PKG_MAINTAINER:=
 PKG_LICENSE:=ISC
 PKG_LICENSE_FILES:=COPYING
 

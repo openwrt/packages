@@ -1,3 +1,3 @@
 #!/bin/sh
 
-aliyun | grep -F "$PKG_VERSION"
+aliyun version | grep -F "$PKG_VERSION"
