@@ -7,8 +7,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ddns-scripts
-PKG_VERSION:=2.8.7
-PKG_RELEASE:=6
+PKG_VERSION:=2.8.8
+PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-2.0
 
@@ -65,6 +65,27 @@ endef
 
 define Package/ddns-scripts-utils/description
   Dynamic DNS Client utility scripts for config files
+endef
+
+
+define Package/ddns-scripts-getlease6
+  $(call Package/ddns-scripts/Default)
+  TITLE:=ip_script helper for IPv6 hosts behind the router
+  DEPENDS:=ddns-scripts +ucode +ucode-mod-ubus +ucode-mod-log
+  MAINTAINER:=Tieu Long <long025733@gmail.com>
+endef
+
+define Package/ddns-scripts-getlease6/description
+  Resolves the current global IPv6 address of a LAN host from its DHCPv6
+  lease, so that an AAAA record can follow a host behind the router when the
+  delegated prefix changes. Installed as /usr/sbin/getlease6 and used as an
+  IP source script:
+    option ip_source 'script'
+    option ip_script '/usr/sbin/getlease6 myhost'
+  The host is selected by hostname or by DUID, narrowed by IAID when it holds
+  a lease per NIC, and an upstream interface can be named when the router holds
+  more than one delegation. Run without a host to list the current leases.
+  Requires odhcpd.
 endef
 
 
@@ -334,6 +355,22 @@ define Package/ddns-scripts-scaleway/description
   'option param_opt' (Optional) The TTL of the RR
 endef
 
+define Package/ddns-scripts-spaceship
+  $(call Package/ddns-scripts/Default)
+  TITLE:=Extension for Spaceship API
+  DEPENDS:=ddns-scripts +curl
+endef
+
+define Package/ddns-scripts-spaceship/description
+  Dynamic DNS Client scripts extension for Spaceship API.
+  Note: You must also install ca-certificate or ca-bundle.
+  Requires:
+  'option domain' to be the domain as registered in Spaceship, such as host.<example.com>
+  'option username' to be the host of the DNS record to create, such as in <host>.example.com
+  'option password' to be an API key with permission dnsrecords:write
+  'option param_opt' to be an API secret of the API key
+endef
+
 define Package/ddns-scripts-netcup-com
   $(call Package/ddns-scripts/Default)
   TITLE:=Extension for netcup.com API
@@ -385,11 +422,12 @@ define Package/ddns-scripts-porkbun
 endef
 
 define Package/ddns-scripts-porkbun/description
-	Dynamic DNS Client scripts extension for porkbun.com API v3 (require curl)
-	It requires:
-	'option username' to be a Porkbun API key
-	'option password' to be the corresponding Porkbun API secret key
-	'option domain' to be the FQDN for which to configure DDNS
+  Dynamic DNS Client scripts extension for porkbun.com API v3 (require curl)
+  It requires:
+  'option username' to be a Porkbun API key
+  'option password' to be the corresponding Porkbun API secret key
+  'option domain' to be the FQDN for which to configure DDNS, or
+  'host.sub@example.co.uk' to split host and domain explicitly
 endef
 
 define Package/ddns-scripts-dnsimple
@@ -507,6 +545,7 @@ define Package/ddns-scripts-services/install
 	rm $(1)/usr/share/ddns/default/beget.com.json
 	rm $(1)/usr/share/ddns/default/pdns.json
 	rm $(1)/usr/share/ddns/default/scaleway.com.json
+	rm $(1)/usr/share/ddns/default/spaceship.com.json
 	rm $(1)/usr/share/ddns/default/transip.nl.json
 	rm $(1)/usr/share/ddns/default/ns1.com.json
 	rm $(1)/usr/share/ddns/default/one.com.json
@@ -524,6 +563,13 @@ define Package/ddns-scripts-utils/install
 		$(1)/usr/lib/ddns/slaac.sh
 	$(INSTALL_BIN) ./samples/getlocalip_sample.sh \
 		$(1)/usr/lib/ddns/getlocalip.sh
+endef
+
+
+define Package/ddns-scripts-getlease6/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/usr/sbin/getlease6.uc \
+		$(1)/usr/sbin/getlease6
 endef
 
 
@@ -918,6 +964,25 @@ exit 0
 endef
 
 
+define Package/ddns-scripts-spaceship/install
+	$(INSTALL_DIR) $(1)/usr/lib/ddns
+	$(INSTALL_BIN) ./files/usr/lib/ddns/update_spaceship_com.sh \
+		$(1)/usr/lib/ddns
+
+	$(INSTALL_DIR) $(1)/usr/share/ddns/default
+	$(INSTALL_DATA) ./files/usr/share/ddns/default/spaceship.com.json \
+		$(1)/usr/share/ddns/default
+endef
+
+define Package/ddns-scripts-spaceship/prerm
+#!/bin/sh
+if [ -z "$${IPKG_INSTROOT}" ]; then
+  /etc/init.d/ddns stop
+fi
+exit 0
+endef
+
+
 define Package/ddns-scripts-transip/install
 	$(INSTALL_DIR) $(1)/usr/lib/ddns
 	$(INSTALL_BIN) ./files/usr/lib/ddns/update_transip_nl.sh \
@@ -1051,6 +1116,7 @@ endef
 $(eval $(call BuildPackage,ddns-scripts))
 $(eval $(call BuildPackage,ddns-scripts-services))
 $(eval $(call BuildPackage,ddns-scripts-utils))
+$(eval $(call BuildPackage,ddns-scripts-getlease6))
 $(eval $(call BuildPackage,ddns-scripts-luadns))
 $(eval $(call BuildPackage,ddns-scripts-cloudflare))
 $(eval $(call BuildPackage,ddns-scripts-gcp))
@@ -1071,6 +1137,7 @@ $(eval $(call BuildPackage,ddns-scripts-beget))
 $(eval $(call BuildPackage,ddns-scripts-blazingfast))
 $(eval $(call BuildPackage,ddns-scripts-pdns))
 $(eval $(call BuildPackage,ddns-scripts-scaleway))
+$(eval $(call BuildPackage,ddns-scripts-spaceship))
 $(eval $(call BuildPackage,ddns-scripts-transip))
 $(eval $(call BuildPackage,ddns-scripts-ns1))
 $(eval $(call BuildPackage,ddns-scripts-one))

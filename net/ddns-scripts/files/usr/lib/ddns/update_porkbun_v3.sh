@@ -8,6 +8,8 @@
 # given domain and subdomain. Existing CNAME and ALIAS records WILL NOT BE
 # EDITED OR DELETED!  "username" and "password" configurations should be set to
 # Porkbun API key and secret key, respectively.
+# For second level domains or nested subdomains use "@" to separate between the subdomain and the domain
+# e.g. nested.sub@domain.co.tld
 #
 # Porkbun API documentation:
 # https://porkbun.com/api/json/v3/documentation#DNS%20Create%20Record
@@ -29,11 +31,23 @@ __API="https://api.porkbun.com/api/json/v3"
 [ -z "$username" ] && write_log 14 "Service section not configured correctly! Missing 'username'"
 [ -z "$password" ] && write_log 14 "Service section not configured correctly! Missing 'password'"
 
-# Split FQDN into domain and subdomain(s)
-__DOMAIN_REGEX='^\(\(.*\)\.\)\?\([^.]\+\.[^.]\+\)$'
-echo $domain | grep "$__DOMAIN_REGEX" > /dev/null || write_log 14 "Invalid domain! Check 'domain' config"
-__DOMAIN=$(echo $domain | sed -e "s/$__DOMAIN_REGEX/\3/")
-__SUBDOMAIN=$(echo $domain | sed -e "s/$__DOMAIN_REGEX/\2/")
+if echo "$domain" | grep -Fq '@'; then
+	# split __SUBDOMAIN __DOMAIN from $domain
+	# given data:
+	# @example.com for "domain record"
+	# host.sub@example.com for a "host record"
+	__SUBDOMAIN=$(printf %s "$domain" | cut -d@ -f1)
+	__DOMAIN=$(printf %s "$domain" | cut -d@ -f2)
+else
+	# Split FQDN into domain and subdomain(s)
+	__DOMAIN_REGEX='^\(\(.*\)\.\)\?\([^.]\+\.[^.]\+\)$'
+	echo $domain | grep "$__DOMAIN_REGEX" > /dev/null || write_log 14 "Invalid domain! Check 'domain' config"
+	__DOMAIN=$(echo $domain | sed -e "s/$__DOMAIN_REGEX/\3/")
+	__SUBDOMAIN=$(echo $domain | sed -e "s/$__DOMAIN_REGEX/\2/")
+fi
+
+# Porkbun returns record names as FQDNs
+__FQDN="${__SUBDOMAIN:+${__SUBDOMAIN}.}${__DOMAIN}"
 
 # Determine IPv4 or IPv6 address and record type
 if [ "$use_ipv6" -eq 1 ]; then
@@ -55,11 +69,14 @@ function json_authenticate() {
 # $1 - Porkbun API endpoint
 # $2 - request JSON payload
 function api_call() {
-	local response url
+	local url
 	url="$__API/$1"
 	write_log 7 "API endpoint URL: $url"
-	write_log 7 "API request JSON payload: $2"
-	response="$("$CURL" -s -X POST "$url" -H "Content-Type: application/json" --data "$2" -o "$DATFILE" 2>"$ERRFILE")"
+	# on failure, curl can leave the answer to an earlier request in $DATFILE
+	"$CURL" -s --max-time 30 -X POST "$url" -H "Content-Type: application/json" --data "$2" -o "$DATFILE" 2>"$ERRFILE" || {
+		write_log 3 "API request failed: curl error $?"
+		return 1
+	}
 	write_log 7 "API response JSON payload: $(cat "$DATFILE")"
 	echo "$(cat "$DATFILE")"
 }
@@ -68,7 +85,11 @@ function api_call() {
 function json_check_status() {
 	local status
 	json_get_var status "status"
-	[ "$status" == "SUCCESS" ] || write_log 14 "API request failed!"
+	if [ "$status" != "SUCCESS" ]; then
+		write_log 3 "API request failed with status '$status'!"
+		return 1
+	fi
+	return 0
 }
 
 # Review DNS record and, if it is the record we're looking for, get its id
@@ -78,7 +99,7 @@ function callback_review_record() {
 	json_get_var id "id"
 	json_get_var name "name"
 	json_get_var type "type"
-	[ "$name" == "$domain" -a "$type" == "$__TYPE" ] && echo "$id"
+	[ "$name" == "$__FQDN" -a "$type" == "$__TYPE" ] && echo "$id"
 	json_select ..
 }
 
@@ -90,8 +111,9 @@ function find_existing_record_id() {
 	request=$(json_dump)
 	response=$(api_call "/dns/retrieve/$__DOMAIN" "$request")
 	json_load "$response"
-	json_check_status
+	json_check_status || return 1
 	json_for_each_item callback_review_record "records"
+	return 0
 }
 
 # Create a new A/AAAA record
@@ -105,7 +127,8 @@ function create_record() {
 	request=$(json_dump)
 	response=$(api_call "/dns/create/$__DOMAIN" "$request")
 	json_load "$response"
-	json_check_status
+	json_check_status || return 1
+	return 0
 }
 
 # Retrieve an existing record and get its content
@@ -117,11 +140,12 @@ function retrieve_record_content() {
 	request=$(json_dump)
 	response=$(api_call "/dns/retrieve/$__DOMAIN/$1" "$request")
 	json_load "$response"
-	json_check_status
+	json_check_status || return 1
 	json_select "records"
 	json_select 1
 	json_get_var content "content"
 	echo "$content"
+	return 0
 }
 
 # Edit an existing A/AAAA record
@@ -136,7 +160,8 @@ function edit_record() {
 	request=$(json_dump)
 	response=$(api_call "/dns/edit/$__DOMAIN/$1" "$request")
 	json_load "$response"
-	json_check_status
+	json_check_status || return 1
+	return 0
 }
 
 
@@ -144,6 +169,10 @@ function edit_record() {
 if [ -z $rec_id]; then
 	write_log 7 "Retrieving DNS $__TYPE record"
 	__ID=$(find_existing_record_id)
+	__STATUS=$?
+	if [ $__STATUS -ne 0 ]; then
+		return $__STATUS
+	fi
 else
 	write_log 7 "Using user-supplied DNS record id: $rec_id"
 	__ID=$rec_id
@@ -152,12 +181,19 @@ fi
 # Create or update DNS record with current IP address
 if [ -z "$__ID" ]; then
 	write_log 7 "Creating new DNS $__TYPE record"
-	create_record
+	create_record || return 1
 else
 	write_log 7 "Updating existing DNS $__TYPE record"
-	if [ "$(retrieve_record_content $__ID)" == "$__ADDR" ]; then
+	__EXISTING_CONTENT="$(retrieve_record_content $__ID)"
+	__STATUS=$?
+	if [ $__STATUS -ne 0 ]; then
+		return $__STATUS
+	fi
+	if [ "$__EXISTING_CONTENT" == "$__ADDR" ]; then
 		write_log 7 "Skipping Porkbun-unsupported forced noop update"
 	else
-		edit_record "$__ID"
+		edit_record "$__ID" || return 1
 	fi
 fi
+
+return 0

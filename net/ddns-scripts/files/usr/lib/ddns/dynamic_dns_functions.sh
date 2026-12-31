@@ -614,6 +614,30 @@ verify_proxy() {
 	return 0
 }
 
+# return 0 unless the host of URL $1 is found to have no IPv6 address
+url_host_has_ipv6() {
+	local __HOST="${1#*://}"
+	__HOST="${__HOST%%/*}"
+	__HOST="${__HOST%%\?*}"
+	__HOST="${__HOST##*@}"	# drop [USERNAME]:[PASSWORD]@
+
+	case "$__HOST" in
+		\[*) return 0 ;;	# IPv6 literal
+	esac
+	__HOST="${__HOST%:*}"	# drop :port
+
+	if [ -n "$BIND_HOST" ]; then
+		$BIND_HOST -t AAAA "$__HOST" 2>/dev/null | grep -q "has IPv6 address"
+	elif [ -n "$KNOT_HOST" ]; then
+		$KNOT_HOST -t AAAA "$__HOST" 2>/dev/null | grep -q "has IPv6 address"
+	elif [ -n "$DRILL" ]; then
+		# skip the question section, which drill prints as a ';;' comment
+		$DRILL -V0 "$__HOST" AAAA 2>/dev/null | grep -q "^[^;].*IN[[:space:]]*AAAA"
+	elif [ -n "$NSLOOKUP" ]; then
+		$NSLOOKUP -type=aaaa "$__HOST" 2>/dev/null | sed -n '/^Name:/,$p' | grep -q "$IPV6_REGEX"
+	fi
+}
+
 do_transfer() {
 	# $1	# URL to use
 	local __URL="$1"
@@ -622,6 +646,7 @@ do_transfer() {
 	local __PROG  __RUNPROG
 	local __FALLBACK_RUNPROG __FALLBACK_DESC
 	local __HTTPS=$use_https
+	local __IPVER
 
 	[ $# -ne 1 ] && write_log 12 "Error in 'do_transfer()' - wrong number of parameters"
 
@@ -632,6 +657,18 @@ do_transfer() {
 
 	# Use ip_network as default for bind_network if not separately specified
 	[ -z "$bind_network" ] && [ "$ip_source" = "network" ] && [ "$ip_network" ] && bind_network="$ip_network"
+
+	# force ip version to use; reach an update host without IPv6 over IPv4
+	if [ $force_ipversion -eq 1 ]; then
+		if [ $use_ipv6 -eq 0 ]; then
+			__IPVER="-4"
+		elif url_host_has_ipv6 "$__URL"; then
+			__IPVER="-6"
+		else
+			write_log 6 "No IPv6 address found for the transfer host, using IPv4"
+			__IPVER="-4"
+		fi
+	fi
 
 	# lets prefer GNU Wget because it does all for us - IPv4/IPv6/HTTPS/PROXY/force IP version
 	if [ -n "$WGET_SSL" ] && [ $USE_CURL -eq 0 ]; then 			# except global option use_curl is set to "1"
@@ -646,10 +683,7 @@ do_transfer() {
 			write_log 7 "Force communication via IP '$__BINDIP'"
 			__PROG="$__PROG --bind-address=$__BINDIP"
 		fi
-		# force ip version to use
-		if [ $force_ipversion -eq 1 ]; then
-			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"	# force IPv4/IPv6
-		fi
+		[ -n "$__IPVER" ] && __PROG="$__PROG $__IPVER"	# force IPv4/IPv6
 		# set certificate parameters
 		if [ $__HTTPS -eq 1 ]; then
 			if [ "$cacert" = "IGNORE" ]; then	# idea from Ticket #15327 to ignore server cert
@@ -696,10 +730,7 @@ do_transfer() {
 			__FALLBACK_BIND_OPT=" --interface $__BINDIP"
 			__FALLBACK_DESC="IP '$__BINDIP'"
 		fi
-		# force ip version to use
-		if [ $force_ipversion -eq 1 ]; then
-			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"	# force IPv4/IPv6
-		fi
+		[ -n "$__IPVER" ] && __PROG="$__PROG $__IPVER"	# force IPv4/IPv6
 		# set certificate parameters
 		if [ $__HTTPS -eq 1 ]; then
 			if [ "$cacert" = "IGNORE" ]; then	# idea from Ticket #15327 to ignore server cert
@@ -734,10 +765,7 @@ do_transfer() {
 		# force network/ip not supported
 		[ -n "$__BINDIP" ] && \
 			write_log 14 "uclient-fetch: FORCE binding to specific address not supported"
-		# force ip version to use
-		if [ $force_ipversion -eq 1 ]; then
-			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"       # force IPv4/IPv6
-		fi
+		[ -n "$__IPVER" ] && __PROG="$__PROG $__IPVER"	# force IPv4/IPv6
 		# https possibly not supported
 		[ $__HTTPS -eq 1 -a -z "$UCLIENT_FETCH_SSL" ] && \
 			write_log 14 "uclient-fetch: no HTTPS support! Additional install one of ustream-ssl packages"
