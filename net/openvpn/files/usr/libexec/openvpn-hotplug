@@ -351,6 +351,7 @@ case "$script_type" in
 
 			case "$2" in
 				DNS)           proto_add_dns_server "$3" ;;
+				DNS6)          [ "$IPV6" = "1" ] && proto_add_dns_server "$3" ;;
 				DOMAIN*)       proto_add_dns_search "$3" ;; # Matches DOMAIN and DOMAIN-SEARCH
 			esac
 		done
