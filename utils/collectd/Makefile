@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
 PKG_VERSION:=5.13.4
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
@@ -206,6 +206,7 @@ COLLECTD_PLUGINS_SELECTED:= \
 	thermal \
 	threshold \
 	ubi \
+	ubus \
 	unixsock \
 	uptime \
 	users \
@@ -243,6 +244,9 @@ endef
 define Package/collectd/description
  collectd is a small daemon which collects system information periodically
  and provides mechanismns to store the values in a variety of ways.
+
+  For OpenWrt module specifics see
+  https://openwrt.org/docs/guide-user/perf_and_log/statistic.collectd
 endef
 
 define Package/collectd/config
@@ -366,6 +370,7 @@ endef
 # 2: plugin title/description
 # 3: files
 # 4: extra dependency
+# 5: USERID (optional)
 define BuildPlugin
 
   PKG_CONFIG_DEPENDS+= CONFIG_PACKAGE_collectd-mod-$(1)
@@ -374,6 +379,7 @@ define BuildPlugin
   $$(call Package/collectd/Default)
     TITLE:=$(2) plugin
     DEPENDS:= collectd $(4)
+    USERID:=$(5)
   endef
 
   define Package/collectd-mod-$(1)/install
@@ -387,6 +393,11 @@ define BuildPlugin
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
 		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
 			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
+	fi
+	if [ -f ./files/usr/share/acl.d/collectd-mod-$(1).json ]; then \
+		$(INSTALL_DIR) $$(1)/usr/share/acl.d ; \
+		$(INSTALL_DATA) ./files/usr/share/acl.d/collectd-mod-$(1).json \
+			$$(1)/usr/share/acl.d/collectd-mod-$(1).json ; \
 	fi
   endef
 
@@ -519,6 +530,7 @@ $(eval $(call BuildPlugin,tcpconns,TCP connection tracking input,tcpconns,))
 $(eval $(call BuildPlugin,thermal,system temperatures input,thermal,))
 $(eval $(call BuildPlugin,threshold,Notifications and thresholds,threshold,))
 $(eval $(call BuildPlugin,ubi,Unsorted block images,ubi,@NAND_SUPPORT))
+$(eval $(call BuildPlugin,ubus,ubus method values input,ubus,+PACKAGE_collectd-mod-ubus:libubus +PACKAGE_collectd-mod-ubus:libblobmsg-json,collectd:collectd))
 $(eval $(call BuildPlugin,unixsock,unix socket output,unixsock,))
 $(eval $(call BuildPlugin,uptime,uptime status input,uptime,))
 $(eval $(call BuildPlugin,users,user logged in status input,users,))
