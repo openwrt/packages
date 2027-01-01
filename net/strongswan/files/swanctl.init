@@ -463,7 +463,7 @@ config_child() {
 	fi
 
 	case "$hw_offload" in
-	yes|no|auto|"")
+	yes|no|auto|crypto|packet|"")
 		;;
 	*)
 		fatal "hw_offload value $hw_offload invalid"
@@ -1650,7 +1650,7 @@ legacy_config_child() {
 	esac
 
 	case "$hw_offload" in
-	yes|no|auto|"")
+	yes|no|auto|crypto|packet|"")
 		;;
 	*)
 		fatal "hw_offload value $hw_offload invalid"
