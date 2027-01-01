@@ -16,6 +16,10 @@ OPTIONS_BOOL="debug_time_stamps vfo"
 # option verbose '3' => --verbose --verbose --verbose
 OPTIONS_CUMULATIVE="verbose"
 
+service_triggers() {
+	procd_add_reload_trigger "$NAME"
+}
+
 start_service() {
 	local instance="$1"
 
@@ -47,7 +51,8 @@ start_instance() {
 		config_get value "$instance" "$option"
 		[ -n "$value" ] || continue
 
-		option="${option//_/-}"
+		# rigctld spells this one with an underscore
+		[ "$option" = "twiddle_timeout" ] || option="${option//_/-}"
 		procd_append_param command "--$option=$value"
 	done
 	
