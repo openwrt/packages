@@ -1,0 +1,74 @@
+# cfmon - UCI configuration
+#
+# Installed to /etc/config/cfmon on the router.
+#
+# Global settings:
+#
+#   option interval   seconds between conntrack scans (10-10000,
+#                     default 60). Also editable in LuCI under
+#                     Network -> CFmon.
+#
+#   option loglevel   syslog verbosity (default 'basic'):
+#                     'quiet' - no syslog output (except errors)
+#                     'basic' - one line per interval showing the
+#                               number of new identified connections,
+#                               plus one line per newly identified
+#                               connection naming the IP address and
+#                               its domain (PTR record)
+#                     'full'  - basic, plus nft set updates and the
+#                               output file each IP was written to
+#                     Numeric 0/1/2 are accepted as aliases.
+#
+#   option log_limit   maximum detailed per-IP syslog lines per
+#                     cycle (0-512, default 20). Further identifications
+#                     in the same cycle are counted and reported in a
+#                     single summary line; 0 logs no detailed lines at
+#                     all. Keeps a startup burst from flooding syslog.
+#
+#   option out_limit   output file size limit in bytes (1024-1048576,
+#                     default 16384). When a file exceeds it, the same
+#                     number of oldest entries as were appended that
+#                     cycle are dropped (rotation) and the nft sets
+#                     are rebuilt from the file.
+#
+#   option subnet_filter  collapse IPs to their subnet before writing
+#                     to the output files and nft sets (default 1):
+#                     /24 for IPv4, /64 for IPv6, so whole CDN
+#                     subnets are blocked instead of single hosts.
+#                     0/1, true/false, yes/no, on/off accepted.
+#
+# Each `config list` section defines one named list. The name is used
+# for:
+#   - the output files  /etc/luci-uploads/<name>_ipv4.txt
+#                       /etc/luci-uploads/<name>_ipv6.txt
+#   - the nftables sets <name>_v4 and <name>_v6 in the fw4 table
+#
+# Allowed characters in a name: A-Z a-z 0-9 _ -   (max 31 chars)
+# Up to 16 lists, 128 domains each.
+#
+# An IP matches a list when its reverse DNS (PTR) record equals one of
+# the list's domains or is a subdomain of it, e.g. `cloudfront.net`
+# matches `server-13-249-160-15.fra60.r.cloudfront.net`.
+#
+# The daemon re-reads this file every cycle and immediately on a
+# procd reload (LuCI "Save & Apply"): edits take effect without a
+# restart. You can also manage it with the uci CLI:
+#
+#   uci set cfmon.@globals[0].interval='120'
+#   uci add cfmon list
+#   uci set cfmon.@list[-1].name='cfmonlist3'
+#   uci add_list cfmon.@list[-1].domain='akamaiedge.net'
+#   uci commit cfmon
+
+config globals 'globals'
+	option interval '60'
+	option loglevel 'basic'
+	option subnet_filter '1'
+
+config list
+	option name 'cfmonlist1'
+	list domain 'cloudfront.net'
+
+config list
+	option name 'cfmonlist2'
+	list domain 'amazonaws.com'
