@@ -2,16 +2,16 @@
 #
 # SPDX-License-Identifier: ISC
 #
-# Author: Nils Koenig <openwrt@newk.it> 
+# Author: Nils Koenig <openwrt@newk.it>
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wifischedule
 PKG_VERSION:=1.1.0
 PKG_RELEASE:=0
-PKG_LICENSE:=PRPL
+PKG_LICENSE:=ISC
 
-PKG_MAINTAINER:=Nils Koenig <openwrt@newk.it> 
+PKG_MAINTAINER:=Nils Koenig <openwrt@newk.it>
 
 include $(INCLUDE_DIR)/package.mk
 
