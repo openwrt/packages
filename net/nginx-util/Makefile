@@ -1,9 +1,13 @@
+# Copyright 2020 Peter Stadler
+
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nginx-util
 PKG_VERSION:=1.7
-PKG_RELEASE:=3
+PKG_RELEASE:=4
+
 PKG_MAINTAINER:=Peter Stadler <peter.stadler@student.uibk.ac.at>
+PKG_LICENSE:=BSD-2-Clause
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
