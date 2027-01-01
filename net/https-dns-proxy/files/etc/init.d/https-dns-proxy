@@ -11,9 +11,10 @@ USE_PROCD=1
 
 if type extra_command 1>/dev/null 2>&1; then
 	extra_command 'version' 'Show version information'
+	extra_command 'reset' 'Reset connections on network change'
 else
 # shellcheck disable=SC2034
-	EXTRA_COMMANDS='version'
+	EXTRA_COMMANDS='version reset'
 fi
 
 readonly PKG_VERSION='dev-test'
@@ -73,6 +74,14 @@ global_statistic_interval=
 global_log_limit=
 
 dnsmasq_restart() { /etc/init.d/dnsmasq restart >/dev/null 2>&1; }
+# Whether the package is allowed to modify /etc/config/dhcp. An empty value or
+# '-' opts out. Backups made before that are still restored on stop.
+dnsmasq_config_update_enabled() {
+	case "$dnsmasq_config_update" in
+		''|'-') return 1;;
+	esac
+	return 0
+}
 is_alnum() { case "$1" in (*[![:alnum:]_\ @]*|"") return 1;; esac; }
 is_mac_address() { expr "$1" : '[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]$' >/dev/null; }
 is_integer() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || return 1; return 0; }
@@ -168,7 +177,12 @@ notrack_nft() {
 					return 1
 				fi
 			fi
-			[ -s "$NOTRACK_NFT_FILE" ] && nft -c -f "$NOTRACK_NFT_FILE"
+			# fw4 includes this file, one that nft refuses breaks every firewall reload
+			if ! nft -c -f "$NOTRACK_NFT_FILE"; then
+				logger -t "$packageName" "nft refuses the notrack rules, removing $NOTRACK_NFT_FILE"
+				notrack_nft remove
+				return 1
+			fi
 		;;
 		remove)
 			rm -f "$NOTRACK_NFT_FILE"
@@ -200,7 +214,27 @@ append_parm() {
 	local skip_value="$5"
 	local _loctmp
 	config_get _loctmp "$section" "$option" "$default"
-	[ -n "$_loctmp" ] && [ "$_loctmp" != "$skip_value" ] && xappend "$switch $_loctmp"
+	case "$_loctmp" in
+		''|"$skip_value") return 0;;
+		*[[:space:]]*) logger -t "$packageName" "Ignoring $option of $section, it contains a space"; return 1;;
+	esac
+	xappend "$switch $_loctmp"
+}
+
+# The proxy opens this file as root, before it drops its rights. An instance
+# with a logfile elsewhere uses the global one, if that is allowed.
+append_logfile() {
+	local _loctmp i
+	config_get _loctmp "$1" 'logfile'
+	for i in "$_loctmp" "$global_logfile"; do
+		case "$i" in
+			'') continue;;
+			*[[:space:]]*|*/../*) ;;
+			/var/log/?*|/tmp/log/?*|/mnt/?*) xappend "-l $i"; return 0;;
+		esac
+		logger -t "$packageName" "Ignoring a logfile of $1, it has to be under /var/log or /mnt, without spaces"
+	done
+	return 0
 }
 
 append_cnt() {
@@ -225,7 +259,8 @@ append_boot() {
 	local _loctmp _newtmp i
 	config_get _loctmp "$section" "$option" "$default"
 	[ -z "$_loctmp" ] && return 0
-	IFS=" ,"
+	IFS="$(printf '\n\t ,')"
+	set -f
 	for i in $_loctmp; do
 		case "$force_ip_family" in
 			ipv4) is_ipv4 "$i" || continue;;
@@ -233,6 +268,7 @@ append_boot() {
 		esac
 		[ -z "$_newtmp" ] && _newtmp="$i" || _newtmp="${_newtmp},${i}"
 	done
+	set +f
 	IFS="$_old_ifs"
 	# A forced family with no compatible bootstrap server configured would leave the
 	# proxy unable to resolve the resolver host; fall back to the Cloudflare/Google
@@ -251,9 +287,16 @@ boot() {
 	rc_procd start_service 'on_boot' && service_started 'on_boot'
 }
 
+# A reboot leaves the DoH servers of dnsmasq in place, as a power cut or a sysupgrade does:
+# restoring them here would send DNS to the ISP from the next boot until the proxies run.
+# A disabled service is stopped and restored as before.
+shutdown() {
+	enabled && return 0
+	stop
+}
+
 load_package_config() {
 	local param="$1"
-	config_load "$packageName"
 	config_load "$packageName"
 	config_get_bool canary_domains_icloud  'config' 'canary_domains_icloud' '1'
 	config_get_bool canary_domains_mozilla 'config' 'canary_domains_mozilla' '1'
@@ -297,6 +340,21 @@ start_instance() {
 	config_get listen_port     "$cfg" 'listen_port' "$port"
 	config_get force_ip_family "$cfg" 'force_ip_family' "$global_force_ip_family"
 
+	if ! is_integer "$listen_port"; then
+		logger -t "$packageName" "Skipping instance $cfg, listen_port is not a port number"
+		output_fail
+		return 1
+	fi
+
+	# It also goes to the dnsmasq config, where a line break adds more options
+	case "$listen_addr" in
+		*[[:space:]]*)
+			logger -t "$packageName" "Skipping instance $cfg, listen_addr contains a space"
+			output_fail
+			return 1
+		;;
+	esac
+
 	append_parm "$cfg" 'resolver_url'       '-r'
 	append_parm "$cfg" 'listen_addr'        '-a' "$global_listen_addr"        '127.0.0.1'
 	append_parm "$cfg" 'listen_port'        '-p' "$port"
@@ -312,7 +370,7 @@ start_instance() {
 	append_parm "$cfg" 'ca_certs_file'      '-C' "$global_ca_certs_file"
 	append_parm "$cfg" 'user'               '-u' "$global_user"
 	append_parm "$cfg" 'group'              '-g' "$global_group"
-	append_parm "$cfg" 'logfile'            '-l' "$global_logfile"
+	append_logfile "$cfg"
 	append_parm "$cfg" 'statistic_interval' '-s' "$global_statistic_interval" '0'
 	append_parm "$cfg" 'log_limit'          '-F' "$global_log_limit"          '0'
 	append_cnt  "$cfg" 'verbosity'          '-v' "$global_verbosity"
@@ -333,11 +391,17 @@ start_instance() {
 	fi
 
 	procd_open_instance
+	# No globbing: a wildcard in an option would add arguments or get a logfile
+	# like '/mnt/.?/etc/file' past the check in append_logfile
+	set -f
 # shellcheck disable=SC2086
 	procd_set_param command $PROG $PROG_param
+	set +f
 	procd_set_param stderr 1
 	procd_set_param stdout 1
-	procd_set_param respawn
+	# Unlimited retries (threshold 3600s, delay 5s, retries 0): dnsmasq keeps
+	# pointing at this port, so giving up on a crash loop leaves DNS dead.
+	procd_set_param respawn 3600 5 0
 	procd_open_data
 	json_add_object mdns
 		procd_add_mdns_service "$packageName" 'udp' "$listen_port" "DNS over HTTPS proxy"
@@ -385,6 +449,15 @@ start_instance() {
 	fi
 }
 
+# Expects the package config loaded by load_package_config.
+has_instances() {
+	local count=0
+# shellcheck disable=SC2317,SC2329
+	_count_instance() { count=$((count+1)); }
+	config_foreach _count_instance "$packageName"
+	[ "$count" -gt 0 ]
+}
+
 start_service() {
 	local param="$1"
 	local canaryDomains
@@ -395,7 +468,14 @@ start_service() {
 
 	output "Starting $serviceName instances ${param:+${param} }"
 	load_package_config "$param"
-	dhcp_backup 'create'
+	# With no instances configured, run dnsmasq as if the service were stopped:
+	# restore its servers from the backup instead of leaving it without any.
+	if has_instances; then
+		dhcp_backup 'create'
+	else
+		output "(no instances configured) "
+		dhcp_backup 'restore'
+	fi
 	config_load "$packageName"
 	config_foreach start_instance "$packageName" "$param"
 	output "\\n"
@@ -449,26 +529,34 @@ stop_service() {
 	[ -z "$_error" ] && output_okn || output_failn
 }
 
+# Triggers use 'interface.update' (netifd's up/update notification) so that an
+# interface going down does not run the service. procd matches a type with '.*'
+# by its prefix only, so 'interface.*' (or 'interface.*.up') matches
+# 'interface.down' too. While no WAN can be found (e.g. during an outage), any
+# interface update resets the service instead of a guessed 'wan'/'wan6' name.
 # shellcheck disable=SC2015
 service_triggers() {
 	local wan wan6 i
 	if [ -n "$hdp_boot_flag" ]; then
 		output "Setting trigger (on_boot) "
-		procd_add_raw_trigger "interface.*.up" 5000 "/etc/init.d/${packageName}" reload 'on_interface_up' && output_okn || output_failn
+		procd_add_raw_trigger 'interface.update' 5000 "/etc/init.d/${packageName}" reload 'on_interface_up' && output_okn || output_failn
 	else
 		. "${IPKG_INSTROOT}/lib/functions/network.sh"
 		network_flush_cache
 		network_find_wan wan
-		wan="${wan:-wan}"
 		if [ -n "$procd_trigger_wan6" ]; then
 			network_find_wan6 wan6
-			wan6="${wan6:-wan6}"
 		fi
-		output "Setting trigger${wan6:+s} for $wan ${wan6:+${wan6} }"
-		for i in $wan $wan6; do
-			procd_add_interface_trigger "interface.*" "$i" "/etc/init.d/${packageName}" reload 'on_interface_trigger' && output_ok || output_fail
-		done
-		output '\n'
+		if [ -n "${wan}${wan6}" ]; then
+			output "Setting trigger(s) for ${wan}${wan:+${wan6:+ }}${wan6} "
+			for i in $wan $wan6; do
+				procd_add_interface_trigger 'interface.update' "$i" "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_ok || output_fail
+			done
+			output '\n'
+		else
+			output "Setting trigger (no WAN found) "
+			procd_add_raw_trigger 'interface.update' 5000 "/etc/init.d/${packageName}" reset 'on_interface_trigger' && output_okn || output_failn
+		fi
 		procd_add_config_trigger "config.change" "$packageName" "/etc/init.d/${packageName}" reload 'on_config_change'
 	fi
 }
@@ -480,6 +568,23 @@ service_triggers() {
 service_started() { { [ -n "$force_dns" ] || [ -n "$notrack_dns" ]; } && procd_set_config_changed firewall; return 0; }
 service_stopped() { { [ -n "$force_dns" ] || [ -n "$notrack_dns" ]; } && procd_set_config_changed firewall; return 0; }
 restart() { reload "$@"; }
+
+# Network-change handler (wan/wan6 interface trigger): reload the service.
+# The SIGUSR1 reset below needs the mossdef-org/https_dns_proxy fork; upstream
+# declined SIGUSR1 (issue #207) and its binary has no handler, so the signal
+# would kill the instances and count toward procd's respawn limit. Kept for
+# reference until the daemon supports it.
+# reset() {
+# 	local param="$1"
+# 	output "Resetting $serviceName ${param:+${param} }"
+# 	if procd_send_signal "$packageName" '*' 'USR1'; then
+# 		output_okn
+# 	else
+# 		output_failn
+# 		reload "$param"
+# 	fi
+# }
+reset() { reload "$@"; }
 
 dnsmasq_instance_append_force_dns_port() {
 	local cfg="$1" instance_port
@@ -497,6 +602,7 @@ dnsmasq_doh_server() {
 			if [ -n "$force_dns" ]; then
 				for i in $canaryDomains; do
 					uci_add_list_if_new 'dhcp' "$cfg" 'server' "/${i}/"
+					uci_add_list_if_new 'dhcp' "$cfg" 'doh_server' "/${i}/"
 				done
 			fi
 			case $address in
@@ -532,7 +638,7 @@ dhcp_backup() {
 			fi
 			uci_set 'dhcp' "$cfg" 'noresolv' 1
 		fi
-		if [ -z "$(uci_get 'dhcp' "$cfg" 'doh_backup_server')" ]; then
+		if ! uci_get 'dhcp' "$cfg" 'doh_backup_server' >/dev/null 2>&1; then
 			if [ -z "$(uci_get 'dhcp' "$cfg" 'server')" ]; then
 				uci_add_list 'dhcp' "$cfg" 'doh_backup_server' ""
 			fi
@@ -565,24 +671,30 @@ dhcp_backup() {
 			uci_remove 'dhcp' "$cfg" 'doh_backup_server'
 		fi
 	}
-	local i
-	config_load 'dhcp'
+	local callback i
+	# Restore every instance which has a backup, also when dnsmasq_config_update
+	# no longer selects it: it may have been changed while the service runs.
+	# Instances without a backup were never modified and are left alone.
+	if [ "$1" = 'restore' ]; then
+		config_load 'dhcp'
+		config_foreach _dnsmasq_restore_server_backup 'dnsmasq'
+		return 0
+	fi
+	dnsmasq_config_update_enabled || return 0
 	case "$1" in
-		create)
-			if [ "$dnsmasq_config_update" = "*" ]; then
-				config_foreach _dnsmasq_create_server_backup 'dnsmasq'
-			elif [ -n "$dnsmasq_config_update" ]; then
-				for i in $dnsmasq_config_update; do
-					if [ -n "$(uci_get 'dhcp' "@dnsmasq[$i]")" ]; then
-						_dnsmasq_create_server_backup "@dnsmasq[$i]"
-					elif [ -n "$(uci_get 'dhcp' "$i")" ]; then
-						_dnsmasq_create_server_backup "$i"
-					fi
-				done
-			fi
-			;;
-		restore)
-			config_foreach _dnsmasq_restore_server_backup 'dnsmasq'
-			;;
+		create)  callback='_dnsmasq_create_server_backup';;
+		*) return 0;;
 	esac
+	config_load 'dhcp'
+	if [ "$dnsmasq_config_update" = '*' ]; then
+		config_foreach "$callback" 'dnsmasq'
+	else
+		for i in $dnsmasq_config_update; do
+			if [ -n "$(uci_get 'dhcp' "@dnsmasq[$i]")" ]; then
+				"$callback" "@dnsmasq[$i]"
+			elif [ -n "$(uci_get 'dhcp' "$i")" ]; then
+				"$callback" "$i"
+			fi
+		done
+	fi
 }
