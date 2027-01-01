@@ -8,6 +8,7 @@
 * [Prerequisites](#prerequisites)
 * [Installation and Usage](#installation-and-usage)
 * [Config options](#config-options)
+* [Filter](#filter)
 * [Firewall](#firewall)
 * [Coming from Avahi or mdns-repeater](#coming-from-avahi-or-mdns-repeater)
 * [Limitations](#limitations)
@@ -37,6 +38,7 @@ IoT devices can therefore neither look for services in your LAN nor see what is 
 * Directional forwarding with client and service networks
 * IPv4 and IPv6, no option required. IPv6 is skipped on networks where it is disabled
 * Packets are forwarded verbatim. There is no cache and no record is re-encoded, so clients get exactly what the device has sent
+* Optional filter to forward certain services only, e.g. Spotify Connect and AirPlay
 * Uses OpenWrt network names, the service follows interface changes automatically
 * Optional firewall rules for mDNS, active only while the service is running
 * Small ucode daemon, runs as dedicated user `mdns-gate` without any capabilities
@@ -82,8 +84,31 @@ ps w | grep '[c]lient='
 | firewall | option | 0       | accept mDNS from the firewall zones of all networks listed below   |
 | client   | list   | lan     | networks which look for services                                   |
 | service  | list   | iot     | networks which offer services                                      |
+| filter   | list   | -       | service types to forward, all services if empty                    |
 
 Use the network names from `/etc/config/network`, not device names. This applies to VLANs as well: use the network on top of the VLAN, e.g. `iot` for the device `br-lan.30`. A network can be listed as client and service at the same time. If all networks have both roles, everything except probes is forwarded in all directions.
+
+<a id="filter"></a>
+## Filter
+By default, every service is forwarded. To forward certain services only, list their types:
+
+```
+	list filter '_spotify-connect._tcp'
+	list filter '_airplay._tcp'
+	list filter '_raop._tcp'
+```
+
+A service type always has the form `_name._tcp` or `_name._udp`, a trailing `.local` is accepted. Upper and lower case don't matter. The service doesn't start with an invalid entry. To find the types in your network, run `avahi-browse -at` on a Linux client while no filter is set.
+
+* **Queries** are forwarded unless they only ask for other services
+* **Responses** are forwarded if they announce at least one of the listed services, or if they don't announce any service at all, e.g. the address of a host
+* Devices often announce several services in one packet. In this case mdns-gate sets the lifetime (TTL) of the unwanted records to zero, clients treat them as removed services. Nothing else in the packet is changed
+
+Many apps need more than one type, AirPlay speakers for example use `_airplay._tcp` and `_raop._tcp`. If a device disappears, remove the filter first and add the types one by one.
+
+Clients keep known services in their cache. After changing the filter, unwanted services may still be listed for up to 75 minutes. Reconnecting the client to the network usually clears its cache.
+
+The filter keeps the device lists of your clients tidy, it's not a security feature. A malicious device can announce anything as one of the listed services, and the filter doesn't block the connection to a device.
 
 <a id="firewall"></a>
 ## Firewall
@@ -125,10 +150,10 @@ Some apps additionally expect connections from the device back to the client, e.
 <a id="limitations"></a>
 ## Limitations
 * No translation between IPv4 and IPv6, a query received via IPv4 is only forwarded via IPv4
-* Packets are not modified. Link-local addresses (`fe80::/10`) in a response are forwarded as well, although they can't be reached from other networks. Clients use the other addresses of the device instead
+* Addresses are not modified. Link-local addresses (`fe80::/10`) in a response are forwarded as well, although they can't be reached from other networks. Clients use the other addresses of the device instead
 * Legacy unicast queries (source port other than 5353, see RFC 6762, section 6.7) are not supported
 * mDNS only, other discovery protocols like SSDP/UPnP are not forwarded
-* No filter for single services or devices
+* No filter for single devices
 * mDNS has no authentication and mdns-gate doesn't verify the content of responses. A device in a service network can announce any name or service to the clients, only list networks as service whose devices you want to be visible
 
 <a id="troubleshooting"></a>
@@ -142,6 +167,7 @@ logread -e mdns-gate
 * **`network 'xyz' is not available, skipped`**: the network is down or doesn't exist. The service restarts by itself as soon as the network comes up
 * **`network 'xyz' has no firewall zone, no rule added`**: `option firewall` is enabled, but the network is not part of any zone
 * **`network 'xyz' is an upstream network, no rule added`**: the network has a default route. If this is really intended, e.g. behind another router, add your own rule
+* **`'xyz' is not a valid service type`**: fix or remove this entry of the [filter](#filter), the service doesn't start until then
 * **`no IPv4 address, IPv4 skipped`**: the device has no usable IPv4 address, only IPv6 is forwarded there
 * **`limit of 200 packets per second reached, is there another reflector?`**: usually a loop, disable the other reflector. Otherwise a device in this network floods mDNS. The message is logged at most once per minute
 

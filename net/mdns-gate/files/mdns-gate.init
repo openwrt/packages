@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# Copyright (c) 2026 Dirk Brenken (dev@brenken.org)
+# Copyright (c) 2026-2027 Dirk Brenken (dev@brenken.org)
 # This is free software, licensed under the GNU General Public License v3.
 
 # (s)hellcheck exceptions
@@ -29,6 +29,23 @@ f_append() {
 	else
 		logger -t "mdns-gate" -p "daemon.warn" "network '${network}' is not available, skipped"
 	fi
+}
+
+# append "filter=<service type>", the domain ".local" is optional
+#
+f_filter() {
+	local filter="${1%.}"
+
+	filter="${filter%.local}"
+	case "${filter}" in
+	*[!A-Za-z0-9_.-]* | *.*.*) ;;
+	_?*._tcp | _?*._udp)
+		args="${args} filter=${filter}"
+		return 0
+		;;
+	esac
+	logger -t "mdns-gate" -p "daemon.err" "'${1}' is not a valid service type, e.g. '_ipp._tcp'"
+	invalid="1"
 }
 
 # accept mDNS from the firewall zone of every network, once per zone and never from upstream
@@ -62,7 +79,7 @@ f_firewall() {
 }
 
 start_service() {
-	local enabled firewall network args="" networks="" zones=""
+	local enabled firewall network args="" networks="" zones="" invalid=""
 
 	reload_firewall=""
 	config_load mdns-gate
@@ -81,6 +98,14 @@ start_service() {
 	network_flush_cache
 	config_list_foreach global client f_append client
 	config_list_foreach global service f_append service
+
+	# never forward more than intended
+	#
+	config_list_foreach global filter f_filter
+	if [ -n "${invalid}" ]; then
+		logger -t "mdns-gate" -p "daemon.err" "invalid filter, service not started"
+		return 1
+	fi
 
 	# wait for the interface trigger if one side is still missing
 	#

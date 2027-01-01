@@ -1,9 +1,10 @@
 #!/usr/bin/ucode -S
 // mdns-gate, a directional mDNS reflector
-// Copyright (c) 2026 Dirk Brenken (dev@brenken.org)
+// Copyright (c) 2026-2027 Dirk Brenken (dev@brenken.org)
 // This is free software, licensed under the GNU General Public License v3.
 
-// Packets are forwarded verbatim, without a cache and without re-encoding any records.
+// Packets are forwarded without a cache and without re-encoding any records. They stay untouched,
+// unless a filter is set and a response mixes wanted and unwanted services.
 //   queries:   client  -> service
 //   responses: service -> client
 
@@ -15,8 +16,11 @@ import { readfile, stdout } from 'fs';
 const GROUP4 = '224.0.0.251', GROUP6 = 'ff02::fb', PORT = 5353;
 const MAXLEN = 9000;	// RFC 6762, section 17
 const EAGAIN = 11;
+const MAXLABELS = 1000;	// per packet if a filter is set, more than ever fit into a regular frame
+const TYPE_PTR = 12;
 const MAXRATE = 200;	// max. packets per second and link, limits floods and loops with other reflectors
 
+let services = {};	// the wanted service types, empty without a filter
 let links = [], own4 = {}, own6 = {}, own6_read = 0;
 
 function fail(link, what) {
@@ -103,7 +107,139 @@ function is_own(family, address) {
 	return own6[join('', map(iptoarr(address), byte => sprintf('%02x', byte)))];
 }
 
+function uint16(pkt, pos) {
+	return (ord(pkt, pos) << 8) | ord(pkt, pos + 1);
+}
+
+// Reads the name at an offset, returns its end and its service type, e.g. "_ipp._tcp", null if malformed.
+// Names share their endings via pointers, "names" keeps all known offsets to read no part twice.
+function read_name(pkt, names, pos) {
+	let path = [];
+
+	if (length(names) > MAXLABELS)
+		return null;
+
+	while (!names[pos]) {
+		let len = ord(pkt, pos);
+
+		// a valid name has less than 128 labels, this also stops loops
+		if (len == null || length(path) > 128)
+			return null;
+
+		if (len >= 0xc0 && ord(pkt, pos + 1) != null) {
+			push(path, { pos, end: pos + 2 });
+			pos = uint16(pkt, pos) & 0x3fff;
+		}
+		else if (len > 63) {
+			return null;
+		}
+		else if (len) {
+			push(path, { pos, label: lc(substr(pkt, pos + 1, len)) });
+			pos += len + 1;
+		}
+		else {
+			names[pos] = { end: pos + 1, label: '', service: null };
+		}
+	}
+
+	let name = names[pos];
+
+	for (let part = pop(path); part; part = pop(path)) {
+		if (part.label == null)
+			name = { ...name, end: part.end };
+		else
+			name = {
+				end: name.end,
+				label: part.label,
+				// "_dns-sd" is used to list the services and not a service itself
+				service: name.service ?? (name.label in [ '_tcp', '_udp' ] &&
+					ord(part.label) == 0x5f && part.label != '_dns-sd' ? `${part.label}.${name.label}` : null)
+			};
+
+		names[part.pos] = name;
+	}
+
+	return name;
+}
+
+// Returns the packet to forward, or null if there is nothing wanted or if it is malformed.
+function filter_packet(pkt) {
+	let names = {}, pos = 12, questions = uint16(pkt, 4), answers = uint16(pkt, 6);
+	let records = answers + uint16(pkt, 8) + uint16(pkt, 10);
+	let wanted = false, refused = false, hide = [];
+
+	for (let i = 0; i < questions; i++) {
+		let name = read_name(pkt, names, pos);
+
+		if (!name)
+			return null;
+
+		wanted ||= !name.service || services[name.service];
+		pos = name.end + 4;
+	}
+
+	// a query without a question continues the list of known answers of the previous one
+	if (!(ord(pkt, 2) & 0x80))
+		return wanted || !questions ? pkt : null;
+
+	wanted = false;
+
+	for (let i = 0; i < records; i++) {
+		let name = read_name(pkt, names, pos);
+
+		if (!name || name.end + 10 > length(pkt))
+			return null;
+
+		let header = name.end, data = header + 10;
+
+		pos = data + uint16(pkt, header + 8);
+
+		if (pos > length(pkt))
+			return null;
+
+		// a pointer belongs to the service it points to
+		if (uint16(pkt, header) == TYPE_PTR)
+			name = read_name(pkt, names, data);
+
+		if (!name)
+			return null;
+
+		if (name.service && !services[name.service]) {
+			push(hide, header + 4);
+			refused ||= i < answers;
+		}
+		else if (name.service && i < answers) {
+			wanted = true;
+		}
+	}
+
+	if (!length(hide))
+		return pkt;
+
+	// an answer for a host may carry unwanted services as additional records
+	if (!wanted && (refused || !answers))
+		return null;
+
+	// Hide unwanted records with a TTL of zero, clients treat them as removed services (RFC 6762, section 10.1).
+	// They have to stay readable, other names may point to them.
+	let parts = [], start = 0;
+
+	for (let ttl in hide) {
+		push(parts, substr(pkt, start, ttl - start), '\x00\x00\x00\x00');
+		start = ttl + 4;
+	}
+
+	return join('', [ ...parts, substr(pkt, start) ]);
+}
+
 function forward(src, role, pkt) {
+	if (length(services))
+		pkt = filter_packet(pkt);
+
+	if (!pkt)
+		return;
+
+
 	for (let dst in links)
 		if (dst.dev != src.dev && dst.family == src.family && dst[role])
 			dst.sock.send(pkt, 0, dst.group);
@@ -159,18 +295,23 @@ function receive(src) {
 let roles = {};
 
 for (let arg in ARGV) {
-	let m = match(arg, /^(client|service)=(.+)$/);
+	let m = match(arg, /^(client|service|filter)=(.+)$/);
 
 	if (!m) {
 		roles = {};
 		break;
 	}
 
+	if (m[1] == 'filter') {
+		services[lc(m[2])] = true;
+		continue;
+	}
+
 	roles[m[2]] = { ...(roles[m[2]] ?? {}), [m[1]]: true };
 }
 
 if (!length(filter(values(roles), r => r.client)) || !length(filter(values(roles), r => r.service))) {
-	warn('usage: mdns-gate client=<device> [...] service=<device> [...]\n');
+	warn('usage: mdns-gate client=<device> [...] service=<device> [...] [filter=<service type> ...]\n');
 	exit(1);
 }
 
@@ -186,7 +327,8 @@ if (!length(links)) {
 
 let devices = role => join(', ', filter(keys(roles), dev => roles[dev][role]));
 
-printf('started, client: %s, service: %s\n', devices('client'), devices('service'));
+printf('started, client: %s, service: %s, filter: %s\n', devices('client'), devices('service'),
+       join(', ', keys(services)) || 'none');
 stdout.flush();
 
 // inside of the jail we are PID 1, which ignores signals without a handler
