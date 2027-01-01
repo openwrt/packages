@@ -27,6 +27,7 @@ Once installed, you can configure the 2G/3G/4G modem connections directly in
         option signalrate  '30'
         option allow_roaming '1'
         option force_connection '1'
+        option multiplex   '<none|requested|required>'
         option init_epsbearer '<modem|network|connection|custom>'
         option timeout     '120'
 
@@ -55,6 +56,10 @@ no value is configured.
 The 'force_connection' option is designed to ensure that the modem automatically
 attempts to reconnect regardless of any errors encountered during the
 connection process.
+
+The 'multiplex' option configures bearer multiplexing mode (e.g. QMAP/MBIM
+multiplexing) and supports 'none', 'requested' or 'required'. If unset,
+ModemManager uses its default behavior.
 
 On 4G and 5G networks, the modem attaches to the network with an initial
 EPS bearer, before the data connection is established. The 'init_epsbearer'
