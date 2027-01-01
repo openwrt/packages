@@ -303,6 +303,7 @@ define Module/nginx-mod-brotli/build
 		$(MAKE) $(PKG_JOBS) brotlienc \
 	)
 endef
+
 ifneq ($(CONFIG_PACKAGE_nginx-mod-brotli),)
   Hooks/Configure/Pre += Module/nginx-mod-brotli/build
 endif
