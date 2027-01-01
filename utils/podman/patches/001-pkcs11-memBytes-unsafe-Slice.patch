@@ -1,0 +1,28 @@
+From e0ca3850707b9788702a3bd478d7679d42c4d396 Mon Sep 17 00:00:00 2001
+From: Nicolai Søborg <8722223+NicolaiSoeborg@users.noreply.github.com>
+Date: Fri, 21 Aug 2026 22:01:39 +0000
+Subject: [PATCH] memBytes: avoid hardcoded max size (#192)
+
+The vendored miekg/pkcs11 turns a pointer into a byte slice with
+a [2147483647]byte array type, which Go rejects on 32-bit MIPS:
+
+  vendor/github.com/miekg/pkcs11/types.go:69:6: type [2147483647]byte
+  larger than address space
+
+Use unsafe.Slice instead, as upstream did in miekg/pkcs11 commit
+e0ca3850707b ("memBytes: avoid hardcoded max size (#192)").
+
+--- a/vendor/github.com/miekg/pkcs11/types.go
++++ b/vendor/github.com/miekg/pkcs11/types.go
+@@ -67,8 +67,7 @@
+ 
+ // memBytes returns a byte slice that references an arbitrary memory area
+ func memBytes(p unsafe.Pointer, len uintptr) []byte {
+-	const maxIndex int32 = (1 << 31) - 1
+-	return (*([maxIndex]byte))(p)[:len:len]
++	return unsafe.Slice((*byte)(p), len)
+ }
+ 
+ func uintToBytes(x uint64) []byte {
+-- 
+2.43.0
