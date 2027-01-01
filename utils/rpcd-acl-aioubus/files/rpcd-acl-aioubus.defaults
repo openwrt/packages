@@ -1,0 +1,24 @@
+#!/bin/sh
+# Give the rpcd login "hass" the ACL group "aioubus". Runs once, on install
+# or on first boot. Logins from the old Home Assistant docs (an unnamed
+# section with username 'hass') are extended, not duplicated: rpcd uses the
+# first login whose username and password match.
+
+section="$(uci -q show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='hass'$/\1/p" | head -n 1)"
+
+if [ -z "$section" ]; then
+	section=aioubus
+	uci -q batch <<-EOF
+		set rpcd.$section=login
+		set rpcd.$section.username='hass'
+		set rpcd.$section.password='\$p\$hass'
+	EOF
+fi
+
+case " $(uci -q get "rpcd.$section.read") " in
+	*" aioubus "*) ;;
+	*) uci add_list "rpcd.$section.read=aioubus" ;;
+esac
+
+uci commit rpcd
+exit 0

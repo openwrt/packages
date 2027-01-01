@@ -1,0 +1,23 @@
+{
+	"aioubus": {
+		"description": "Read-only access for aioubus / Home Assistant",
+		"read": {
+			"ubus": {
+				"luci-rpc": [ "getHostHints", "getDHCPLeases", "getNetworkDevices", "getBoardJSON" ],
+				"iwinfo": [ "assoclist" ],
+				"hostapd.*": [ "get_clients" ],
+				"dhcp": [ "ipv4leases" ],
+				"system": [ "board" ],
+				"uci": [ "get" ],
+				"file": [ "read", "exec" ]
+			},
+			"uci": [ "dhcp", "firewall" ],
+			"file": {
+				"/tmp/dhcp.leases": [ "read" ],
+				"/usr/libexec/aioubus-arp-scan": [ "exec" ],
+				"/sbin/ip -4 neigh show": [ "exec" ],
+				"/sbin/ip -6 neigh show": [ "exec" ]
+			}
+		}
+	}
+}
