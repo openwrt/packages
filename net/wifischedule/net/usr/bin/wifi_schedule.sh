@@ -4,15 +4,7 @@
 # Copyright (c) 2016, prpl Foundation
 # Copyright  ANNO DOMINI  2024  Jan Chren ~rindeal  <dev.rindeal{a}gmail.com>
 #
-# Permission to use, copy, modify, and/or distribute this software for any purpose with or without
-# fee is hereby granted, provided that the above copyright notice and this permission notice appear
-# in all copies.
-#
-# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE
-# INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE
-# FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-# LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-# ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+# SPDX-License-Identifier: ISC
 #
 # Author: Nils Koenig <openwrt@newk.it>
 
@@ -169,12 +161,12 @@ _crontab_rm_script_entries_by_arg()
 _crontab_add_from_cfg_entry()
 {
     local entry="$1"
-    local starttime stoptime daysofweek forcewifidown 
+    local starttime stoptime daysofweek forcewifidown
     starttime=$(    _uci_get_value "${PACKAGE}.${entry}.starttime" ) || return 1
     stoptime=$(     _uci_get_value "${PACKAGE}.${entry}.stoptime"  ) || return 1
     daysofweek=$(   _uci_get_value "${PACKAGE}.${entry}.daysofweek") || return 1
     forcewifidown=$(_uci_get_value "${PACKAGE}.${entry}.forcewifidown")
-    
+
     # parse `HH:MM` to `Xhh` and `Xmm` variables
     local starthh stophh startmm stopmm
     starthh=$(echo "${starttime}" | cut -c 1-2) startmm=$(echo "${starttime}" | cut -c 4-5) || true
@@ -259,7 +251,7 @@ _unload_modules()
                 list=""
                 first=1
             fi
-            
+
             if ! rmmod "${mod}" >/dev/null 2>&1 ; then
                 # trunk-ignore(shellcheck/SC2250)
                 list="$list $mod"
