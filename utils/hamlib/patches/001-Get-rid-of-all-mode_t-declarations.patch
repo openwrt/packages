@@ -1,0 +1,117 @@
+From 0b2b91f538afd0dd8e3cc3c4d344d5b56a654f8c Mon Sep 17 00:00:00 2001
+From: George Baltz N3GB <GeoBaltz@gmail.com>
+Date: Sun, 10 May 2026 12:11:01 -0400
+Subject: [PATCH] Get rid of all 'mode_t' declarations
+
+Use rmode_t for real hamlib modes, appropriate types for others.
+---
+ rigs/harris/harris.h    | 2 +-
+ rigs/icmarine/icm710.h  | 2 +-
+ simulators/simqrplabs.c | 2 +-
+ simulators/simtrusdx.c  | 2 +-
+ simulators/simts450.c   | 2 +-
+ simulators/simts590.c   | 2 +-
+ simulators/simts950.c   | 2 +-
+ simulators/simts990.c   | 2 +-
+ tests/rigctlcom.c       | 2 +-
+ 9 files changed, 9 insertions(+), 9 deletions(-)
+
+--- a/rigs/harris/harris.h
++++ b/rigs/harris/harris.h
+@@ -46,7 +46,7 @@ int harris_get_mode(RIG *rig, vfo_t vfo,
+ int harris_set_level(RIG *rig, vfo_t vfo, setting_t level, value_t val);
+ int harris_get_level(RIG *rig, vfo_t vfo, setting_t level, value_t *val);
+ int harris_set_func(RIG *rig, vfo_t vfo, setting_t func, int status);
+-int harris_get_bw(RIG *rig, vfo_t vfo, mode_t mode, pbwidth_t *width);
++int harris_get_bw(RIG *rig, vfo_t vfo, rmode_t mode, pbwidth_t *width);
+ int harris_get_ptt(RIG *rig, vfo_t vfo, ptt_t *ptt);
+ int harris_set_ptt(RIG *rig, vfo_t vfo, ptt_t ptt);
+ 
+--- a/rigs/icmarine/icm710.h
++++ b/rigs/icmarine/icm710.h
+@@ -38,7 +38,7 @@ struct icm710_priv_data {
+     unsigned char remote_id;  /* the remote equipment's ID */
+     split_t split; /* current split mode */
+     freq_t rxfreq, txfreq;
+-    mode_t mode;
++    rmode_t mode;
+     ptt_t ptt;
+     unsigned afgain;
+     unsigned rfgain;
+--- a/simulators/simqrplabs.c
++++ b/simulators/simqrplabs.c
+@@ -239,7 +239,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             if (buf[2] == '0') { modeA = tmpmode - '0'; }
+             else { modeB = tmpmode - '0'; }
+--- a/simulators/simtrusdx.c
++++ b/simulators/simtrusdx.c
+@@ -202,7 +202,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             if (buf[2] == '0') { modeA = tmpmode - '0'; }
+             else { modeB = tmpmode - '0'; }
+--- a/simulators/simts450.c
++++ b/simulators/simts450.c
+@@ -202,7 +202,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             if (buf[2] == '0') { modeA = tmpmode - '0'; }
+             else { modeB = tmpmode - '0'; }
+--- a/simulators/simts590.c
++++ b/simulators/simts590.c
+@@ -282,7 +282,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             if (buf[2] == '0') { modeA = tmpmode - '0'; }
+             else { modeB = tmpmode - '0'; }
+--- a/simulators/simts950.c
++++ b/simulators/simts950.c
+@@ -240,7 +240,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             if (buf[2] == '0') { modeA = tmpmode - '0'; }
+             else { modeB = tmpmode - '0'; }
+--- a/simulators/simts990.c
++++ b/simulators/simts990.c
+@@ -271,7 +271,7 @@ int main(int argc, char *argv[])
+         }
+         else if (strncmp(buf, "SF", 2) == 0)
+         {
+-            mode_t tmpmode = buf[14];
++            char tmpmode = buf[14];
+ 
+             modeA = tmpmode;
+ 
+--- a/tests/rigctlcom.c
++++ b/tests/rigctlcom.c
+@@ -1538,7 +1538,7 @@ static int handle_ts2000(void *arg)
+     }
+     else if (strncmp(arg, "MD", 2) == 0)
+     {
+-        mode_t mode = 0;
++        rmode_t mode = 0;
+         int imode = 0;
+ 
+         sscanf((char *)arg + 2, "%d", &imode);
