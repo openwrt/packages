@@ -214,6 +214,13 @@ daemon_start() {
 	bin="$D_PATH/$daemon"
 	instopt="${inst:+-n $inst}"
 	eval args="\$${daemon}_options"
+	if [ "$snmp_enable" = "yes" ] &&
+	   [ -f "/usr/lib/frr/modules/${daemon}_snmp.so" ]; then
+		case " $frr_global_options $args " in
+			*" -M snmp "*|*" -Msnmp "*|*" -M snmp:"*|*" -Msnmp:"*) ;;
+			*) args="$args -M snmp" ;;
+		esac
+	fi
 
 	cmd="$all_wrap $wrap $bin $nsopt -d $frr_global_options $instopt $args"
 	log_success_msg "Starting $daemon with command: '$cmd'"

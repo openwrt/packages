@@ -26,6 +26,11 @@ vrrpd=no
 # Check /etc/pam.d/frr if you intend to use "vtysh"!
 #
 vtysh_enable=yes
+# Set to yes to load installed frr-snmp modules for supported daemons.
+# Also enable agentx in frr.conf and configure SNMP access in snmpd.
+# Manual -M snmp options must be removed before uninstalling frr-snmp.
+snmp_enable=no
+
 zebra_options="  -A 127.0.0.1 -s 90000000"
 mgmtd_options="  -A 127.0.0.1"
 bgpd_options="   -A 127.0.0.1"

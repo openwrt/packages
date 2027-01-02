@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 PKG_NAME:=frr
 PKG_VERSION:=10.7.1
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/FRRouting/frr/tar.gz/$(PKG_NAME)-$(PKG_VERSION)?
@@ -56,7 +56,7 @@ PKG_BUILD_PARALLEL:=1
 PKG_INSTALL:=1
 PKG_BUILD_FLAGS:=lto
 
-PKG_BUILD_DEPENDS:=frr/host protobuf-c/host
+PKG_BUILD_DEPENDS:=frr/host protobuf-c/host FRR_SNMP:net-snmp
 HOST_BUILD_DEPENDS:=python3/host
 
 include $(INCLUDE_DIR)/package.mk
@@ -78,7 +78,7 @@ endef
 define Package/frr
   $(call Package/frr/Default)
   DEPENDS:=+librt +libatomic +libcap +libncurses +libjson-c +libreadline \
-    +libyang-legacy +libprotobuf-c +FRR_OPENSSL:libopenssl +FRR_SNMP:libnetsnmp +more
+    +libyang-legacy +libprotobuf-c +FRR_OPENSSL:libopenssl +more
   TITLE:=The FRRouting (FRR) Software Routing Suite
   MENU:=1
 endef
@@ -109,6 +109,26 @@ define Package/frr-pythontools
   $(call Package/frr/Default)
   TITLE:=Python reload tool
   DEPENDS+=+python3-base +python3-light +python3-logging
+endef
+
+define Package/frr-snmp
+  $(call Package/frr/Default)
+  TITLE:=SNMP AgentX support
+  DEPENDS+=@FRR_SNMP +libnetsnmp
+endef
+
+define Package/frr-snmp/description
+  SNMP AgentX library and modules for the FRR routing daemons.
+  Set snmp_enable=yes in /etc/frr/daemons and
+  enable agentx in /etc/frr/frr.conf. An AgentX master agent is required.
+  For a custom AgentX socket, adjust /etc/snmp/frr.conf to match.
+  Configure SNMP access, then restart snmpd and FRR.
+  If snmpd is installed after frr-snmp, reboot or run
+  /etc/uci-defaults/80-frr-snmp manually.
+endef
+
+define Package/frr-snmp/conffiles
+/etc/snmp/frr.conf
 endef
 
 ##Migrate from quagga
@@ -163,6 +183,9 @@ endef
 TARGET_LDFLAGS += -Wl,--gc-sections,--as-needed -latomic \
 	-L$(STAGING_DIR)/usr/lib/libyang-legacy/lib
 
+# net-snmp-config exports a C90-only error flag, but FRR uses C11.
+TARGET_CFLAGS += $(if $(CONFIG_FRR_SNMP),-Wno-error=declaration-after-statement)
+
 CONFIGURE_VARS += \
 	LIBYANG_CFLAGS="-I$(STAGING_DIR)/usr/lib/libyang-legacy/include" \
 	LIBYANG_LIBS="-L$(STAGING_DIR)/usr/lib/libyang-legacy/lib -lyang" \
@@ -200,7 +223,7 @@ CONFIGURE_ARGS+= \
 	--localstatedir=/var/run/frr \
 	--sysconfdir=/etc/frr/ \
 	$(if $(CONFIG_FRR_OPENSSL),--with-crypto=openssl,) \
-	$(if $(CONFIG_FRR_SNMP),--enable-snmp,) \
+	$(if $(CONFIG_FRR_SNMP),--enable-snmp,--disable-snmp) \
 	$(foreach m,$(PKG_DAEMON_AVAILABLE), \
 	$(call autoconf_bool,CONFIG_PACKAGE_frr-$(m),$(m)) )
 
@@ -216,7 +239,6 @@ define Package/frr/install
 	$(INSTALL_DIR) $(1)/usr/lib $(1)/etc/frr
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libfrr.so* $(1)/usr/lib/
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libmgmt_be_nb.so* $(1)/usr/lib/
-	$(if $(CONFIG_FRR_SNMP),$(CP) $(PKG_INSTALL_DIR)/usr/lib/libfrrsnmp.so* $(1)/usr/lib/,)
 	$(INSTALL_CONF) ./files/{frr.conf,daemons} $(1)/etc/frr/
 endef
 
@@ -240,9 +262,19 @@ define Package/frr-pythontools/install
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/tools/etc/frr/support_bundle_commands.conf $(1)/etc/frr/
 endef
 
+define Package/frr-snmp/install
+	$(INSTALL_DIR) $(1)/usr/lib $(1)/usr/lib/frr/modules
+	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libfrrsnmp.so* $(1)/usr/lib/
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/lib/frr/modules/*_snmp.so $(1)/usr/lib/frr/modules/
+	$(INSTALL_DIR) $(1)/etc/snmp $(1)/etc/uci-defaults
+	$(INSTALL_DATA) ./files/snmp/frr.conf $(1)/etc/snmp/frr.conf
+	$(INSTALL_BIN) ./files/frr-snmp.defaults $(1)/etc/uci-defaults/80-frr-snmp
+endef
+
 $(eval $(call HostBuild))
 $(eval $(call BuildPackage,frr))
 $(eval $(call BuildPackage,frr-pythontools))
+$(eval $(call BuildPackage,frr-snmp))
 $(eval $(call BuildPackage,frr-watchfrr))
 $(eval $(call BuildPackage,frr-zebra))
 $(eval $(call BuildDaemon,babeld,))

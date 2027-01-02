@@ -17,7 +17,7 @@ comment "SNMP support"
 
 choice
         prompt "Enable SNMP support"
-        default FRR_NO_SNMP
+        default FRR_SNMP
 
         config FRR_SNMP
                 bool "SNMP enable"

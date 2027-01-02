@@ -19,9 +19,13 @@ snmpd_agent_add() {
 
 snmpd_agentx_add() {
 	local cfg="$1"
+	local agentxperms
 	echo "master agentx" >> $CONFIGFILE
 	config_get agentxsocket "$cfg" agentxsocket
 	[ -n "$agentxsocket" ] && echo "agentXSocket $agentxsocket" >> $CONFIGFILE
+	config_get agentxperms "$cfg" agentxperms
+	[ -n "$agentxperms" ] && \
+		printf 'agentXPerms %s\n' "$agentxperms" >> "$CONFIGFILE"
 }
 
 snmpd_system_add() {
