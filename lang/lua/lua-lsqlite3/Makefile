@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lsqlite3
-PKG_VERSION:=0.9.5
+PKG_VERSION:=0.9.7
 PKG_RELEASE:=1
 
-PKG_SOURCE:=lsqlite3_fsl09y.zip
+PKG_SOURCE:=lsqlite3_v097.zip
 PKG_SOURCE_URL:=https://lua.sqlite.org/home/zip/
-PKG_HASH:=d38402aa7640055d260c1246c36e6d6d31b425a25a805431f13695694466b722
+PKG_HASH:=de690611e248daceebe85ffeca99899a0fbdac92b91bd7ede11dac66eb290a9a
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Oskari Rauta <oskari.rauta@gmail.com>
