@@ -41,11 +41,35 @@ get_free_area() {
 			;;
 		[0-9]*)
 			[ "$size" -lt $((100 * 1024 * 1024)) ] && continue
+			[ "$start" -lt "${2:-0}" ] && continue
 			[ "$found" ] || echo "start=$start, size=$sectors"
 			found=1
 			;;
 		esac
 	done
+}
+
+grow_extended() {
+	local disk="$1"
+	local part parts node type start size extended
+
+	json_select "partitions" || return 0
+	json_get_keys parts
+	for part in $parts; do
+		json_select "$part"
+		json_get_vars node type start size
+		json_select ..
+		case "$type" in
+		5 | f | 85)
+			extended="$node"
+			break
+			;;
+		esac
+	done
+	json_select ..
+	[ "$extended" ] || return 0
+	[ "$(get_free_area "$disk" $((start + size)))" ] || return 0
+	echo ", +" | sfdisk --force -q -w never -N "${extended##*[!0-9]}" "$disk" || return 1
 }
 
 create_lvm_part() {
@@ -95,6 +119,9 @@ autopart_init() {
 	part_fixup "/dev/$diskdev"
 	load_partitions "/dev/$diskdev" || return 1
 	json_get_var label label
+	if [ "$label" = "dos" ]; then
+		grow_extended "/dev/$diskdev" || return 1
+	fi
 	[ "$label" = "gpt" ] && lvmpart="$(get_partitions_by name "$OWRT_VOLUMES")"
 	[ "$lvmpart" ] || freepart="$(get_free_area "/dev/$diskdev")"
 	if [ "$freepart" ]; then
