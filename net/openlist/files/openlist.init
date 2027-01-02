@@ -35,7 +35,7 @@ start_service() {
 
 	local jwt_secret
 	jwt_secret="$(jsonfilter -qi "$CONF_DIR/config.json" -e "@.jwt_secret")"
-	[ -n "$jwt_secret" ] || jwt_secret="$(tr -cd "a-zA-Z0-9" < "/dev/urandom" | head -c16)"
+	[ -n "$jwt_secret" ] || jwt_secret="$(head -c256 /dev/urandom | tr -cd "a-zA-Z0-9" | head -c16)"
 
 	mkdir -p "$CONF_DIR"
 	mkdir -p "$RUN_DIR"
