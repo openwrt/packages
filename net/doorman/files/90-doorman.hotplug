@@ -1,0 +1,14 @@
+#!/bin/sh
+[ "$(uci -q get doorman.main.enabled)" = 1 ] || exit 0
+token="$(uci -q get doorman.main.token)"
+[ "${#token}" -ge 32 ] || exit 0
+unset token
+[ "$ACTION" = ifup ] || [ "$ACTION" = ifdown ] || exit 0
+case "$INTERFACE" in
+	wan|wwan) ;;
+	*) exit 0 ;;
+esac
+kind=wan_up
+[ "$ACTION" = ifdown ] && kind=wan_down
+ucode -e "require('doorman.core').event('$kind', { interface: '$INTERFACE' })" 2>/dev/null
+exit 0
