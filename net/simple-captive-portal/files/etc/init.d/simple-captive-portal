@@ -3,6 +3,10 @@ START=10
 USE_PROCD=1
 EXTRA_COMMANDS='firewall'
 
+add_exempt() {
+    [ -n "${1}" ] && echo "add element inet simple-captive-portal exempt_macs { ${1} }"
+}
+
 firewall() {
     local INTF PORT_REDIRECT PORT_PORTAL TIMEOUT
     config_load "simple-captive-portal"
@@ -15,7 +19,8 @@ firewall() {
     config_get PORT_PORTAL main port_portal 8889
     config_get TIMEOUT main timeout 86400
 
-    /usr/sbin/nft -f- <<EOF
+    {
+        cat <<EOF
 table inet simple-captive-portal
 flush table inet simple-captive-portal
 table inet simple-captive-portal {
@@ -24,17 +29,25 @@ table inet simple-captive-portal {
         timeout ${TIMEOUT}s
     }
 
+    set exempt_macs {
+        type ether_addr
+    }
+
     chain prerouting {
         type nat hook prerouting priority mangle - 5; policy drop;
         iif != ${INTF} accept
         tcp dport 80 fib daddr . iif type local redirect to ${PORT_PORTAL}
+        ether saddr @exempt_macs accept
         ether saddr @guest_macs accept
         tcp dport 80 redirect to ${PORT_REDIRECT}
         fib daddr . iif type { local, broadcast, multicast } accept
         reject
     }
 }
+flush set inet simple-captive-portal exempt_macs
 EOF
+        config_list_foreach main exempt add_exempt
+    } | /usr/sbin/nft -f-
 }
 
 stop_service() {
