@@ -370,7 +370,7 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 	if (use_f2fs) {
 		let mkfs_ret = system([ "/usr/sbin/mkfs.f2fs", "-f", "-l", vol_name, lv.lv_path ]);
 		if (mkfs_ret != 0 && mkfs_ret != 134) {
-			lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
+			let lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
 			if (lvchange_r.retval != 0)
 				return lvchange_r.retval;
 			return mkfs_ret;
@@ -378,7 +378,7 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 	} else {
 		let mkfs_ret = system([ "/usr/sbin/mke2fs", "-F", "-t", "ext4", "-O", "has_journal", "-L", vol_name, lv.lv_path ]);
 		if (mkfs_ret != 0) {
-			lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
+			let lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
 			if (lvchange_r.retval != 0)
 				return lvchange_r.retval;
 			return mkfs_ret;
