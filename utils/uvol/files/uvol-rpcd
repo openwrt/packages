@@ -15,7 +15,7 @@ let methods = {
 	up:     { args: { name: "volname" }, need_name: true, lock: true },
 	down:   { args: { name: "volname" }, need_name: true, lock: true },
 	remove: { args: { name: "volname" }, need_name: true, lock: true },
-	create: { args: { name: "volname", size: 64, mode: "rw" },
+	create: { args: { name: "volname", size: 64, mode: "rw", fstype: "fstype" },
 		  need_name: true, need_size: true, lock: true, vol_lock: true },
 	resize: { args: { name: "volname", size: 64 },
 		  need_name: true, need_size: true, lock: true },
@@ -103,6 +103,9 @@ if (method.need_size) {
 if (cmd == "create" && args.mode != "ro" && args.mode != "rw")
 	reply_code(22);
 
+if (cmd == "create" && args.fstype != null && type(args.fstype) != "string")
+	reply_code(22);
+
 let selection = uvol_common.backend_select(uvol_common.ctx_init());
 let backend = selection.backend;
 
@@ -145,7 +148,7 @@ if (cmd == "free" || cmd == "total" || cmd == "align") {
 }
 
 if (cmd == "create")
-	reply_code(backend.create(name, size, args.mode));
+	reply_code(backend.create(name, size, args.mode, args.fstype));
 
 if (cmd == "resize")
 	reply_code(backend.resize(name, size));

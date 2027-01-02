@@ -323,7 +323,7 @@ function lvm_down(vol_name) {
 	return lvm_updown(vol_name, false);
 }
 
-function lvm_create(vol_name, vol_size, vol_mode) {
+function lvm_create(vol_name, vol_size, vol_mode, vol_fstype) {
 	if (!vol_name || !vg_name)
 		return 22;
 
@@ -353,6 +353,9 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 		return 22;
 	}
 
+	if (vol_fstype != null && (lvmode != "rw" || index([ "ext4", "f2fs" ], vol_fstype) < 0))
+		return 22;
+
 	let ret = lvm("lvcreate", "-p", lvmode, "-a", "n", "-y", "-W", "n", "-Z", "n", "-n", sprintf("%s_%s", mode, vol_name), "-l", size_ext, vg_name);
 	if (ret.retval != 0 || lvmode == "r")
 		return ret.retval;
@@ -366,11 +369,11 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 	if (ret.retval != 0)
 		return ret.retval;
 
-	let use_f2fs = (lv.lv_size > (100 * 1024 * 1024));
+	let use_f2fs = vol_fstype ? (vol_fstype == "f2fs") : (lv.lv_size > (100 * 1024 * 1024));
 	if (use_f2fs) {
 		let mkfs_ret = system([ "/usr/sbin/mkfs.f2fs", "-f", "-l", vol_name, lv.lv_path ]);
 		if (mkfs_ret != 0 && mkfs_ret != 134) {
-			lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
+			let lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
 			if (lvchange_r.retval != 0)
 				return lvchange_r.retval;
 			return mkfs_ret;
@@ -378,7 +381,7 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 	} else {
 		let mkfs_ret = system([ "/usr/sbin/mke2fs", "-F", "-t", "ext4", "-O", "has_journal", "-L", vol_name, lv.lv_path ]);
 		if (mkfs_ret != 0) {
-			lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
+			let lvchange_r = lvm("lvchange", "-a", "n", lv.lv_full_name);
 			if (lvchange_r.retval != 0)
 				return lvchange_r.retval;
 			return mkfs_ret;
@@ -426,7 +429,7 @@ function tool_path(name) {
 	return null;
 }
 
-// Grow a rw volume in place; the fs (ext4 or f2fs, chosen at create by size) is
+// Grow a rw volume in place; the fs (ext4 or f2fs, chosen at create) is
 // grown with its own tool. Shrink is refused. The fs-grow tool is an optional
 // dependency: if absent, report and refuse rather than grow the LV past the fs.
 function lvm_resize(vol_name, vol_size) {
@@ -449,35 +452,41 @@ function lvm_resize(vol_name, vol_size) {
 		++size_ext;
 
 	let new_size = size_ext * vg.vg_extent_size;
-	if (new_size == +res[0].lv_size)
-		return 0;
 	if (new_size < +res[0].lv_size)
 		return 22;
 
+	let same_size = (new_size == +res[0].lv_size);
 	let dev = getdev(res[0]);
 	if (!dev)
-		return 2;
+		return same_size ? 0 : 2;
 
 	let fstype = fs_type(sprintf("/dev/%s", dev));
 	let tool = (fstype == "f2fs") ? "resize.f2fs" : (fstype == "ext") ? "resize2fs" : null;
+	let tool_exec = tool ? tool_path(tool) : null;
+	if (same_size && !tool_exec)
+		return 0;
+
 	if (!tool) {
 		warn(sprintf("uvol: cannot identify filesystem on %s; not resizing\n", vol_name));
 		return 95;
 	}
 
 	// the fs-grow tool first, so the LV is never left larger than its filesystem
-	let tool_exec = tool_path(tool);
 	if (!tool_exec) {
 		warn(sprintf("uvol: %s not found; install %s to grow this %s volume\n",
-			     tool, (fstype == "f2fs") ? "f2fs-tools" : "e2fsprogs", fstype));
+			     tool, (fstype == "f2fs") ? "f2fsck" : "resize2fs", fstype));
 		return 95;
 	}
 
-	let ret = lvm("lvextend", "-l", size_ext, res[0].lv_full_name);
-	if (ret.retval != 0)
-		return ret.retval;
+	if (!same_size) {
+		let ret = lvm("lvextend", "-l", size_ext, res[0].lv_full_name);
+		if (ret.retval != 0)
+			return ret.retval;
+	}
 
-	return system([ tool_exec, sprintf("/dev/%s", dev) ]);
+	// an LV that already has the size may hold a filesystem a failed run left small
+	let tool_args = (fstype == "f2fs") ? [ "-F" ] : [];
+	return system([ tool_exec, ...tool_args, sprintf("/dev/%s", dev) ]);
 }
 
 // Reap volumes marked for deferred deletion (dd_ prefix). A volume can only be
