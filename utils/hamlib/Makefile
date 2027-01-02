@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=hamlib
-PKG_VERSION:=4.6.5
+PKG_VERSION:=4.7.2
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/Hamlib/Hamlib/releases/download/$(PKG_VERSION)/
-PKG_HASH:=90d6f1dba59417c00f8f4545131c7efd31930cd0e178598980a8210425e3852e
+PKG_HASH:=ae1fcf2dbc80ea0786ea8f047b09399c3f7737d1930442f61a031708ed33e88f
 
 PKG_MAINTAINER:=Vasilis Tsiligiannis <acinonyx@openwrt.gr>
 PKG_LICENSE:=LGPL-2.1-or-later
@@ -18,6 +18,8 @@ PKG_LICENSE_FILES:=COPYING
 
 PKG_INSTALL:=1
 PKG_BUILD_PARALLEL:=1
+
+PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_hamlib-sim
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -50,6 +52,20 @@ define Package/hamlib/description
   This package contains the utilities and daemons.
 endef
 
+define Package/hamlib-sim
+  $(call Package/hamlib/Default)
+  TITLE+= radio simulators
+  SECTION:=utils
+  CATEGORY:=Utilities
+  DEPENDS:=+libhamlib
+endef
+
+define Package/hamlib-sim/description
+  $(call Package/hamlib/Default/description)
+
+  This package contains simulated radios for testing without hardware.
+endef
+
 define Package/libhamlib/Default
   $(call Package/hamlib/Default)
   SECTION:=libs
@@ -67,6 +83,11 @@ define Package/libhamlib/description
   $(call Package/hamlib/Default/description)
 
   This package contains the hamlib shared library.
+endef
+
+define Build/Compile
+	$(call Build/Compile/Default)
+	$(if $(CONFIG_PACKAGE_hamlib-sim),$(call Build/Compile/Default,-C simulators check))
 endef
 
 define Build/InstallDev
@@ -97,10 +118,18 @@ define Package/hamlib/install
 	$(INSTALL_CONF) ./files/rigctld.conf $(1)/etc/config/rigctld
 endef
 
+define Package/hamlib-sim/install
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/simulators/.libs/sim* $(1)/usr/bin/
+	# Crashes without simft990.dat in the current directory
+	$(RM) $(1)/usr/bin/simft990
+endef
+
 define Package/libhamlib/install
 	$(INSTALL_DIR) $(1)/usr/lib
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libhamlib.so* $(1)/usr/lib/
 endef
 
 $(eval $(call BuildPackage,hamlib))
+$(eval $(call BuildPackage,hamlib-sim))
 $(eval $(call BuildPackage,libhamlib))
