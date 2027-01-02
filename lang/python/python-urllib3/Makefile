@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-urllib3
-PKG_VERSION:=2.7.0
+PKG_VERSION:=2.8.1
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
@@ -14,7 +14,7 @@ PKG_LICENSE_FILES:=LICENSE.txt
 PKG_CPE_ID:=cpe:/a:python:urllib3
 
 PYPI_NAME:=urllib3
-PKG_HASH:=231e0ec3b63ceb14667c67be60f2f2c40a518cb38b03af60abc813da26505f4c
+PKG_HASH:=e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95
 
 PKG_BUILD_DEPENDS:= \
 	python-hatch-vcs/host \
