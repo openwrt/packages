@@ -13,6 +13,8 @@
 . /lib/functions.sh
 . /lib/netifd/netifd-proto.sh
 
+NOHOSTROUTE="$(uci_get network "$INTERFACE" nohostroute)"
+
 mask2prefix() {
 	local mask="$1"
 	local n=0
@@ -43,28 +45,287 @@ parse_cidr6() {
 	echo "$addr $plen"
 }
 
+routefix_is_uint() {
+	case "$1" in
+		''|*[!0-9]*)
+			return 1
+		;;
+	esac
+
+	return 0
+}
+
+add_openvpn_data() {
+	proto_add_data
+	[ -n "$daemon_pid" ] && json_add_string daemon_pid "$daemon_pid"
+	[ -n "$dev" ] && json_add_string ifname "$dev"
+	proto_close_data
+}
+
+apply_tun_mtu() {
+	[ -n "$dev" ] || return 0
+	[ -n "$tun_mtu" ] || return 0
+	routefix_is_uint "$tun_mtu" || return 0
+
+	/sbin/ip link set dev "$dev" mtu "$tun_mtu"
+}
+
+# OpenVPN exports route_redirect_gateway_* when redirect-gateway requests
+# default route handling; 1 means redirect-gateway and 2 includes block-local.
+redirect_gateway_ipv4_enabled() {
+	[ "$route_redirect_gateway_ipv4" = "1" ] && return 0
+	[ "$route_redirect_gateway_ipv4" = "2" ] && return 0
+	[ "$redirect_gateway" = "1" ] && return 0
+	[ "$redirect_gateway" = "2" ] && return 0
+
+	return 1
+}
+
+redirect_gateway_ipv6_enabled() {
+	[ "$route_redirect_gateway_ipv6" = "1" ] && return 0
+	[ "$route_redirect_gateway_ipv6" = "2" ] && return 0
+
+	return 1
+}
+
+# When netifd default-route handling is disabled, netifd ignores the VPN
+# default and normal WAN routing keeps the OpenVPN peer reachable.
+default_route_enabled() {
+	[ "$DEFAULTROUTE" != "0" ]
+}
+
+route_noexec_enabled() {
+	[ "$NETIFD_ROUTE_NOEXEC" = "1" ]
+}
+
+host_route_enabled() {
+	[ "$NOHOSTROUTE" != "1" ]
+}
+
+ipv4_def1_route() {
+	local net="$1"
+	local mask="$2"
+
+	[ "$mask" = "128.0.0.0" ] || return 1
+	[ "$net" = "0.0.0.0" ] && return 0
+	[ "$net" = "128.0.0.0" ] && return 0
+
+	return 1
+}
+
+ipv4_default_route() {
+	local net="$1"
+	local mask="$2"
+
+	[ "$net" = "0.0.0.0" ] && [ "$mask" = "0.0.0.0" ] && return 0
+	ipv4_def1_route "$net" "$mask" && return 0
+
+	return 1
+}
+
+ipv4_default_route_requested() {
+	local i net mask
+
+	i=0
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_network_$i mask=\$route_netmask_$i"
+		[ -z "$net" ] && break
+		[ -z "$mask" ] && continue
+
+		ipv4_default_route "$net" "$mask" && return 0
+	done
+
+	return 1
+}
+
+ipv6_default_route() {
+	case "$1" in
+		::|::/0|::/1|8000::/1|::/3|2000::/3|2000::/4|3000::/4|fc00::/7)
+			return 0
+		;;
+	esac
+
+	return 1
+}
+
+ipv6_default_route_requested() {
+	local i net
+
+	redirect_gateway_ipv6_enabled && return 0
+
+	i=0
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_ipv6_network_$i"
+		[ -z "$net" ] && break
+
+		ipv6_default_route "$net" && return 0
+	done
+
+	return 1
+}
+
+# Print the eight groups of an IPv6 address as numbers, with "::" expanded.
+ipv6_groups() {
+	local IFS=: head="${1%%::*}" tail="" g n
+
+	[ "$head" = "$1" ] || tail="${1#*::}"
+
+	for g in $head; do echo "0x$g"; done
+	[ "$head" = "$1" ] || {
+		set -- $head $tail
+		n=$#
+		while [ "$n" -lt 8 ]; do echo 0; n=$((n+1)); done
+	}
+	for g in $tail; do echo "0x$g"; done
+}
+
+# Tell whether the route $1 (network/length) covers the address $2.
+ipv6_route_covers() {
+	local plen="${1#*/}" bits
+
+	case "$1$2" in *.*) return 1 ;; esac
+	[ "$plen" = "$1" ] && plen=128
+	set -- $(ipv6_groups "${1%/*}") $(ipv6_groups "$2")
+	[ $# = 16 ] || return 1
+
+	# $1 and $9 are the same group of the two addresses
+	while [ "$plen" -gt 0 ]; do
+		bits=16
+		[ "$plen" -lt 16 ] && bits="$plen"
+		[ $(($1 >> (16 - bits))) = $(($9 >> (16 - bits))) ] || return 1
+		plen=$((plen - bits))
+		shift
+	done
+
+	return 0
+}
+
+# When a pushed route covers the server, OpenVPN puts a host route to it in the
+# exported list. Its gateway is the one of the uplink, so it must not be
+# installed on the tunnel.
+ipv6_server_route() {
+	[ -n "$trusted_ip6" ] && [ "$1" = "$trusted_ip6/128" ]
+}
+
+ipv6_server_route_requested() {
+	local i=0 net
+
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_ipv6_network_$i"
+		[ -z "$net" ] && return 1
+
+		ipv6_server_route "$net" && return 0
+		# OpenVPN does not export the host route when it does not find the
+		# uplink gateway, as with the source-specific default routes of netifd.
+		! ipv6_default_route "$net" &&
+			ipv6_route_covers "$net" "$trusted_ip6" && return 0
+	done
+}
+
+# With "defaultroute 0" the default routes are left out, but not when OpenVPN
+# installs the routes itself.
+default_route_installed() {
+	default_route_enabled || ! route_noexec_enabled
+}
+
+# Keep the server reachable outside the tunnel when the tunnel takes the
+# default route. netifd adds the host route, removes it on teardown and
+# restarts the tunnel when the uplink goes down: with persist-tun OpenVPN does
+# not run its hooks on a reconnect, so a route added here would not come back.
+add_ipv4_server_dependency() {
+	[ -n "$trusted_ip" ] || return 0
+	host_route_enabled || return 0
+	default_route_installed || return 0
+	if ipv4_default_route_requested || redirect_gateway_ipv4_enabled; then
+		proto_add_host_dependency "$INTERFACE" "$trusted_ip"
+	fi
+}
+
+add_ipv6_server_dependency() {
+	[ -n "$trusted_ip6" ] || return 0
+	host_route_enabled || return 0
+	if ipv6_server_route_requested ||
+		{ default_route_installed && ipv6_default_route_requested; }; then
+		proto_add_host_dependency "$INTERFACE" "$trusted_ip6"
+	fi
+}
+
+add_openvpn_ipv4_routes() {
+	local i net mask gw plen added=1
+
+	route_noexec_enabled || return 1
+
+	if default_route_enabled &&
+		redirect_gateway_ipv4_enabled &&
+		! ipv4_default_route_requested; then
+		gw="${route_vpn_gateway:-$route_gateway_1}"
+		proto_add_ipv4_route "0.0.0.0" 1 "$gw"
+		proto_add_ipv4_route "128.0.0.0" 1 "$gw"
+		added=0
+	fi
+
+	i=0
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_network_$i mask=\$route_netmask_$i gw=\$route_gateway_$i"
+		[ -z "$net" ] && break
+		[ -z "$mask" ] && continue
+
+		if ! default_route_enabled && ipv4_default_route "$net" "$mask"; then
+			continue
+		fi
+
+		plen=$(mask2prefix "$mask")
+		proto_add_ipv4_route "$net" "$plen" "$gw"
+		added=0
+	done
+
+	return "$added"
+}
+
+add_openvpn_ipv6_routes() {
+	local i net gw v6net v6plen added=1
+
+	route_noexec_enabled || return 1
+
+	i=0
+	while :; do
+		i=$((i+1))
+		eval "net=\$route_ipv6_network_$i gw=\$route_ipv6_gateway_$i"
+		[ -z "$net" ] && break
+
+		ipv6_server_route "$net" && continue
+
+		if ! default_route_enabled && ipv6_default_route "$net"; then
+			continue
+		fi
+
+		read -r v6net v6plen <<-EOF
+			$(parse_cidr6 "$net" 128)
+		EOF
+		proto_add_ipv6_route "$v6net" "$v6plen" "$gw"
+		added=0
+	done
+
+	return "$added"
+}
+
 case "$script_type" in
 	up)
-		nohostroute="$(uci_get network "$INTERFACE" nohostroute)"
-		proto_init_update "$dev" 1
+		add_ipv4_server_dependency
+		add_ipv6_server_dependency
 
+		proto_init_update "$dev" 1
+		apply_tun_mtu
+
+		# Keep netifd's interface state in sync even when OpenVPN configured the
+		# address itself; otherwise netifd may flush it before OpenVPN adds routes.
 		[ -n "$ifconfig_local" ] && proto_add_ipv4_address "$ifconfig_local" "${ifconfig_netmask:-255.255.255.255}"
 
-		[ -n "$trusted_ip" ] && [ "$nohostroute" != "1" ] && \
-			proto_add_host_dependency "$INTERFACE" "$trusted_ip"
-
-		[ -n "$route_vpn_gateway" ] && proto_add_ipv4_route "0.0.0.0" 0 "$route_vpn_gateway"
-
-		i=0
-		while :; do
-			i=$((i+1))
-			eval "net=\$route_network_$i mask=\$route_netmask_$i gw=\$route_gateway_$i"
-			[ -z "$net" ] && break
-			[ -z "$mask" ] && continue
-
-			plen=$(mask2prefix "$mask")
-			proto_add_ipv4_route "$net" "$plen" "$gw"
-		done
+		add_openvpn_ipv4_routes
 
 		if [ "$IPV6" = "1" ]; then
 			if [ -n "$ifconfig_ipv6_local" ]; then
@@ -74,25 +335,10 @@ case "$script_type" in
 				proto_add_ipv6_address "$v6addr" "$v6plen"
 			fi
 
-			[ -n "$trusted_ip6" ] && [ "$nohostroute" != "1" ] && \
-				proto_add_host_dependency "$INTERFACE" "$trusted_ip6"
-
-			[ -n "$ifconfig_ipv6_remote" ] && proto_add_ipv6_route "::" 0 "$ifconfig_ipv6_remote"
-
-			i=0
-			while :; do
-				i=$((i+1))
-				eval "net=\$route_ipv6_network_$i gw=\$route_ipv6_gateway_$i"
-				[ -z "$net" ] && break
-
-				read -r v6net v6plen <<-EOF
-					$(parse_cidr6 "$net" 128)
-				EOF
-				proto_add_ipv6_route "$v6net" "$v6plen" "$gw"
-			done
+			add_openvpn_ipv6_routes
 		fi
 
-		[ -n "$tun_mtu" ] && json_add_int mtu "$tun_mtu"
+		add_openvpn_data
 
 		i=0
 		while :; do
@@ -105,11 +351,24 @@ case "$script_type" in
 
 			case "$2" in
 				DNS)           proto_add_dns_server "$3" ;;
+				DNS6)          [ "$IPV6" = "1" ] && proto_add_dns_server "$3" ;;
 				DOMAIN*)       proto_add_dns_search "$3" ;; # Matches DOMAIN and DOMAIN-SEARCH
 			esac
 		done
 
 		proto_send_update "$INTERFACE"
+	;;
+
+	route-up)
+		route_update=1
+		proto_init_update "$dev" 1
+		proto_set_keep 1
+		apply_tun_mtu
+		add_openvpn_ipv4_routes && route_update=0
+		if [ "$IPV6" = "1" ]; then
+			add_openvpn_ipv6_routes && route_update=0
+		fi
+		[ "$route_update" = 0 ] && proto_send_update "$INTERFACE"
 	;;
 
 	down)

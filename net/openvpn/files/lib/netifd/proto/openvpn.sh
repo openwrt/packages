@@ -56,6 +56,7 @@ option_builder() {
 					;;
 				file)
 					json_get_var v "$f"
+					openvpn_is_hotplug_hook_option "$f" && continue
 					[ -f "$v" ] || continue
 					[ -n "$v" ] && append exec_params "--${f//_/-} '$v'"
 					;;
@@ -88,10 +89,35 @@ option_builder() {
 	done
 }
 
+# Hooks that proto_openvpn_setup() hands to the hotplug script. The conditions
+# must match the ones there: a hook skipped here and not set there is lost.
+openvpn_is_hotplug_hook_option() {
+	[ "$script_security" -ge '2' ] || return 1
+
+	case "$1" in
+		up|down|route_up|route_pre_down|tls_crypt_v2_verify)
+			return 0
+		;;
+		learn_address|client_connect|client_crresponse|client_disconnect|\
+		auth_user_pass_verify)
+			[ "$mode" = 'server' ] && return 0
+		;;
+		ipchange)
+			[ "$client" = 1 ] || [ "$tls_client" = 1 ] && return 0
+		;;
+		tls_verify)
+			[ "$tls_client" = 1 ] || [ "$tls_server" = 1 ] && return 0
+		;;
+	esac
+
+	return 1
+}
+
 
 # Not real config params used by openvpn - only by our proto handler
 PROTO_BOOLS='
 allow_deprecated
+defaultroute
 ipv6
 '
 
@@ -128,6 +154,7 @@ proto_openvpn_setup() {
 	local config="$1"
 	local conf_file="/var/run/openvpn.$config.conf"
 	local exec_params cd_dir
+	local script_security mode client tls_client tls_server
 
 	exec_params=
 
@@ -158,6 +185,11 @@ proto_openvpn_setup() {
 
 	json_get_var ALLOW_DEPRECATED allow_deprecated
 	[ -z "$ALLOW_DEPRECATED" ] && ALLOW_DEPRECATED=0
+
+	json_get_vars script_security mode client tls_client tls_server
+	# Match the pre-netifd init script: default to the minimum level
+	# required for external up/down/route hooks.
+	[ -z "$script_security" ] && script_security=2
 
 	# Build exec params from configured options we get from ubus values stored during init_config
 	option_builder build OPENVPN_BOOLS bool
@@ -197,36 +229,42 @@ proto_openvpn_setup() {
 	# Testing option
 	# ${tls_exit:+--tls-exit} \
 
-	# Check 'script_security' option
-	json_get_var script_security script_security
-	[ -z "$script_security" ] && script_security=3
-
-	# Add default hotplug handling if 'script_security' option is equal '3'
-	if [ "$script_security" -eq '3' ]; then
+	# Add default hotplug handling if 'script_security' allows user scripts.
+	# OpenVPN requires script-security >= 2 for up/down/route hooks; requiring 3
+	# prevents netifd from bringing the tunnel interface up for common client
+	# configurations using script_security=2.
+	if [ "$script_security" -ge '2' ]; then
 		local ipv6
 		local up down route_up route_pre_down
-		local client tls_client tls_server
-		local tls_crypt_v2_verify mode learn_address client_connect
+		local tls_crypt_v2_verify learn_address client_connect
 		local client_crresponse client_disconnect auth_user_pass_verify
+		local defaultroute route_noexec
 
 		logger -t "openvpn(proto)" \
-			-p daemon.info "Enabled default hotplug processing, as the openvpn configuration 'script_security' is '3'"
+			-p daemon.info "Enabled default hotplug processing, as the openvpn configuration 'script_security' is '$script_security'"
 
 		append exec_params "--setenv INTERFACE $config"
-		append exec_params "--script-security 3"
+		append exec_params "--script-security $script_security"
 
 		json_get_vars up down route_up route_pre_down
-		json_get_vars tls_crypt_v2_verify mode learn_address client_connect
+		json_get_vars tls_crypt_v2_verify learn_address client_connect
 		json_get_vars client_crresponse client_disconnect auth_user_pass_verify
 
-		json_get_vars ipv6
+		json_get_vars ipv6 defaultroute route_noexec
 		#default ipv6 is enabled
 		[ -n "$ipv6" ] || ipv6=1
+		[ -n "$defaultroute" ] || defaultroute=1
+		# Leave OpenVPN's native address handling enabled by default, but keep
+		# route state in netifd by default for routing consumers.
+		if [ -z "$route_noexec" ]; then
+			route_noexec=1
+			append exec_params "--route-noexec"
+		else
+			[ "$route_noexec" = 1 ] || route_noexec=0
+		fi
 		append exec_params "--setenv IPV6 '$ipv6'"
-
-		json_get_vars ifconfig_noexec route_noexec
-		[ -z "$ifconfig_noexec" ] && append exec_params "--ifconfig-noexec"
-		[ -z "$route_noexec" ] && append exec_params "--route-noexec"
+		append exec_params "--setenv DEFAULTROUTE '$defaultroute'"
+		append exec_params "--setenv NETIFD_ROUTE_NOEXEC '$route_noexec'"
 
 		append exec_params "--up '/usr/libexec/openvpn-hotplug'"
 		[ -n "$up" ] && append exec_params "--setenv user_up '$up'"
@@ -259,7 +297,6 @@ proto_openvpn_setup() {
 			}
 		}
 
-		json_get_vars client tls_client tls_server
 		if [ "$client" = 1 ] || [ "$tls_client" = 1 ]; then
 			append exec_params "--ipchange '/usr/libexec/openvpn-hotplug'"
 			json_get_var ipchange ipchange
@@ -273,7 +310,7 @@ proto_openvpn_setup() {
 		fi
 	else
 		logger -t "openvpn(proto)" \
-			-p daemon.warn "Default hotplug processing disabled, as the openvpn configuration 'script_security' is less than '3'"
+			-p daemon.warn "Default hotplug processing disabled, as the openvpn configuration 'script_security' is less than '2'"
 	fi
 
 	eval "set -- $exec_params"

@@ -297,6 +297,39 @@ function is_true(v) {
 	return v === true || v === '1' || v === 1 || v === 'true';
 }
 
+function get_script_security(cfg) {
+	let level = cfg.script_security;
+	return (level == null || level === '') ? 2 : level;
+}
+
+// Hooks that proto_setup() hands to the hotplug script. The conditions must
+// match the ones there: a hook skipped here and not set there is lost.
+function is_hotplug_hook_param(name, cfg) {
+	if (get_script_security(cfg) < 2)
+		return false;
+
+	switch (name) {
+	case 'up':
+	case 'down':
+	case 'route_up':
+	case 'route_pre_down':
+	case 'tls_crypt_v2_verify':
+		return true;
+	case 'learn_address':
+	case 'client_connect':
+	case 'client_crresponse':
+	case 'client_disconnect':
+	case 'auth_user_pass_verify':
+		return cfg.mode === 'server';
+	case 'ipchange':
+		return !!(cfg.client || cfg.tls_client);
+	case 'tls_verify':
+		return !!(cfg.tls_client || cfg.tls_server);
+	}
+
+	return false;
+}
+
 function add_param(params, key, value) {
 	// key: option name (underscored), value: single string
 	let flag = `--${replace(key, '_', '-')}`;
@@ -336,6 +369,7 @@ function build_exec_params(cfg) {
 
 	for (let k in OPENVPN_FILE_PARAMS) {
 		if (k?.deprecated && !allow_deprecated) continue;
+		if (is_hotplug_hook_param(k.name, cfg)) continue;
 		let val = cfg[k.name];
 		if (val && type(val) == 'string') {
 			if (fs.access(val, fs.F_OK))
@@ -448,9 +482,32 @@ function proto_setup(proto) {
 		}
 	}
 
+	let script_security = get_script_security(cfg);
+
 	// hotplug handler scripts
-	if (cfg.script_security >= 2) {
+	if (script_security >= 2) {
+		let ipv6 = cfg.ipv6;
+		if (ipv6 == null || ipv6 === '')
+			ipv6 = 1;
+		let defaultroute = cfg.defaultroute;
+		if (defaultroute == null || defaultroute === '')
+			defaultroute = 1;
+		// Leave OpenVPN's native address handling enabled by default, but keep
+		// route state in netifd by default for routing consumers.
+		let route_noexec;
+		if (cfg.route_noexec == null || cfg.route_noexec === '') {
+			route_noexec = 1;
+			push(params, '--route-noexec');
+		}
+		else {
+			route_noexec = is_true(cfg.route_noexec) ? 1 : 0;
+		}
+
 		push(params, '--setenv', 'INTERFACE', iface);
+		push(params, '--setenv', 'IPV6', `${ipv6}`);
+		push(params, '--setenv', 'DEFAULTROUTE', `${defaultroute}`);
+		push(params, '--setenv', 'NETIFD_ROUTE_NOEXEC', `${route_noexec}`);
+		push(params, '--script-security', `${script_security}`);
 		push(params, '--up', '/usr/libexec/openvpn-hotplug');
 		if (cfg.up) push(params, '--setenv', 'user_up', cfg.up);
 		push(params, '--down', '/usr/libexec/openvpn-hotplug');
@@ -471,8 +528,10 @@ function proto_setup(proto) {
 			if (cfg.client_crresponse) push(params, '--setenv', 'user_client_crresponse', cfg.client_crresponse);
 			push(params, '--client-disconnect', '/usr/libexec/openvpn-hotplug');
 			if (cfg.client_disconnect) push(params, '--setenv', 'user_client_disconnect', cfg.client_disconnect);
-			push(params, '--auth-user-pass-verify', '/usr/libexec/openvpn-hotplug', 'via-file');
-			if (cfg.auth_user_pass_verify) push(params, '--setenv', 'user_auth_user_pass_verify', cfg.auth_user_pass_verify);
+			if (cfg.auth_user_pass_verify) {
+				push(params, '--auth-user-pass-verify', '/usr/libexec/openvpn-hotplug', 'via-file');
+				push(params, '--setenv', 'user_auth_user_pass_verify', cfg.auth_user_pass_verify);
+			}
 		}
 
 		if (cfg.tls_client || cfg.tls_server) {
