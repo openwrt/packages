@@ -1,13 +1,18 @@
 # Simple captive portal
 
-This package intercepts/blocks traffic from 'interface' and
+This package intercepts/blocks traffic from configured 'interface's and
 redirects http requests to a splash page that you can personalize,
-stored in '/etc/simple-captive-portal/'.
+stored in '/etc/simple-captive-portal/' ('index.html' and 'connected.html').
 After clicking on 'connect' the MAC of the client is allowed,
 for 'timeout' seconds (24h), allowing both IPv4 and IPv6.
+To let specific devices bypass the portal, add their MAC address with
+'list exempt'.
 
-If your guest interface defaults to input drop or reject (recommended),
-make sure to allow tcp 8888-8889 on input (and also dns and dhcp).
+To clear all allowed guest MACs, run '/etc/init.d/simple-captive-portal flush_guests'.
+
+Since version 2027.01.02, firewall rules allowing TCP traffic on
+'port_redirect' and 'port_portal' (8888-8889 by default) are registered
+dynamically with firewall4 and no longer need to be added manually.
 
 Here an example (ipv4) firewall configuration.
 
@@ -38,14 +43,6 @@ config rule
 	list proto 'tcp'
 	list proto 'udp'
 	option dest_port '53'
-	option target 'ACCEPT'
-
-config rule
-	option name 'guest-portal'
-	option src 'guest'
-	option family 'ipv4'
-	list proto 'tcp'
-	option dest_port '8888-8889'
 	option target 'ACCEPT'
 ```
 
