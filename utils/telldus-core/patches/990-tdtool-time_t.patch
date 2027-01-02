@@ -1,0 +1,180 @@
+From a04d48a0572ea4568b45a300bdb352b895a70d39 Mon Sep 17 00:00:00 2001
+From: Peter Liedholm <peterfromswe884@gmail.com>
+Date: Wed, 30 Dec 2026 14:22:22 +0100
+Subject: [PATCH] tdtool: do not access time_t through an int pointer
+
+tdSensorValue() stores the timestamp in an int, but tdtool passed the
+address of a time_t, cast to int *. That is undefined behaviour. With a
+64-bit time_t on a 32-bit system only half of the variable is written.
+On big-endian systems it is the high half, so localtime() returns NULL
+and strftime() crashes:
+
+  # tdtool --list-sensors
+  Segmentation fault
+
+Read the timestamp into an int and convert the value to time_t. Also
+handle that localtime() can return NULL.
+
+Upstream-Status: Inactive-Upstream [lastcommit: 2019-09-04]
+Signed-off-by: Peter Liedholm <peterfromswe884@gmail.com>
+
+--- a/tdtool/main.cpp
++++ b/tdtool/main.cpp
+@@ -120,6 +120,26 @@ void print_device( int index ) {
+ 	printf("\n");
+ }
+ 
++/* tdSensorValue() returns the timestamp in an int. Read it into an int and
++ * convert the value: time_t can be wider than int, so it must not be accessed
++ * through an int pointer. */
++static int get_sensor_value(const char *protocol, const char *model, int id, int dataType, char *value, int len, time_t *timestamp) {
++	int seconds = 0;
++	int status = tdSensorValue(protocol, model, id, dataType, value, len, &seconds);
++	if (status == TELLSTICK_SUCCESS) {
++		*timestamp = seconds;
++	}
++	return status;
++}
++
++/* Local time as text, or an empty string if it cannot be represented */
++static void format_time(char *buf, size_t len, time_t timestamp) {
++	const struct tm *local = localtime(&timestamp);
++	if (local == NULL || strftime(buf, len, "%Y-%m-%d %H:%M:%S", local) == 0) {
++		buf[0] = 0;
++	}
++}
++
+ int list_devices() {
+ 	tdInit();
+ 	int intNum = tdGetNumberOfDevices();
+@@ -167,34 +187,34 @@ int list_devices() {
+ 		time_t timestamp = 0;
+ 
+ 		if (dataTypes & TELLSTICK_TEMPERATURE) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_TEMPERATURE, tempvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_TEMPERATURE, tempvalue, DATA_LENGTH, &timestamp);
+ 			strcat(tempvalue, DEGREE);
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_HUMIDITY) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_HUMIDITY, humidityvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_HUMIDITY, humidityvalue, DATA_LENGTH, &timestamp);
+ 			strcat(humidityvalue, "%");
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_RAINRATE) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_RAINRATE, rainratevalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_RAINRATE, rainratevalue, DATA_LENGTH, &timestamp);
+ 			strcat(rainratevalue, " mm/h, ");
+ 			strcat(rainvalue, rainratevalue);
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_RAINTOTAL) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_RAINTOTAL, raintotvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_RAINTOTAL, raintotvalue, DATA_LENGTH, &timestamp);
+ 			//TODO detta blir väl fel, kan väl hamna i andra ordningar, eller hur?
+ 			strcat(raintotvalue, " mm");
+ 			strcat(rainvalue, raintotvalue);
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDDIRECTION) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDDIRECTION, winddirectionvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDDIRECTION, winddirectionvalue, DATA_LENGTH, &timestamp);
+ 			//TODO or use charToInteger in common?
+ 			std::stringstream inputstream;
+ 			inputstream << winddirectionvalue;
+@@ -251,21 +271,21 @@ int list_devices() {
+ 			}
+ 			strcat(windvalue, directionabbrev.c_str());
+ 			strcat(windvalue, ", ");
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDAVERAGE) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDAVERAGE, windaveragevalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDAVERAGE, windaveragevalue, DATA_LENGTH, &timestamp);
+ 			strcat(windaveragevalue, " m/s (");
+ 			strcat(windvalue, windaveragevalue);
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDGUST) {
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDGUST, windgustvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDGUST, windgustvalue, DATA_LENGTH, &timestamp);
+ 			strcat(windgustvalue, " m/s) ");
+ 			strcat(windvalue, windgustvalue);
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 		}
+ 
+ 		printf("%-20s\t%-20s\t%-5i\t%-5s\t%-8s\t%-20s\t%-20s\t%-20s\n", protocol, model, sensorId, tempvalue, humidityvalue, rainvalue, windvalue, timeBuf);
+@@ -305,43 +325,43 @@ int list_kv_sensors() {
+ 
+ 		if (dataTypes & TELLSTICK_TEMPERATURE) {
+ 			char tempvalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_TEMPERATURE, tempvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_TEMPERATURE, tempvalue, DATA_LENGTH, &timestamp);
+ 			printf("\ttemperature=%s", tempvalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_HUMIDITY) {
+ 			char humidityvalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_HUMIDITY, humidityvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_HUMIDITY, humidityvalue, DATA_LENGTH, &timestamp);
+ 			printf("\thumidity=%s", humidityvalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDDIRECTION) {
+ 			char winddirectionvalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDDIRECTION, winddirectionvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDDIRECTION, winddirectionvalue, DATA_LENGTH, &timestamp);
+ 			printf("\twinddirection=%s", winddirectionvalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDAVERAGE) {
+ 			char windaveragevalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDAVERAGE, windaveragevalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDAVERAGE, windaveragevalue, DATA_LENGTH, &timestamp);
+ 			printf("\twindaverage=%s", windaveragevalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_WINDGUST) {
+ 			char windgustvalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_WINDGUST, windgustvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_WINDGUST, windgustvalue, DATA_LENGTH, &timestamp);
+ 			printf("\twindgust=%s", windgustvalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_RAINRATE) {
+ 			char rainratevalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_RAINRATE, rainratevalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_RAINRATE, rainratevalue, DATA_LENGTH, &timestamp);
+ 			printf("\trainrate=%s", rainratevalue);
+ 		}
+ 
+ 		if (dataTypes & TELLSTICK_RAINTOTAL) {
+ 			char raintotalvalue[DATA_LENGTH];
+-			tdSensorValue(protocol, model, sensorId, TELLSTICK_RAINTOTAL, raintotalvalue, DATA_LENGTH, (int *)&timestamp);
++			get_sensor_value(protocol, model, sensorId, TELLSTICK_RAINTOTAL, raintotalvalue, DATA_LENGTH, &timestamp);
+ 			printf("\traintotal=%s", raintotalvalue);
+ 		}
+ 
+@@ -351,7 +371,7 @@ int list_kv_sensors() {
+ 			 * which may not have real-time clock chips =>
+ 			 * time is useful only as a relative value) */
+ 			char timeBuf[80];
+-			strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", localtime(&timestamp));
++			format_time(timeBuf, sizeof(timeBuf), timestamp);
+ 			printf("\ttime=%s\tage=%d", timeBuf, (int)(now - timestamp));
+ 		}
+ 		printf("\n");
