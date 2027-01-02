@@ -17,7 +17,7 @@ define Package/simple-captive-portal
   CATEGORY:=Network
   TITLE:=Simple captive portal
   PKGARCH:=all
-  DEPENDS:=+uhttpd +uhttpd-mod-lua +luci-lib-ip +firewall4
+  DEPENDS:=+uhttpd +uhttpd-mod-ucode +ucode-mod-rtnl +firewall4
 endef
 
 define Package/simple-captive-portal/install
@@ -31,8 +31,8 @@ define Package/simple-captive-portal/install
 	$(INSTALL_DATA) ./files/etc/simple-captive-portal/index.html $(1)/etc/simple-captive-portal/index.html
 	$(INSTALL_DIR) $(1)/usr/share/simple-captive-portal/
 	$(INSTALL_DATA) ./files/usr/share/simple-captive-portal/capabilities.json $(1)/usr/share/simple-captive-portal/capabilities.json
-	$(INSTALL_DATA) ./files/usr/share/simple-captive-portal/portal.lua $(1)/usr/share/simple-captive-portal/portal.lua
-	$(INSTALL_DATA) ./files/usr/share/simple-captive-portal/redirect.lua $(1)/usr/share/simple-captive-portal/redirect.lua
+	$(INSTALL_DATA) ./files/usr/share/simple-captive-portal/portal.uc $(1)/usr/share/simple-captive-portal/portal.uc
+	$(INSTALL_DATA) ./files/usr/share/simple-captive-portal/redirect.uc $(1)/usr/share/simple-captive-portal/redirect.uc
 endef
 
 define Package/simple-captive-portal/conffiles
