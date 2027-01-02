@@ -17,7 +17,7 @@ define Package/simple-captive-portal
   CATEGORY:=Network
   TITLE:=Simple captive portal
   PKGARCH:=all
-  DEPENDS:=+uhttpd +uhttpd-mod-ucode +ucode-mod-rtnl +firewall4
+  DEPENDS:=+uhttpd +uhttpd-mod-ucode +ucode-mod-rtnl +firewall4 +procd-ujail
 endef
 
 define Package/simple-captive-portal/install
