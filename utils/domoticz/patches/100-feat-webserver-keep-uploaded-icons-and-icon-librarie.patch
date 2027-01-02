@@ -1,0 +1,499 @@
+From d72e9a7b9399914ffd921fce3980e609f92e385f Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Sun, 13 Dec 2026 17:44:15 +0000
+Subject: [PATCH] feat(webserver): keep uploaded icons and icon libraries in
+ the user data folder
+
+The files of a custom icon are written from the database to
+www/images, and an icon library to www/assets. So what the user
+uploads is mixed with what Domoticz ships, it fails where the web
+root is read-only, and it is lost where an upgrade replaces the web
+root (#7240).
+
+Keep them in customimages/ and assets/ below the user data folder.
+The web server looks there first for /images/ and /assets/ and then
+in the web root, so the URLs are as they were.
+
+An installation which has such files in the web root is still served
+them from there. A custom icon is written again only if it is in
+neither place. An icon library in the web root is listed with the
+rest, its .gz is written to the user data folder, and deleting it
+removes it from both.
+
+This needs AddDocumentOverlay() in libwebem, so extern/libwebem has
+to move on to a version which has it.
+
+Upstream-Status: Submitted [https://github.com/domoticz/domoticz/pull/7242]
+---
+ hardware/plugins/Plugins.cpp       | 20 +++---
+ main/SQLHelper.cpp                 | 12 ++--
+ main/WebAssets.h                   | 98 +++++++++++++++++++++++++++---
+ main/WebServer.cpp                 | 20 +++---
+ main/WebServerCmds.cpp             | 34 +++++------
+ notifications/NotificationKodi.cpp | 13 ++--
+ 6 files changed, 144 insertions(+), 53 deletions(-)
+
+--- a/hardware/plugins/Plugins.cpp
++++ b/hardware/plugins/Plugins.cpp
+@@ -18,6 +18,7 @@
+ #include "../../main/Helper.h"
+ #include "../../main/Logger.h"
+ #include "../../main/SQLHelper.h"
++#include "../../main/WebAssets.h"
+ #include "../../main/json_helper.h"
+ #include "../../main/mainworker.h"
+ #include "../../tinyxpath/tinyxml.h"
+@@ -3570,7 +3571,6 @@ namespace Plugins
+ 	std::string CPluginNotifier::GetIconFile(const std::string &ExtraData)
+ 	{
+ 		std::string szImageFile;
+-		std::string szImageFolder = szWWWFolder + "/images/";
+ 
+ 		std::string szStatus = "Off";
+ 		int posStatus = (int)ExtraData.find("|Status=");
+@@ -3587,7 +3587,7 @@ namespace Plugins
+ 		if (posImage >= 0)
+ 		{
+ 			posImage += 7;
+-			szImageFile = szImageFolder + ExtraData.substr(posImage, ExtraData.find('|', posImage) - posImage) + ".png";
++			szImageFile = ImageFile(ExtraData.substr(posImage, ExtraData.find('|', posImage) - posImage) + ".png");
+ 			if (file_exist(szImageFile.c_str()))
+ 			{
+ 				return szImageFile;
+@@ -3603,17 +3603,17 @@ namespace Plugins
+ 			int iCustom = atoi(szCustom.c_str());
+ 			if (iCustom)
+ 			{
+-				szImageFile = szImageFolder + GetCustomIcon(szCustom) + "_" + szStatus + ".png";
++				szImageFile = ImageFile(GetCustomIcon(szCustom) + "_" + szStatus + ".png");
+ 				if (file_exist(szImageFile.c_str()))
+ 				{
+ 					return szImageFile;
+ 				}
+-				szImageFile = szImageFolder + GetCustomIcon(szCustom) + "48_" + szStatus + ".png";
++				szImageFile = ImageFile(GetCustomIcon(szCustom) + "48_" + szStatus + ".png");
+ 				if (file_exist(szImageFile.c_str()))
+ 				{
+ 					return szImageFile;
+ 				}
+-				szImageFile = szImageFolder + GetCustomIcon(szCustom) + ".png";
++				szImageFile = ImageFile(GetCustomIcon(szCustom) + ".png");
+ 				if (file_exist(szImageFile.c_str()))
+ 				{
+ 					return szImageFile;
+@@ -3693,25 +3693,25 @@ namespace Plugins
+ 				default:
+ 					szTypeImage = "logo";
+ 			}
+-			szImageFile = szImageFolder + szTypeImage + "_" + szStatus + ".png";
++			szImageFile = ImageFile(szTypeImage + "_" + szStatus + ".png");
+ 			if (file_exist(szImageFile.c_str()))
+ 			{
+ 				return szImageFile;
+ 			}
+ 
+-			szImageFile = szImageFolder + szTypeImage + ((szStatus == "Off") ? "-off" : "-on") + ".png";
++			szImageFile = ImageFile(szTypeImage + ((szStatus == "Off") ? "-off" : "-on") + ".png");
+ 			if (file_exist(szImageFile.c_str()))
+ 			{
+ 				return szImageFile;
+ 			}
+ 
+-			szImageFile = szImageFolder + szTypeImage + ((szStatus == "Off") ? "off" : "on") + ".png";
++			szImageFile = ImageFile(szTypeImage + ((szStatus == "Off") ? "off" : "on") + ".png");
+ 			if (file_exist(szImageFile.c_str()))
+ 			{
+ 				return szImageFile;
+ 			}
+ 
+-			szImageFile = szImageFolder + szTypeImage + ".png";
++			szImageFile = ImageFile(szTypeImage + ".png");
+ 			if (file_exist(szImageFile.c_str()))
+ 			{
+ 				return szImageFile;
+@@ -3719,7 +3719,7 @@ namespace Plugins
+ 		}
+ 
+ 		// Image of last resort is the logo
+-		szImageFile = szImageFolder + "logo.png";
++		szImageFile = ImageFile("logo.png");
+ 		if (!file_exist(szImageFile.c_str()))
+ 		{
+ 			m_pPlugin->Log(LOG_ERROR, "Logo image file does not exist: %s", szImageFile.c_str());
+--- a/main/SQLHelper.cpp
++++ b/main/SQLHelper.cpp
+@@ -1,5 +1,6 @@
+ #include "stdafx.h"
+ #include "SQLHelper.h"
++#include "WebAssets.h"
+ #include <iostream>	 /* standard I/O functions						 */
+ #include <string>
+ #include <cstdlib>
+@@ -11886,12 +11887,7 @@ uint64_t CSQLHelper::InsertCustomIconFro
+ 							IconName.c_str(), IconDesc.c_str(), RowID);
+ 
+ 						//Delete from disk, so it will be updated when we exit this function
+-						std::string IconFile16 = szWWWFolder + "/images/" + IconBase + ".png";
+-						std::string IconFile48On = szWWWFolder + "/images/" + IconBase + "48_On.png";
+-						std::string IconFile48Off = szWWWFolder + "/images/" + IconBase + "48_Off.png";
+-						std::remove(IconFile16.c_str());
+-						std::remove(IconFile48On.c_str());
+-						std::remove(IconFile48Off.c_str());
++						RemoveCustomImageFiles(IconBase);
+ 					}
+ 
+ 					retidx = RowID;
+@@ -11954,6 +11950,10 @@ uint64_t CSQLHelper::InsertCustomIconFro
+ 							return 0;
+ 						}
+ 						sqlite3_finalize(stmt);
++						// One from before which is still in the web root is not written again from the
++						// database: put this one in front of it
++						if (file_exist((LegacyCustomImageFolder() + "/" + db.second).c_str()))
++							WriteCustomImageFile(db.second, pFBuf, static_cast<size_t>(fsize));
+ 						free(pFBuf);
+ 						iTotalAdded++;
+ 					}
+--- a/main/WebAssets.h
++++ b/main/WebAssets.h
+@@ -20,6 +20,7 @@
+ #include "Logger.h"
+ 
+ extern std::string szWWWFolder;
++extern std::string szUserDataFolder;
+ 
+ static const size_t WEB_ASSET_MAX_SIZE = 8 * 1024 * 1024;
+ 
+@@ -70,11 +71,74 @@ inline bool WebAssetDirExists(const std:
+ 	return true;
+ }
+ 
++// Icon libraries and uploaded icons are the user's own, so they are kept below the user
++// data folder and not among the files which Domoticz ships: the web root may be
++// read-only, or replaced on an upgrade. The web server looks in these folders first for
++// /assets/ and /images/ (see CWebServer::StartServer) and then in the web root, so an
++// installation which already has such files in the web root is still served them.
+ inline std::string WebAssetFolder()
+ {
++	return szUserDataFolder + "assets";
++}
++
++// Where they were kept before. Nothing is written here any more.
++inline std::string LegacyWebAssetFolder()
++{
+ 	return szWWWFolder + "/assets";
+ }
+ 
++// The folder which has szName: the user data one, unless it is only in the web root
++inline std::string WebAssetFolderOf(const std::string& szName)
++{
++	if (!file_exist((WebAssetFolder() + "/" + szName).c_str()) && file_exist((LegacyWebAssetFolder() + "/" + szName).c_str()))
++		return LegacyWebAssetFolder();
++	return WebAssetFolder();
++}
++
++inline std::string CustomImageFolder()
++{
++	return szUserDataFolder + "customimages";
++}
++
++inline std::string LegacyCustomImageFolder()
++{
++	return szWWWFolder + "/images";
++}
++
++// The path of an image by its file name: a custom icon in the user data folder, or else the web root
++inline std::string ImageFile(const std::string& szFileName)
++{
++	const std::string szCustom = CustomImageFolder() + "/" + szFileName;
++	if (file_exist(szCustom.c_str()))
++		return szCustom;
++	return LegacyCustomImageFolder() + "/" + szFileName;
++}
++
++// The three files of a custom icon are written from the database when they are missing
++inline bool CustomImageFileExists(const std::string& szFileName)
++{
++	return file_exist_not_empty((CustomImageFolder() + "/" + szFileName).c_str()) || file_exist_not_empty((LegacyCustomImageFolder() + "/" + szFileName).c_str());
++}
++
++inline void RemoveCustomImageFiles(const std::string& szBase)
++{
++	for (const std::string& szFolder : { CustomImageFolder(), LegacyCustomImageFolder() })
++	{
++		for (const char* szSuffix : { ".png", "48_On.png", "48_Off.png" })
++			std::remove((szFolder + "/" + szBase + szSuffix).c_str());
++	}
++}
++
++inline bool WriteCustomImageFile(const std::string& szFileName, const unsigned char* pData, const size_t iSize)
++{
++	mkdir_deep(CustomImageFolder().c_str(), 0755);
++	std::ofstream file((CustomImageFolder() + "/" + szFileName).c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
++	if (!file.is_open())
++		return false;
++	file.write(reinterpret_cast<const char*>(pData), static_cast<std::streamsize>(iSize));
++	return file.good();
++}
++
+ inline bool EnsureWebAssetFolder()
+ {
+ 	const std::string szFolder = WebAssetFolder();
+@@ -224,6 +288,7 @@ inline void RemoveWebAssetGzip(const std
+ {
+ 	std::error_code ec;
+ 	std::filesystem::remove(WebAssetGzipPath(szName), ec);
++	std::filesystem::remove(LegacyWebAssetFolder() + "/" + szName + ".gz", ec);
+ }
+ 
+ // The web server serves <name>.gz in place of a stylesheet when it exists, and
+@@ -232,8 +297,11 @@ inline void RemoveWebAssetGzip(const std
+ inline bool WebAssetGzipIsCurrent(const std::string& szName)
+ {
+ 	std::error_code ec;
+-	const std::filesystem::path src = WebAssetFolder() + "/" + szName;
+-	const std::filesystem::path gz = WebAssetGzipPath(szName);
++	const std::filesystem::path src = WebAssetFolderOf(szName) + "/" + szName;
++	std::filesystem::path gz = WebAssetGzipPath(szName);
++	// One in the web root has its .gz beside it, when that is where it was written
++	if (!std::filesystem::exists(gz, ec) && (src.parent_path() == std::filesystem::path(LegacyWebAssetFolder())))
++		gz = LegacyWebAssetFolder() + "/" + szName + ".gz";
+ 	if (!std::filesystem::exists(gz, ec))
+ 		return false;
+ 	const auto srcTime = std::filesystem::last_write_time(src, ec);
+@@ -250,7 +318,11 @@ inline bool WriteWebAssetGzip(const std:
+ 	if (!IsWebAssetStylesheet(szName))
+ 		return true;
+ 
+-	const std::string szFile = WebAssetFolder() + "/" + szName;
++	// The .gz of a stylesheet which is still in the web root is written to the user
++	// data folder like any other, and the web server serves it from there.
++	if (!EnsureWebAssetFolder())
++		return false;
++	const std::string szFile = WebAssetFolderOf(szName) + "/" + szName;
+ 	std::ifstream infile(szFile.c_str(), std::ios::in | std::ios::binary);
+ 	if (!infile.is_open())
+ 		return false;
+@@ -287,11 +359,23 @@ inline bool WriteWebAssetGzip(const std:
+ 	return true;
+ }
+ 
++inline bool WebAssetFileExists(const std::string& szName)
++{
++	return file_exist((WebAssetFolder() + "/" + szName).c_str()) || file_exist((LegacyWebAssetFolder() + "/" + szName).c_str());
++}
++
++// From the web root as well, or the one there would be served in its place. That one goes
++// first, with its .gz: when it cannot be removed, the one in the user data folder is kept.
+ inline bool RemoveWebAssetFile(const std::string& szName)
+ {
++	for (const char* szSuffix : { "", ".gz" })
++	{
++		const std::string szLegacy = LegacyWebAssetFolder() + "/" + szName + szSuffix;
++		std::remove(szLegacy.c_str());
++		if (file_exist(szLegacy.c_str()))
++			return false;
++	}
+ 	RemoveWebAssetGzip(szName);
+-	const std::string szFile = WebAssetFolder() + "/" + szName;
+-	if (!file_exist(szFile.c_str()))
+-		return true;
+-	return (std::remove(szFile.c_str()) == 0);
++	std::remove((WebAssetFolder() + "/" + szName).c_str());
++	return !WebAssetFileExists(szName);
+ }
+--- a/main/WebServer.cpp
++++ b/main/WebServer.cpp
+@@ -5,6 +5,7 @@
+ #include <json/json.h>
+ #include <algorithm>
+ #include "WebServer.h"
++#include "WebAssets.h"
+ #include "WebAssetFetch.h"
+ #include "WebServerHelper.h"
+ #include "mainworker.h"
+@@ -286,6 +287,10 @@ namespace http
+ 			m_pWebEm->SetSessionCookieName("DMZSID");
+ 			m_pWebEm->SetSessionStore(this);
+ 
++			// What the user uploaded is in the user data folder, and what is not there is in the web root
++			m_pWebEm->AddDocumentOverlay("/images/", CustomImageFolder());
++			m_pWebEm->AddDocumentOverlay("/assets/", WebAssetFolder());
++
+ 			m_bIgnoreUsernamePassword = bIgnoreUsernamePassword;
+ 			ReloadSecuritySettings();
+ 
+@@ -4827,9 +4832,9 @@ namespace http
+ 					std::string IconFile48Off = cImage.RootFile + "48_Off.png";
+ 
+ 					std::map<std::string, std::string> _dbImageFiles;
+-					_dbImageFiles["IconSmall"] = szWWWFolder + "/images/" + IconFile16;
+-					_dbImageFiles["IconOn"] = szWWWFolder + "/images/" + IconFile48On;
+-					_dbImageFiles["IconOff"] = szWWWFolder + "/images/" + IconFile48Off;
++					_dbImageFiles["IconSmall"] = IconFile16;
++					_dbImageFiles["IconOn"] = IconFile48On;
++					_dbImageFiles["IconOff"] = IconFile48Off;
+ 
+ 					// Check if files are on disk, else add them
+ 
+@@ -4838,11 +4843,12 @@ namespace http
+ 					for (const auto& db : _dbImageFiles)
+ 					{
+ 						std::string TableField = db.first;
+-						std::string IconFile = db.second;
+-
+-						if (!file_exist_not_empty(IconFile.c_str()))
++						if (!CustomImageFileExists(db.second))
+ 						{
+-							// Does not exists, extract it from the database and add it
++							// Does not exist, in the user data folder or from before in the web root:
++							// extract it from the database to the user data folder
++							mkdir_deep(CustomImageFolder().c_str(), 0755);
++							std::string IconFile = CustomImageFolder() + "/" + db.second;
+ 							std::vector<std::vector<std::string>> result2;
+ 							result2 = m_sql.safe_queryBlob("SELECT %s FROM CustomImages WHERE ID=%d", TableField.c_str(), ID);
+ 							if (!result2.empty())
+--- a/main/WebServerCmds.cpp
++++ b/main/WebServerCmds.cpp
+@@ -5661,12 +5661,7 @@ namespace http
+ 			{
+ 				if (icon.idx == idx + 100)
+ 				{
+-					std::string IconFile16 = szWWWFolder + "/images/" + icon.RootFile + ".png";
+-					std::string IconFile48On = szWWWFolder + "/images/" + icon.RootFile + "48_On.png";
+-					std::string IconFile48Off = szWWWFolder + "/images/" + icon.RootFile + "48_Off.png";
+-					std::remove(IconFile16.c_str());
+-					std::remove(IconFile48On.c_str());
+-					std::remove(IconFile48Off.c_str());
++					RemoveCustomImageFiles(icon.RootFile);
+ 					break;
+ 				}
+ 			}
+@@ -5815,9 +5810,19 @@ namespace http
+ 
+ 			root["status"] = "OK";
+ 
+-			DIR* lDir = opendir(WebAssetFolder().c_str());
+-			if (lDir == nullptr)
+-				return; // no assets stored yet — an empty result is not an error
++			// Those in the user data folder, and those still in the web root from before
++			// they were kept there. Neither folder existing is not an error.
++			std::set<std::string> assetFiles;
++			for (const std::string& szFolder : { WebAssetFolder(), LegacyWebAssetFolder() })
++			{
++				DIR* lDir = opendir(szFolder.c_str());
++				if (lDir == nullptr)
++					continue;
++				struct dirent* ent;
++				while ((ent = readdir(lDir)) != nullptr)
++					assetFiles.insert(ent->d_name);
++				closedir(lDir);
++			}
+ 
+ 			struct _tAssetMeta
+ 			{
+@@ -5831,10 +5836,8 @@ namespace http
+ 				metadata[sd[0]] = _tAssetMeta{ sd[1], sd[2], sd[3] };
+ 
+ 			int ii = 0;
+-			struct dirent* ent;
+-			while ((ent = readdir(lDir)) != nullptr)
++			for (const std::string& szFileName : assetFiles)
+ 			{
+-				const std::string szFileName = ent->d_name;
+ 				if ((szFileName == ".") || (szFileName == ".."))
+ 					continue;
+ 				if (!IsAllowedWebAssetType(szFileName))
+@@ -5863,7 +5866,6 @@ namespace http
+ 					root["result"][ii]["SourceURL"] = szSourceURL;
+ 				ii++;
+ 			}
+-			closedir(lDir);
+ 		}
+ 
+ 		void CWebServer::Cmd_DeleteWebAsset(WebEmSession& /*session*/, const request& req, Json::Value& root)
+@@ -5882,18 +5884,16 @@ namespace http
+ 				return;
+ 			}
+ 
+-			const std::string szFile = WebAssetFolder() + "/" + szName;
+-			if (!file_exist(szFile.c_str()))
++			if (!WebAssetFileExists(szName))
+ 			{
+ 				root["error"] = "Asset not found";
+ 				return;
+ 			}
+-			if (std::remove(szFile.c_str()) != 0)
++			if (!RemoveWebAssetFile(szName))
+ 			{
+ 				root["error"] = "Could not remove asset";
+ 				return;
+ 			}
+-			RemoveWebAssetGzip(szName);
+ 			WebAssetFetch::Forget(szName);
+ 			root["status"] = "OK";
+ 		}
+--- a/notifications/NotificationKodi.cpp
++++ b/notifications/NotificationKodi.cpp
+@@ -5,6 +5,7 @@
+ #include "xmbcclient.h"
+ #include "../main/RFXNames.h"
+ #include "../main/SQLHelper.h"
++#include "../main/WebAssets.h"
+ 
+ extern std::string szWWWFolder;
+ 
+@@ -85,7 +86,7 @@ std::string CNotificationKodi::GetIconFi
+ 	{
+ 		//		_log.Log(LOG_NORM, "Image data found in extra data: %s, %d", ExtraData.c_str(), posImage);
+ 		posImage += 7;
+-		szImageFile = szWWWFolder + "/images/" + ExtraData.substr(posImage, ExtraData.find('|', posImage) - posImage) + ".png";
++		szImageFile = ImageFile(ExtraData.substr(posImage, ExtraData.find('|', posImage) - posImage) + ".png");
+ 		if (file_exist(szImageFile.c_str()))
+ 		{
+ 			//			_log.Log(LOG_NORM, "Icon file to be used: %s", szImageFile.c_str());
+@@ -172,7 +173,7 @@ std::string CNotificationKodi::GetIconFi
+ 		default:
+ 			szTypeImage = "logo";
+ 		}
+-		szImageFile = szWWWFolder + "/images/" + szTypeImage + "_" + szStatus + ".png";
++		szImageFile = ImageFile(szTypeImage + "_" + szStatus + ".png");
+ 		if (file_exist(szImageFile.c_str()))
+ 		{
+ 			//			_log.Log(LOG_NORM, "Icon file to be used: %s", szImageFile.c_str());
+@@ -180,7 +181,7 @@ std::string CNotificationKodi::GetIconFi
+ 		}
+ 		//		_log.Log(LOG_NORM, "File does not exist:  %s", szImageFile.c_str());
+ 
+-		szImageFile = szWWWFolder + "/images/" + szTypeImage + ((szStatus == "Off") ? "-off" : "-on") + ".png";
++		szImageFile = ImageFile(szTypeImage + ((szStatus == "Off") ? "-off" : "-on") + ".png");
+ 		if (file_exist(szImageFile.c_str()))
+ 		{
+ 			//			_log.Log(LOG_NORM, "Icon file to be used: %s", szImageFile.c_str());
+@@ -188,7 +189,7 @@ std::string CNotificationKodi::GetIconFi
+ 		}
+ 		//		_log.Log(LOG_NORM, "File does not exist:  %s", szImageFile.c_str());
+ 
+-		szImageFile = szWWWFolder + "/images/" + szTypeImage + ((szStatus == "Off") ? "off" : "on") + ".png";
++		szImageFile = ImageFile(szTypeImage + ((szStatus == "Off") ? "off" : "on") + ".png");
+ 		if (file_exist(szImageFile.c_str()))
+ 		{
+ 			//			_log.Log(LOG_NORM, "Icon file to be used: %s", szImageFile.c_str());
+@@ -196,7 +197,7 @@ std::string CNotificationKodi::GetIconFi
+ 		}
+ 		//		_log.Log(LOG_NORM, "File does not exist:  %s", szImageFile.c_str());
+ 
+-		szImageFile = szWWWFolder + "/images/" + szTypeImage + ".png";
++		szImageFile = ImageFile(szTypeImage + ".png");
+ 		if (file_exist(szImageFile.c_str()))
+ 		{
+ 			//			_log.Log(LOG_NORM, "Icon file to be used: %s", szImageFile.c_str());
+@@ -206,7 +207,7 @@ std::string CNotificationKodi::GetIconFi
+ 	}
+ 
+ 	// Image of last resort is the logo
+-	szImageFile = szWWWFolder + "/images/logo.png";
++	szImageFile = ImageFile("logo.png");
+ 	if (!file_exist(szImageFile.c_str()))
+ 	{
+ 		_log.Log(LOG_ERROR, "Logo image file does not exist: %s", szImageFile.c_str());

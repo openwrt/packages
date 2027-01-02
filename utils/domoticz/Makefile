@@ -5,14 +5,14 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=domoticz
-PKG_VERSION:=2026.4
-PKG_RELEASE:=5
+PKG_VERSION:=2027.1
+PKG_RELEASE:=3
 
 # The codeload tarball lacks the extern/ submodules (libwebem); use the
 # source asset from the release, which bundles them.
-PKG_SOURCE:=domoticz_src_2026.18387.tar.gz
+PKG_SOURCE:=domoticz_src_2027.18892.tar.gz
 PKG_SOURCE_URL:=https://github.com/domoticz/domoticz/releases/download/$(PKG_VERSION)
-PKG_HASH:=88964b791050abf6b6df3ec9e1d262d18e198a6fa108638974eca8600d1a4568
+PKG_HASH:=f5dec79d6adb72208b4b4be721bb6f013b3b10ef0a5e7d24dcba4b40c830e2a7
 
 PKG_MAINTAINER:=David Woodhouse <dwmw2@infradead.org>
 PKG_LICENSE:=GPL-3.0-only

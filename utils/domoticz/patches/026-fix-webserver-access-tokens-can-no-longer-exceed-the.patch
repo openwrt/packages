@@ -1,0 +1,37 @@
+From 0e3db114ea4e77ce5c57dfa3f2ada70b74d646a3 Mon Sep 17 00:00:00 2001
+From: Rob Peters <Info@Domoticz.com>
+Date: Sat, 2 Jan 2027 09:09:50 +0100
+Subject: [PATCH] fix(webserver): access tokens can no longer exceed their
+ rights when setting a setpoint or thermostat state
+
+(cherry picked from commit 0e3db114ea4e77ce5c57dfa3f2ada70b74d646a3, without the change to History.txt)
+---
+ main/WebServerCmds.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+--- a/main/WebServerCmds.cpp
++++ b/main/WebServerCmds.cpp
+@@ -3564,6 +3564,11 @@ namespace http
+ 					urights = static_cast<int>(m_users[iUser].userrights);
+ 					_log.Log(LOG_STATUS, "User: %s initiated a Thermostat State change command", m_users[iUser].Username.c_str());
+ 				}
++				else
++				{
++					// Synthetic users (access tokens "at:<id>") are not in m_users: use the rights of the session, never more
++					urights = (session.rights >= URIGHTS_VIEWER && session.rights <= URIGHTS_ADMIN) ? static_cast<int>(session.rights) : 0;
++				}
+ 			}
+ 			if (urights < 1)
+ 				return;
+@@ -5337,6 +5342,11 @@ namespace http
+ 				{
+ 					urights = static_cast<int>(m_users[iUser].userrights);
+ 				}
++				else
++				{
++					// Synthetic users (access tokens "at:<id>") are not in m_users: use the rights of the session, never more
++					urights = (session.rights >= URIGHTS_VIEWER && session.rights <= URIGHTS_ADMIN) ? static_cast<int>(session.rights) : 0;
++				}
+ 			}
+ 			if (urights < 1)
+ 				return;
