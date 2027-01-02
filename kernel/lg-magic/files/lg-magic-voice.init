@@ -1,0 +1,70 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+# before pipewire (60): module-pipe-tunnel opens the FIFO when it loads
+START=59
+STOP=18
+
+RUNDIR="/run/lgmagic"
+FIFO="$RUNDIR/voice.pcm"
+HID_ID="0005:0000000F:00003412"
+
+EXTRA_COMMANDS="grant"
+EXTRA_HELP="	grant	Hand the remote's hidraw nodes to the lgmagic user"
+
+grant() {
+	local uevent node
+
+	for uevent in /sys/class/hidraw/hidraw*/device/uevent; do
+		grep -qs "^HID_ID=$HID_ID\$" "$uevent" || continue
+
+		node="${uevent%/device/uevent}"
+		node="/dev/${node##*/}"
+		[ -c "$node" ] || continue
+
+		chown lgmagic "$node"
+		chmod 0600 "$node"
+	done
+}
+
+start_service() {
+	local enabled device silence max vad verbose
+
+	config_load lg-magic
+	config_get_bool enabled voice enabled 1
+	config_get device voice device
+	config_get silence voice silence
+	config_get max voice max
+	config_get vad voice vad
+	config_get_bool verbose voice verbose 0
+
+	[ "$enabled" = 1 ] || return 0
+
+	# group audio-capture: PipeWire opens the FIFO as the pipewire user
+	mkdir -p "$RUNDIR"
+	chown lgmagic:audio-capture "$RUNDIR"
+	chmod 0750 "$RUNDIR"
+	[ -p "$FIFO" ] || mkfifo "$FIFO"
+	chown lgmagic:audio-capture "$FIFO"
+	chmod 0660 "$FIFO"
+
+	grant
+
+	procd_open_instance
+	procd_set_param command /usr/bin/lgmagicd -p "$FIFO"
+	[ -n "$device" ] && procd_append_param command -d "$device"
+	[ -n "$silence" ] && procd_append_param command -s "$silence"
+	[ -n "$max" ] && procd_append_param command -M "$max"
+	[ -n "$vad" ] && procd_append_param command -V "$vad"
+	[ "$verbose" = 1 ] && procd_append_param command -v
+	procd_set_param user lgmagic
+	procd_set_param group audio-capture
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger lg-magic
+}
