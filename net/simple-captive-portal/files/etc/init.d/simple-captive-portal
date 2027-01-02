@@ -53,7 +53,7 @@ start_service() {
     local INTF PORT_REDIRECT PORT_PORTAL
     config_load "simple-captive-portal"
     config_get INTF main interface
-    [ -z "${INTF}" ] && exit 0
+    [ -z "${INTF}" ] && return 0
     config_get PORT_REDIRECT main port_redirect 8888
     config_get PORT_PORTAL main port_portal 8889
 
