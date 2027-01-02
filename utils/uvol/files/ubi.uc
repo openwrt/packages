@@ -143,13 +143,16 @@ function ubi_device(vol_name) {
 	return null;
 }
 
-function ubi_create(vol_name, vol_size, vol_mode) {
+function ubi_create(vol_name, vol_size, vol_mode, vol_fstype) {
 	let mode;
 	if (vol_mode == "ro" || vol_mode == "wo")
 		mode = "wo";
 	else if (vol_mode == "rw")
 		mode = "wp";
 	else
+		return 22;
+
+	if (vol_fstype != null && (mode != "wp" || vol_fstype != "ubifs"))
 		return 22;
 
 	let vol_size = +vol_size;

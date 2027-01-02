@@ -15,9 +15,11 @@ commands:
   total				show total number of bytes
   align				show sector size in bytes
   list [volname]		list volumes
-  create volname size type	create new volume
+  create volname size type [fstype]	create new volume
     size: in bytes
     type: 'ro' or 'rw'
+    fstype: filesystem of a 'rw' volume, 'ext4' or 'f2fs' on block
+            storage, 'ubifs' on UBI (default: chosen by the backend)
   remove volname		delete volume
   device volname		show block device for mounting
   size volname			show size of volume

@@ -323,7 +323,7 @@ function lvm_down(vol_name) {
 	return lvm_updown(vol_name, false);
 }
 
-function lvm_create(vol_name, vol_size, vol_mode) {
+function lvm_create(vol_name, vol_size, vol_mode, vol_fstype) {
 	if (!vol_name || !vg_name)
 		return 22;
 
@@ -353,6 +353,9 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 		return 22;
 	}
 
+	if (vol_fstype != null && (lvmode != "rw" || index([ "ext4", "f2fs" ], vol_fstype) < 0))
+		return 22;
+
 	let ret = lvm("lvcreate", "-p", lvmode, "-a", "n", "-y", "-W", "n", "-Z", "n", "-n", sprintf("%s_%s", mode, vol_name), "-l", size_ext, vg_name);
 	if (ret.retval != 0 || lvmode == "r")
 		return ret.retval;
@@ -366,7 +369,7 @@ function lvm_create(vol_name, vol_size, vol_mode) {
 	if (ret.retval != 0)
 		return ret.retval;
 
-	let use_f2fs = (lv.lv_size > (100 * 1024 * 1024));
+	let use_f2fs = vol_fstype ? (vol_fstype == "f2fs") : (lv.lv_size > (100 * 1024 * 1024));
 	if (use_f2fs) {
 		let mkfs_ret = system([ "/usr/sbin/mkfs.f2fs", "-f", "-l", vol_name, lv.lv_path ]);
 		if (mkfs_ret != 0 && mkfs_ret != 134) {
@@ -426,7 +429,7 @@ function tool_path(name) {
 	return null;
 }
 
-// Grow a rw volume in place; the fs (ext4 or f2fs, chosen at create by size) is
+// Grow a rw volume in place; the fs (ext4 or f2fs, chosen at create) is
 // grown with its own tool. Shrink is refused. The fs-grow tool is an optional
 // dependency: if absent, report and refuse rather than grow the LV past the fs.
 function lvm_resize(vol_name, vol_size) {
