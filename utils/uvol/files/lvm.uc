@@ -469,7 +469,7 @@ function lvm_resize(vol_name, vol_size) {
 	let tool_exec = tool_path(tool);
 	if (!tool_exec) {
 		warn(sprintf("uvol: %s not found; install %s to grow this %s volume\n",
-			     tool, (fstype == "f2fs") ? "f2fs-tools" : "e2fsprogs", fstype));
+			     tool, (fstype == "f2fs") ? "f2fsck" : "resize2fs", fstype));
 		return 95;
 	}
 
