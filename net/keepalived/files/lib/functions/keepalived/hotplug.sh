@@ -23,8 +23,51 @@ get_var_flag() {
 	return 0
 }
 
+_sync_group_members() {
+	local name
+
+	config_get name "$1" name
+	[ "$name" = "$NAME" ] && config_get instances "$1" group
+}
+
+_sync_peer() {
+	local name sync
+
+	config_get name "$1" name
+	[ -n "$name" ] && list_contains peers "$name" || return 0
+	config_get_bool sync "$1" sync 0
+	[ "$sync" = 1 ] && sync_enabled=1
+}
+
+_sync_instance() {
+	local name peers
+
+	config_get name "$1" name
+	[ -n "$name" ] && list_contains instances "$name" || return 0
+	config_get peers "$1" unicast_peer
+	[ -n "$peers" ] && config_foreach _sync_peer peer
+}
+
+_has_sync_peer() {
+	local instances sync_enabled=0
+
+	config_load keepalived || return 1
+	case "$TYPE" in
+		INSTANCE) instances="$NAME" ;;
+		GROUP) config_foreach _sync_group_members vrrp_sync_group ;;
+		*) return 1 ;;
+	esac
+	[ -n "$instances" ] || return 1
+	config_foreach _sync_instance vrrp_instance
+	[ "$sync_enabled" = 1 ]
+}
+
 _service() {
 	[ -z "$SERVICE_NAME" ] && return
+
+	case "$ACTION" in
+		NOTIFY_MASTER|NOTIFY_BACKUP) _has_sync_peer || return 0 ;;
+	esac
 
 	local rc="/etc/init.d/$SERVICE_NAME"
 
