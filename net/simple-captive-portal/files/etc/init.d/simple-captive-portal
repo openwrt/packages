@@ -114,3 +114,7 @@ start_service() {
     procd_close_data
     procd_close_instance
 }
+
+service_triggers() {
+    procd_add_reload_trigger "simple-captive-portal"
+}
