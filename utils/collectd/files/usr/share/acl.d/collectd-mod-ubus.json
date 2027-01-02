@@ -1,0 +1,55 @@
+{
+	"user": "collectd",
+	"access": {
+		"system": {
+			"methods": [
+				"info"
+			]
+		},
+		"network.device": {
+			"methods": [
+				"status"
+			]
+		},
+		"network.interface.*": {
+			"methods": [
+				"status"
+			]
+		},
+		"odhcp6c.*": {
+			"methods": [
+				"get_statistics"
+			]
+		},
+		"dnsmasq": {
+			"methods": [
+				"metrics"
+			]
+		},
+		"dnsmasq.*": {
+			"methods": [
+				"metrics"
+			]
+		},
+		"hostapd.*": {
+			"methods": [
+				"get_clients",
+				"get_status"
+			]
+		},
+		"iwinfo": {
+			"methods": [
+				"assoclist",
+				"info"
+			]
+		},
+		"usteer": {
+			"methods": [
+				"connected_clients",
+				"get_clients",
+				"local_info",
+				"remote_info"
+			]
+		}
+	}
+}
