@@ -95,6 +95,7 @@ start_service() {
     procd_add_jail simple-captive-portal-redirect log ronly
     procd_add_jail_mount /usr/share/simple-captive-portal/redirect.uc
     procd_add_jail_mount /usr/lib/uhttpd_ucode.so
+    procd_set_param file /usr/share/simple-captive-portal/redirect.uc
     procd_set_param user nobody
     procd_set_param no_new_privs 1
     procd_set_param respawn
@@ -118,6 +119,7 @@ start_service() {
     procd_add_jail_mount /usr/lib/uhttpd_ucode.so
     procd_add_jail_mount /usr/sbin/nft
     procd_set_param capabilities /usr/share/simple-captive-portal/capabilities.json
+    procd_set_param file /usr/share/simple-captive-portal/portal.uc /usr/share/simple-captive-portal/capabilities.json
     procd_set_param user nobody
     procd_set_param no_new_privs 1
     procd_set_param respawn
