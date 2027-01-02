@@ -32,13 +32,16 @@ append_env_bool() {
 }
 
 start_service() {
+	local assetsdir
+
 	config_load "$CONF"
 
 	is_enabled "config" "enabled" || return 1
 
 	procd_open_instance "$CONF"
 	procd_set_param command "$PROG"
-	procd_set_param env XDG_DATA_HOME="/usr/share"
+	config_get assetsdir "config" "v2ray_assetsdir" "/usr/share/v2ray"
+	procd_set_param env XRAY_LOCATION_ASSET="$assetsdir"
 
 	append_env "config" "/etc/v2raya"
 	append_env "log_file" "/var/log/v2raya/v2raya.log"
@@ -49,6 +52,7 @@ start_service() {
 	append_env_arg "config" "log_level" "info"
 	append_env_arg "config" "log_max_days" "3"
 	append_env_arg "config" "v2ray_bin"
+	append_env "v2ray_assetsdir" "$assetsdir"
 	append_env_arg "config" "v2ray_confdir"
 	append_env_arg "config" "transparent_hook"
 	append_env_arg "config" "core_hook"
