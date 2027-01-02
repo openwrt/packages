@@ -1,0 +1,65 @@
+From 4f1628a38ce0be3ea7d6ffaa47f0a6759892dff1 Mon Sep 17 00:00:00 2001
+From: Peter Meiser <peter.meiser@gmx.com>
+Date: Sat, 19 Dec 2026 08:06:27 +0100
+Subject: [PATCH] Set a SONAME and version the shared library
+
+The shared library was linked without a SONAME, so applications record
+the unversioned libproxyprotocol.so as a dependency. When a later
+release changes the ABI, the new library silently replaces the old one
+and applications built against it may misbehave at runtime, and package
+managers cannot tell that they have to be rebuilt.
+
+Build libproxyprotocol.so.$(VERSION) with the SONAME
+libproxyprotocol.so.$(SOVERSION) and create the libproxyprotocol.so.1
+and libproxyprotocol.so symlinks to it, as is common on Unix systems.
+SOVERSION has to be increased whenever the ABI changes in an
+incompatible way.
+
+Submitted upstream: https://github.com/kosmas-valianos/libproxyprotocol/pull/39
+---
+ Makefile | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -20,6 +20,13 @@
+ # honoured, the flags the library needs are always added
+ CFLAGS ?= -O2
+ ALL_CFLAGS = -Wall -Wextra -Wshadow -fshort-enums -fpic $(CPPFLAGS) $(CFLAGS)
++
++# Increase SOVERSION whenever the ABI changes in an incompatible way
++VERSION = 1.3.4
++SOVERSION = 1
++LIB = libproxyprotocol.so
++SONAME = $(LIB).$(SOVERSION)
++REALNAME = $(LIB).$(VERSION)
+ # BSD make does not predefine RM
+ RM = rm -f
+ 
+@@ -28,11 +35,15 @@ RM = rm -f
+ 
+ all: build tests example
+ 
+-build: libs/libproxyprotocol.so
++build: libs/$(LIB)
+ 
+-libs/libproxyprotocol.so: src/proxy_protocol.o
++libs/$(REALNAME): src/proxy_protocol.o
+ 	mkdir -p libs
+-	$(CC) $(LDFLAGS) -shared -o $@ src/proxy_protocol.o
++	$(CC) $(LDFLAGS) -shared -Wl,-soname,$(SONAME) -o $@ src/proxy_protocol.o
++
++libs/$(LIB): libs/$(REALNAME)
++	ln -sf $(REALNAME) libs/$(SONAME)
++	ln -sf $(REALNAME) libs/$(LIB)
+ 
+ src/proxy_protocol.o: src/proxy_protocol.c src/proxy_protocol.h
+ 	$(CC) $(ALL_CFLAGS) -c -o $@ src/proxy_protocol.c
+@@ -56,6 +67,6 @@ examples/client_server.o: examples/clien
+ 	$(CC) $(ALL_CFLAGS) -c -o $@ examples/client_server.c
+ 
+ clean:
+-	$(RM) src/*.o libs/libproxyprotocol.so
++	$(RM) src/*.o libs/$(LIB) libs/$(SONAME) libs/$(REALNAME)
+ 	$(RM) tests/*.o tests/test_libproxyprotocol
+ 	$(RM) examples/*.o examples/client_server
