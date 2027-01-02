@@ -6,9 +6,6 @@ stored in '/etc/simple-captive-portal/'.
 After clicking on 'connect' the MAC of the client is allowed,
 for 'timeout' seconds (24h), allowing both IPv4 and IPv6.
 
-If your guest interface defaults to input drop or reject (recommended),
-make sure to allow tcp 8888-8889 on input (and also dns and dhcp).
-
 Here an example (ipv4) firewall configuration.
 
 ```
@@ -38,14 +35,6 @@ config rule
 	list proto 'tcp'
 	list proto 'udp'
 	option dest_port '53'
-	option target 'ACCEPT'
-
-config rule
-	option name 'guest-portal'
-	option src 'guest'
-	option family 'ipv4'
-	list proto 'tcp'
-	option dest_port '8888-8889'
 	option target 'ACCEPT'
 ```
 

@@ -17,7 +17,7 @@ define Package/simple-captive-portal
   CATEGORY:=Network
   TITLE:=Simple captive portal
   PKGARCH:=all
-  DEPENDS:=+uhttpd +uhttpd-mod-lua +luci-lib-ip
+  DEPENDS:=+uhttpd +uhttpd-mod-lua +luci-lib-ip +firewall4
 endef
 
 define Package/simple-captive-portal/install
