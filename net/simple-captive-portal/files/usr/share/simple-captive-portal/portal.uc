@@ -1,9 +1,9 @@
 {%
 import * as rtnl from 'rtnl';
 
-function send_response(status, body) {
+function send_error(body) {
 	uhttpd.send(
-		`Status: ${status}\r\n`,
+		'Status: 500 Internal Server Error\r\n',
 		'Server: simple-captive-portal\r\n',
 		'Content-Type: text/plain\r\n\r\n',
 		body
@@ -26,7 +26,7 @@ global.handle_request = function(env) {
 	}
 
 	if (!mac) {
-		send_response('500 Internal Server Error', `ERROR: MAC not found for IP ${ip}\n`);
+		send_error(`ERROR: MAC not found for IP ${ip}\n`);
 		return;
 	}
 
@@ -35,9 +35,17 @@ global.handle_request = function(env) {
 		'guest_macs', '{', mac, '}'
 	]);
 	if (ret != 0) {
-		send_response('500 Internal Server Error', 'ERROR: failed to add mac to set\n');
+		send_error('ERROR: failed to add mac to set\n');
 		return;
 	}
 
-	send_response('200 OK', 'You now have internet access\n');
+	let addr = env.SERVER_ADDR;
+	let location = index(addr, ':') == -1 ? `http://${addr}/connected.html` : `http://[${addr}]/connected.html`;
+	uhttpd.send(
+		'Status: 302 Found\r\n',
+		'Server: simple-captive-portal\r\n',
+		`Location: ${location}\r\n`,
+		'Cache-Control: no-cache\r\n',
+		'Content-Length: 0\r\n\r\n'
+	);
 };

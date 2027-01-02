@@ -27,8 +27,8 @@ table inet simple-captive-portal {
     chain prerouting {
         type nat hook prerouting priority mangle - 5; policy drop;
         iif != ${INTF} accept
-        ether saddr @guest_macs accept
         tcp dport 80 fib daddr . iif type local redirect to ${PORT_PORTAL}
+        ether saddr @guest_macs accept
         tcp dport 80 redirect to ${PORT_REDIRECT}
         fib daddr . iif type { local, broadcast, multicast } accept
         reject
