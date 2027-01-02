@@ -22,7 +22,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
 
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -238,7 +238,7 @@ set(BEEROCKS_LOG_FILES_AUTO_ROLL "true"
+@@ -248,7 +248,7 @@ set(BEEROCKS_LOG_FILES_AUTO_ROLL "true"
  set(BEEROCKS_LOG_STDOUT_ENABLED  "false" CACHE STRING "Print logs to stdout")
  set(BEEROCKS_LOG_SYSLOG_ENABLED  "true" CACHE STRING "Send logs to syslog")
  #full ascending list: trace, debug, info, warning, error, fatal

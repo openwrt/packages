@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrei Ovcharenko <a@krot.name>
+Date: Thu, 31 Dec 2026 12:00:00 +0300
+Subject: [PATCH] controller: ignore empty client association reports
+
+Some agents report SUCCESS with a zero-length association frame. Check
+the length before indexing the TLVF list so existing station capabilities
+are preserved and one warning is emitted. Also guard management-model
+association writes with ENABLE_NBAPI while still querying nonempty client
+reports on builds without the data model.
+
+Upstream-Status: Pending
+
+Signed-off-by: Andrei Ovcharenko <a@krot.name>
+---
+
+--- a/controller/src/beerocks/master/tasks/client_association_task.cpp
++++ b/controller/src/beerocks/master/tasks/client_association_task.cpp
+@@ -72,7 +72,9 @@
+     if (sta_assoc_tlv->association_event() ==
+         wfa_map::tlvClientAssociationEvent::eAssociationEvent::CLIENT_HAS_JOINED_THE_BSS) {
+         station->assoc_timestamp = ambiorix_dm->get_datamodel_time_format();
++#ifdef ENABLE_NBAPI
+         dm_add_sta_association_event(sta_assoc_tlv->client_mac(), sta_assoc_tlv->bssid());
++#endif
+ 
+         /*
+          * Even though client capabilities exist in a legacy vendor
+@@ -151,6 +153,13 @@
+         return true;
+     }
+ 
++    // Some agents return SUCCESS with no association frame. Do not index
++    // an empty TLVF list or replace previously learned station data.
++    if (client_capability_report_tlv->association_frame_length() == 0) {
++        LOG(WARNING) << "Client capability report contains no association frame";
++        return true;
++    }
++
+     std::string re_assoc_frame =
+         beerocks::utils::dump_buffer(client_capability_report_tlv->association_frame(),
+                                      client_capability_report_tlv->association_frame_length());
+@@ -195,8 +204,10 @@
+         return false;
+     }
+ 
++#ifdef ENABLE_NBAPI
+     // Save station capabilities into DM AssocEvent object
+     dm_add_sta_association_event_caps(client_info_tlv->client_mac(), client_info_tlv->bssid());
++#endif
+ 
+     // Save ClientCapabilities to Station and AssocEvent object
+     result = m_database.set_client_capabilities(sta_mac, re_assoc_frame, m_database);

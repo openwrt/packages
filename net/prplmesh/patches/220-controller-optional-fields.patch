@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrei Ovcharenko <a@krot.name>
+Date: Thu, 31 Dec 2026 12:00:00 +0300
+Subject: [PATCH] controller: skip unavailable optional fields without NBAPI
+
+Skip the optional BSS advanced configuration TLV when every SSID policy
+is unspecified and do not allocate a BSS TLV entry only to discard it.
+Without a management data model, avoid creating a dummy Device, skip
+unneeded object lookups, and keep routine station visits at debug level.
+
+Upstream-Status: Pending
+
+Signed-off-by: Andrei Ovcharenko <a@krot.name>
+---
+
+--- a/controller/src/beerocks/master/controller.cpp
++++ b/controller/src/beerocks/master/controller.cpp
+@@ -1433,7 +1433,23 @@
+     db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agt_mac, const sMacAddr ruid,
+     const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs, beerocks::eFreqType band)
+ {
++    // Optional TLV. Do not reserve an empty radio or leave an unfinished
++    // child in the TLVF builder when the SSID policy is unspecified.
++    bool configured = false;
++    for (const auto &conf : bss_info_confs) {
++        if (conf.hidden_ssid != WSC::eWscVendorExtHiddenSsid::UNSET) {
++            configured = true;
++            break;
++        }
++    }
++    if (!configured) {
++        return true;
++    }
+     auto bss_advanced_configuration = cmdu_tx.addClass<wfa_map::tlvBssAdvancedConfiguration>();
++    if (!bss_advanced_configuration) {
++        LOG(ERROR) << "Failed creating BSS advanced configuration TLV";
++        return false;
++    }
+     auto bss_advanced_configuration_radio = bss_advanced_configuration->create_radios();
+     if (!bss_advanced_configuration_radio) {
+         LOG(ERROR) << "Failed creating bss_advanced_configuration_radio";
+@@ -1442,16 +1458,16 @@
+     LOG(DEBUG) << "Adding BSS Advanced configuration tlv for radio " << ruid;
+     bss_advanced_configuration_radio->ruid() = ruid;
+     for (auto &bss_info_conf : bss_info_confs) {
+-        auto bss_advanced_configuration_bss = bss_advanced_configuration_radio->create_bsss();
+-        if (!bss_advanced_configuration_bss) {
+-            LOG(ERROR) << "Failed creating bss_advanced_configuration_bss";
+-            return false;
+-        }
+         if (bss_info_conf.hidden_ssid == WSC::eWscVendorExtHiddenSsid::UNSET) {
+             LOG(DEBUG) << "hidden_ssid is set to UNSET, skipping BSS, BSSID="
+                        << bss_info_conf.bssid;
+             continue;
+         }
++        auto bss_advanced_configuration_bss = bss_advanced_configuration_radio->create_bsss();
++        if (!bss_advanced_configuration_bss) {
++            LOG(ERROR) << "Failed creating bss_advanced_configuration_bss";
++            return false;
++        }
+ 
+         bss_advanced_configuration_bss->bssid()     = beerocks::net::network_utils::ZERO_MAC;
+         bss_advanced_configuration_bss->bss_index() = bss_info_conf.bss_index;
+--- a/controller/src/beerocks/master/db/db.cpp
++++ b/controller/src/beerocks/master/db/db.cpp
+@@ -544,6 +544,10 @@
+ 
+     agent->parent_mac = parent_mac;
+ 
++#ifndef ENABLE_NBAPI
++    // The dummy backend cannot create Device instances.
++    return agent;
++#endif
+     auto data_model_path = dm_add_device_element(mac);
+     if (data_model_path.empty()) {
+         LOG(ERROR) << "Failed to add device element for the ire, mac: " << mac;
+--- a/controller/src/beerocks/master/db/network_map.cpp
++++ b/controller/src/beerocks/master/db/network_map.cpp
+@@ -114,9 +114,9 @@
+             for (const auto &bss : radio.second->bsses) {
+                 for (const auto &station_pair : bss.second->connected_stations) {
+                     const auto &station = station_pair.second;
+-                    LOG(ERROR) << "Handling station " << station->mac;
++                    LOG(DEBUG) << "Handling station " << station->mac;
+                     if (station->state != beerocks::STATE_CONNECTED) {
+-                        LOG(ERROR) << "STA: " << station->mac << " not connected!";
++                        LOG(DEBUG) << "STA: " << station->mac << " not connected!";
+                         continue;
+                     }
+                     node_len  = sizeof(BML_NODE) - sizeof(BML_NODE::N_DATA::N_GW_IRE);

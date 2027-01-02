@@ -48,7 +48,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
  
 --- a/agent/src/beerocks/slave/beerocks_agent_main.cpp
 +++ b/agent/src/beerocks/slave/beerocks_agent_main.cpp
-@@ -729,6 +729,20 @@ int main(int argc, char *argv[])
+@@ -755,6 +755,20 @@ int main(int argc, char *argv[])
              return 1;
          }
      }
@@ -69,16 +69,6 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
      // beerocks system hang tester
      if (beerocks_slave_conf.enable_system_hang_test == "1") {
  
---- a/common/beerocks/bcl/include/bcl/beerocks_ucc_server_factory.h
-+++ b/common/beerocks/bcl/include/bcl/beerocks_ucc_server_factory.h
-@@ -12,6 +12,7 @@
- #include <bcl/beerocks_event_loop.h>
- #include <bcl/beerocks_ucc_server.h>
- 
-+#include <cstdint>
- #include <memory>
- 
- namespace beerocks {
 --- a/common/beerocks/bwl/shared/nl80211_socket.h
 +++ b/common/beerocks/bwl/shared/nl80211_socket.h
 @@ -21,6 +21,8 @@ namespace bwl {
@@ -101,7 +91,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
  
 --- a/controller/src/beerocks/master/beerocks_master_main.cpp
 +++ b/controller/src/beerocks/master/beerocks_master_main.cpp
-@@ -675,6 +675,18 @@ int main(int argc, char *argv[])
+@@ -681,6 +681,18 @@ int main(int argc, char *argv[])
          }
      }
  
@@ -120,7 +110,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
      std::string base_master_name = std::string(BEEROCKS_CONTROLLER);
  
      //kill running master
-@@ -853,6 +865,25 @@ int main(int argc, char *argv[])
+@@ -880,6 +892,25 @@ int main(int argc, char *argv[])
          beerocks::btl::create_broker_client_factory(broker_uds_path, event_loop);
      LOG_IF(!broker_client_factory, FATAL) << "Unable to create broker client factory!";
  
@@ -220,16 +210,6 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
      file(GLOB_RECURSE bpl_platform_sources
          ${MODULE_PATH}/*/linux/*.c*
  	    ${MODULE_PATH}/service_prioritization/dummy/service_prio_utils_dummy.c*
---- a/framework/platform/bpl/cfg/linux/bpl_cfg_ifaces.cpp.in
-+++ b/framework/platform/bpl/cfg/linux/bpl_cfg_ifaces.cpp.in
-@@ -6,6 +6,7 @@
-  * See LICENSE file for more details.
-  */
- 
-+ #include <cstdint>
-  #include <string>
- 
- namespace beerocks {
 --- a/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
 +++ b/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
 @@ -16,14 +16,41 @@
@@ -285,7 +265,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
          return RETURN_ERR;
      }
  
-@@ -1108,8 +1135,12 @@ bool get_controller_heartbeat_state_time
+@@ -1145,8 +1172,12 @@ bool get_controller_heartbeat_state_time
  
  bool cfg_get_private_bridge_iface(std::string &bridge_iface)
  {
@@ -299,7 +279,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
  }
  
  bool cfg_get_guest_bridge_iface(std::string &bridge_iface)
-@@ -1138,5 +1169,72 @@ bool cfg_get_traffic_separation_guest_vi
+@@ -1175,5 +1206,72 @@ bool cfg_get_traffic_separation_guest_vi
  
  bool cfg_commit_changes() { return uci_commit_changes("prplmesh"); }
  

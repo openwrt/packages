@@ -46,7 +46,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
 
 --- a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp
 +++ b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp
-@@ -733,6 +733,20 @@ bool ApManager::ap_manager_fsm(bool &con
+@@ -766,6 +766,20 @@ bool ApManager::ap_manager_fsm(bool &con
              m_generate_connected_clients_events = !is_finished_all_clients;
          }
  
@@ -69,7 +69,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
          break;
 --- a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h
 +++ b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h
-@@ -322,6 +322,8 @@ private:
+@@ -331,6 +331,8 @@ private:
      bool m_generate_connected_clients_events                     = false;
      std::chrono::steady_clock::time_point m_next_generate_connected_events_time =
          std::chrono::steady_clock::time_point::min();
@@ -80,7 +80,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
      void start_csa_notification_timer(
 --- a/common/beerocks/bwl/include/bwl/ap_wlan_hal.h
 +++ b/common/beerocks/bwl/include/bwl/ap_wlan_hal.h
-@@ -470,6 +470,14 @@ public:
+@@ -484,6 +484,14 @@ public:
      virtual bool pre_generate_connected_clients_events() = 0;
  
      /**
@@ -492,7 +492,7 @@ Signed-off-by: Andrei Ovcharenko <a@krot.name>
  
      virtual bool start_wps_pbc() override;
      virtual bool set_mbo_assoc_disallow(const std::string &bssid, bool enable) override;
-@@ -140,6 +145,18 @@ protected:
+@@ -147,6 +152,18 @@ protected:
      }
  
  private:

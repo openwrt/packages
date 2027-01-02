@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrei Ovcharenko <a@krot.name>
+Date: Thu, 31 Dec 2026 12:00:00 +0300
+Subject: [PATCH] transport: recover from deleted or retired bridge ports
+
+A missing link-up notification can leave the transport bound to an
+obsolete or deleted interface forever. Read the bridge and port names from
+the same netlink message before resolving live indices, propagate real
+interface deletion, and validate the live bridge when activating its
+socket. Retry the bridge socket only when traffic needs it, with a capped
+backoff, rather than probing retired members or hijacking index zero.
+
+Upstream-Status: Pending
+
+Signed-off-by: Andrei Ovcharenko <a@krot.name>
+---
+
+--- a/common/beerocks/bcl/source/network/bridge_state_monitor_impl.cpp
++++ b/common/beerocks/bcl/source/network/bridge_state_monitor_impl.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <bcl/network/bridge_state_monitor_impl.h>
+ 
++#include <cstring>
+ #include <linux/rtnetlink.h>
+ #include <net/if.h>
+ 
+@@ -52,28 +53,30 @@
+             break;
+         }
+ 
+-        const rtattr *attribute = IFLA_RTA(ifi);
+-        while (RTA_OK(attribute, length)) {
+-
+-            if (attribute->rta_type == IFLA_MASTER) {
+-                uint32_t bridge_index = *reinterpret_cast<uint32_t *>(RTA_DATA(attribute));
+-                char bridge_name[IFNAMSIZ]{};
+-
+-                uint32_t iface_index = ifi->ifi_index;
+-                char iface_name[IFNAMSIZ]{};
+-
+-                if ((0 != if_indextoname(bridge_index, bridge_name)) &&
+-                    (0 != if_indextoname(iface_index, iface_name))) {
+-                    notify_state_changed(bridge_name, iface_name,
+-                                         (msg_hdr->nlmsg_type == RTM_NEWLINK));
++        // By the time RTM_DELLINK is processed the port may no longer exist.
++        // Read both attributes in any order, before resolving live indices.
++        uint32_t bridge_index = 0;
++        char deleted_name[IFNAMSIZ]{};
++        for (auto attr = IFLA_RTA(ifi); RTA_OK(attr, length); attr = RTA_NEXT(attr, length)) {
++            if (attr->rta_type == IFLA_MASTER && RTA_PAYLOAD(attr) == sizeof(bridge_index)) {
++                std::memcpy(&bridge_index, RTA_DATA(attr), sizeof(bridge_index));
++            } else if (attr->rta_type == IFLA_IFNAME && msg_hdr->nlmsg_type == RTM_DELLINK) {
++                const auto size = RTA_PAYLOAD(attr);
++                const auto name = static_cast<const char *>(RTA_DATA(attr));
++                if (size > 1 && size <= sizeof(deleted_name) &&
++                    std::memchr(name, 0, size) == name + size - 1) {
++                    std::memcpy(deleted_name, name, size);
+                 }
+-
+-                break;
+             }
+-
+-            attribute = RTA_NEXT(attribute, length);
+         }
+ 
++        char bridge_name[IFNAMSIZ]{};
++        char iface_name[IFNAMSIZ]{};
++        if (bridge_index && if_indextoname(bridge_index, bridge_name) &&
++            (deleted_name[0] || if_indextoname(ifi->ifi_index, iface_name))) {
++            notify_state_changed(bridge_name, deleted_name[0] ? deleted_name : iface_name,
++                                 msg_hdr->nlmsg_type == RTM_NEWLINK);
++        }
+         break;
+     }
+ }
+--- a/framework/transport/ieee1905_transport/ieee1905_transport_packet_processing.cpp
++++ b/framework/transport/ieee1905_transport/ieee1905_transport_packet_processing.cpp
+@@ -475,18 +475,41 @@
+         if (forward_to_network_interfaces || forward_to_bridge) {
+             for (auto it = network_interfaces_.begin(); it != network_interfaces_.end(); ++it) {
+                 auto &network_interface = it->second;
+-                auto &ifname            = it->second.ifname;
+-                unsigned int if_index   = if_nametoindex(ifname.c_str());
+-                LOG(DEBUG) << "Candidate if=" << ifname
+-                           << ", is_bridge=" << network_interface.is_bridge
+-                           << ", fd_null=" << !network_interface.fd << ", if_index=" << if_index
+-                           << ", packet.src_if_type=" << int(packet.src_if_type)
+-                           << ", packet.src_if_index=" << int(packet.src_if_index);
++                if (!(network_interface.is_bridge ? forward_to_bridge : forward_to_network_interfaces)) {
++                    continue;
++                }
++                // Never probe a detached member. A configured bridge may miss
++                // NEWLINK. Retry only on demand, without sending discovery.
++                if (!network_interface.fd &&
++                    (!network_interface.is_bridge ||
++                     std::chrono::steady_clock::now() < network_interface.retry_after)) {
++                    continue;
++                }
++                const auto &ifname = network_interface.ifname;
++                const auto if_index = if_nametoindex(ifname.c_str());
++                if (!network_interface.fd || network_interface.bound_index != if_index) {
++                    if (network_interface.fd) {
++                        deactivate_interface(network_interface);
++                    }
++                    if (if_index && (network_interface.is_bridge ||
++                                     get_interface_mac_addr(if_index, network_interface.addr))) {
++                        activate_interface(network_interface);
++                    }
++                    if (!network_interface.fd && network_interface.is_bridge) {
++                        auto &delay = network_interface.retry_seconds;
++                        network_interface.retry_after =
++                            std::chrono::steady_clock::now() + std::chrono::seconds(delay);
++                        delay = delay < 30 ? delay * 2 : 60;
++                    } else if (network_interface.fd) {
++                        network_interface.retry_seconds = 1;
++                        network_interface.retry_after = {};
++                    }
++                }
++                if (!if_index || !network_interface.fd || network_interface.bound_index != if_index) {
++                    continue;
++                }
+ 
+-                if (((forward_to_bridge && network_interface.is_bridge) ||
+-                     (forward_to_network_interfaces && !network_interface.is_bridge)) &&
+-                    (network_interface.fd) &&
+-                    (packet.dst_if_index == 0 || packet.dst_if_index == if_index) &&
++                if ((packet.dst_if_index == 0 || packet.dst_if_index == if_index) &&
+                     !(packet.src_if_type == CmduRxMessage::IF_TYPE_NET &&
+                       packet.src_if_index == if_index)) { /* avoid loop-back */
+                     LOG(DEBUG) << "Forwarding the packet on " << ifname;
+--- a/framework/transport/ieee1905_transport/ieee1905_transport.h
++++ b/framework/transport/ieee1905_transport/ieee1905_transport.h
+@@ -131,6 +131,9 @@
+         std::string bridge_name;
+         /// is this interface a bridge interface
+         bool is_bridge = false;
++        unsigned int bound_index = 0;
++        unsigned int retry_seconds = 1;
++        std::chrono::steady_clock::time_point retry_after{};
+     };
+     // network interface status table
+     // this table holds all the network interfaces that are to be used by
+--- a/framework/transport/ieee1905_transport/ieee1905_transport_network.cpp
++++ b/framework/transport/ieee1905_transport/ieee1905_transport_network.cpp
+@@ -193,6 +193,23 @@
+     sockaddr.sll_family   = AF_PACKET;
+     sockaddr.sll_protocol = htons(ETH_P_ALL);
+     sockaddr.sll_ifindex  = if_nametoindex(interface.ifname.c_str());
++    // Index zero binds every interface, including unrelated networks.
++    if (!sockaddr.sll_ifindex) {
++        close(sockfd);
++        return false;
++    }
++    // Check the live bridge, not the state cache which may have missed a
++    // transition. Refresh its address even when NEWLINK arrived normally.
++    if (interface.is_bridge) {
++        struct ifreq flags = {};
++        if (!if_indextoname(sockaddr.sll_ifindex, flags.ifr_name) ||
++            ioctl(sockfd, SIOCGIFFLAGS, &flags) < 0 ||
++            !(flags.ifr_flags & IFF_UP) || !(flags.ifr_flags & IFF_RUNNING) ||
++            !get_interface_mac_addr(sockaddr.sll_ifindex, interface.addr)) {
++            close(sockfd);
++            return false;
++        }
++    }
+     if (bind(sockfd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
+         MAPF_ERR("cannot bind socket to interface for FD ("
+                  << sockfd << "), error: \"" << strerror(errno) << "\" (" << errno << ").");
+@@ -200,6 +217,9 @@
+         return false;
+     }
+ 
++    interface.bound_index = sockaddr.sll_ifindex;
++    interface.retry_after = {};
++    interface.retry_seconds = 1;
+     interface.fd = std::make_shared<Socket>(sockfd);
+     LOG_IF(!sockfd, FATAL) << "Failed creating new Socket for FD (" << sockfd << ")";
+ 
+--- a/common/beerocks/bcl/source/network/interface_state_monitor_impl.cpp
++++ b/common/beerocks/bcl/source/network/interface_state_monitor_impl.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <bcl/network/interface_state_monitor_impl.h>
+ 
++#include <cstring>
+ #include <linux/rtnetlink.h>
+ #include <net/if.h>
+ 
+@@ -42,6 +43,23 @@
+     case RTM_DELLINK:
+         const ifinfomsg *ifi = static_cast<const ifinfomsg *>(NLMSG_DATA(msg_hdr));
+ 
++        // Feed a real device deletion into the state cache even if the
++        // index is gone. AF_BRIDGE deletion only detaches a bridge port.
++        if (msg_hdr->nlmsg_type == RTM_DELLINK && ifi->ifi_family == AF_UNSPEC) {
++            int length = IFLA_PAYLOAD(msg_hdr);
++            for (auto attr = IFLA_RTA(ifi); RTA_OK(attr, length); attr = RTA_NEXT(attr, length)) {
++                if (attr->rta_type != IFLA_IFNAME) {
++                    continue;
++                }
++                const auto size = RTA_PAYLOAD(attr);
++                const auto name = static_cast<const char *>(RTA_DATA(attr));
++                if (size > 1 && size <= IFNAMSIZ && std::memchr(name, 0, size) == name + size - 1) {
++                    notify_state_changed(name, false);
++                }
++                break;
++            }
++            break;
++        }
+         uint32_t iface_index = ifi->ifi_index;
+         bool iface_state     = (ifi->ifi_flags & IFF_UP) && (ifi->ifi_flags & IFF_RUNNING);
+ 
