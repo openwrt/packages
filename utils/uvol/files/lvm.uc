@@ -449,35 +449,41 @@ function lvm_resize(vol_name, vol_size) {
 		++size_ext;
 
 	let new_size = size_ext * vg.vg_extent_size;
-	if (new_size == +res[0].lv_size)
-		return 0;
 	if (new_size < +res[0].lv_size)
 		return 22;
 
+	let same_size = (new_size == +res[0].lv_size);
 	let dev = getdev(res[0]);
 	if (!dev)
-		return 2;
+		return same_size ? 0 : 2;
 
 	let fstype = fs_type(sprintf("/dev/%s", dev));
 	let tool = (fstype == "f2fs") ? "resize.f2fs" : (fstype == "ext") ? "resize2fs" : null;
+	let tool_exec = tool ? tool_path(tool) : null;
+	if (same_size && !tool_exec)
+		return 0;
+
 	if (!tool) {
 		warn(sprintf("uvol: cannot identify filesystem on %s; not resizing\n", vol_name));
 		return 95;
 	}
 
 	// the fs-grow tool first, so the LV is never left larger than its filesystem
-	let tool_exec = tool_path(tool);
 	if (!tool_exec) {
 		warn(sprintf("uvol: %s not found; install %s to grow this %s volume\n",
 			     tool, (fstype == "f2fs") ? "f2fsck" : "resize2fs", fstype));
 		return 95;
 	}
 
-	let ret = lvm("lvextend", "-l", size_ext, res[0].lv_full_name);
-	if (ret.retval != 0)
-		return ret.retval;
+	if (!same_size) {
+		let ret = lvm("lvextend", "-l", size_ext, res[0].lv_full_name);
+		if (ret.retval != 0)
+			return ret.retval;
+	}
 
-	return system([ tool_exec, sprintf("/dev/%s", dev) ]);
+	// an LV that already has the size may hold a filesystem a failed run left small
+	let tool_args = (fstype == "f2fs") ? [ "-F" ] : [];
+	return system([ tool_exec, ...tool_args, sprintf("/dev/%s", dev) ]);
 }
 
 // Reap volumes marked for deferred deletion (dd_ prefix). A volume can only be
