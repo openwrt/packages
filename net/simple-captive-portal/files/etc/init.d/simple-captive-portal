@@ -97,7 +97,7 @@ start_service() {
     procd_add_jail_mount /usr/share/simple-captive-portal/redirect.uc
     procd_add_jail_mount /usr/lib/uhttpd_ucode.so
     procd_set_param user nobody
-    procd_set_param no_new_privs
+    procd_set_param no_new_privs 1
     procd_set_param respawn
     procd_set_param stdout 1
     procd_set_param stderr 1
@@ -120,7 +120,7 @@ start_service() {
     procd_add_jail_mount /usr/sbin/nft
     procd_set_param capabilities /usr/share/simple-captive-portal/capabilities.json
     procd_set_param user nobody
-    procd_set_param no_new_privs
+    procd_set_param no_new_privs 1
     procd_set_param respawn
     procd_set_param stdout 1
     procd_set_param stderr 1
