@@ -1,0 +1,291 @@
+From 21e8572c7aad72dd411b46d171ac888b260a8dfc Mon Sep 17 00:00:00 2001
+From: Rob Peters <Info@Domoticz.com>
+Date: Sat, 2 Jan 2027 09:04:04 +0100
+Subject: [PATCH] fix: address review findings on counters, Joulo,
+ EpexPredictor and day graph
+
+- counters: a retained value after a reset no longer adds the old total twice
+- Joulo: update counters when the history import is off, retry a failed first import
+- EpexPredictor: cheap period switch goes Off when prices run out
+- charts: hourly energy bars carry the server epoch so time zones do not shift them
+
+(cherry picked from commit 21e8572c7aad72dd411b46d171ac888b260a8dfc, without the change to History.txt)
+---
+ hardware/CounterHelper.cpp       | 37 ++++++++++++++++++++------------
+ hardware/CounterHelper.h         |  1 +
+ main/WebServerHandleGraphDay.cpp | 16 ++++++++++++++
+ plugins/EpexPredictor/plugin.py  | 13 +++++++++--
+ plugins/Joulo/plugin.py          | 26 +++++++++++++++++-----
+ 5 files changed, 72 insertions(+), 21 deletions(-)
+
+--- a/hardware/CounterHelper.cpp
++++ b/hardware/CounterHelper.cpp
+@@ -220,12 +220,34 @@ bool CounterHelper::IsReset(const double
+ 	return (mtotal >= 0) && (mtotal < previousReading / 2);
+ }
+ 
++// A reset that was confirmed shortly ago is undone when the old counter value turns up again. A replayed
++// (retained) reading can be that value too, so it is checked for both kinds of reading.
++void CounterHelper::TryUndoReset(const double mtotal)
++{
++	if (m_bCanUndoReset && (mytime(nullptr) - m_resetTime > COUNTER_RESTORE_WINDOW_SECONDS))
++		m_bCanUndoReset = false;
++	if (m_bCanUndoReset
++		&& (m_previousValue < m_valueBeforeReset / 2)
++		&& (mtotal >= m_valueBeforeReset - COUNTER_RESET_TOLERANCE_KWH)
++		&& (mtotal <= m_valueBeforeReset + COUNTER_RESTORE_MARGIN_KWH))
++	{
++		// not a reset after all: continue from the total we have, never below it
++		m_CounterOffset = std::max(m_offsetBeforeReset, m_nLastCounterValue - mtotal);
++		m_bCanUndoReset = false;
++		m_bPendingReset = false;
++		_log.Log(LOG_STATUS, "CounterHelper: Device %d (%s): counter is back at %.3f kWh, undoing the reset", m_DeviceIdx, m_DeviceName.c_str(), mtotal);
++		StoreOffset();
++	}
++}
++
+ double CounterHelper::PeekTotalCounter(CDomoticzHardwareBase* pHardwareBase, const std::string& szDeviceID, const uint8_t Unit, const double mtotal)
+ {
+ 	if (pHardwareBase == nullptr)
+ 		return 0;
+ 	if (!m_bInitialized)
+ 		Init(pHardwareBase, szDeviceID, Unit);
++	if (mtotal != 0)
++		TryUndoReset(mtotal);
+ 	const double rTotal = m_CounterOffset + mtotal;
+ 	if ((mtotal == 0) || IsReset(mtotal))
+ 		return m_nLastCounterValue;
+@@ -263,20 +285,7 @@ double CounterHelper::CheckTotalCounter(
+ 		}
+ 	}
+ 
+-	if (m_bCanUndoReset && (mytime(nullptr) - m_resetTime > COUNTER_RESTORE_WINDOW_SECONDS))
+-		m_bCanUndoReset = false;
+-	if (m_bCanUndoReset
+-		&& (m_previousValue < m_valueBeforeReset / 2)
+-		&& (mtotal >= m_valueBeforeReset - COUNTER_RESET_TOLERANCE_KWH)
+-		&& (mtotal <= m_valueBeforeReset + COUNTER_RESTORE_MARGIN_KWH))
+-	{
+-		// not a reset after all: continue from the total we have, never below it
+-		m_CounterOffset = std::max(m_offsetBeforeReset, m_nLastCounterValue - mtotal);
+-		m_bCanUndoReset = false;
+-		m_bPendingReset = false;
+-		_log.Log(LOG_STATUS, "CounterHelper: Device %d (%s): counter is back at %.3f kWh, undoing the reset", m_DeviceIdx, m_DeviceName.c_str(), mtotal);
+-		StoreOffset();
+-	}
++	TryUndoReset(mtotal);
+ 	m_previousValue = mtotal;
+ 
+ 	double rTotal = m_CounterOffset + mtotal;
+--- a/hardware/CounterHelper.h
++++ b/hardware/CounterHelper.h
+@@ -28,6 +28,7 @@ private:
+ 	void InitInt();
+ 	void StoreOffset();
+ 	bool IsReset(const double mtotal) const;
++	void TryUndoReset(const double mtotal);
+ 	double CheckTotalCounter(const double mtotal, bool &bLooped);
+ 
+ 	bool m_bInitialized = false;
+--- a/main/WebServerHandleGraphDay.cpp
++++ b/main/WebServerHandleGraphDay.cpp
+@@ -1037,6 +1037,10 @@ static void HandleGraphDay_Counter_Meter
+ 		int64_t ulFirstValue = 0;
+ 		int64_t ulLastValue = 0;
+ 		std::string LastDateTime;
++		// The epoch (s) of the start of the local hour a row belongs to, so the hourly bars have an exact time
++		// like the instant rows: the local "d" string is read in the time zone of the browser, not of the server
++		std::string PrevDateTimeHour;
++		int64_t PrevHourStart = 0;
+ 
+ 		if (!result.empty())
+ 		{
+@@ -1048,6 +1052,9 @@ static void HandleGraphDay_Counter_Meter
+ 				{
+ 					// bars / hour
+ 					std::string actDateTimeHour = sd[2].substr(0, 13);
++					int64_t actHourStart = 0;
++					if ((sd[2].size() >= 19) && !sd.back().empty())
++						actHourStart = std::stoll(sd.back()) - (atoi(sd[2].substr(14, 2).c_str()) * 60 + atoi(sd[2].substr(17, 2).c_str()));
+ 					int64_t actValue = std::stoll(sd[0]); // actual energy value
+ 
+ 					ulLastValue = actValue;
+@@ -1069,6 +1076,13 @@ static void HandleGraphDay_Counter_Meter
+ 							// root["result"][ii]["d"] = LastDateTime + (method == 1 ? ":30" : ":00");
+ 							//^^ not necessarily bad, but is currently inconsistent with all other day graphs
+ 							root["result"][ii]["d"] = LastDateTime + ":00";
++							if (method == 1)
++							{
++								// the closed hour is the one of the previous row, or of this row at the last one
++								const int64_t hourStart = (PrevDateTimeHour == LastDateTime) ? PrevHourStart : actHourStart;
++								if (hourStart != 0)
++									root["result"][ii]["ts"] = static_cast<Json::Int64>(hourStart) * 1000;
++							}
+ 
+ 							int64_t ulTotalValue = ulLastValue - ulFirstValue;
+ 							if (ulTotalValue == 0)
+@@ -1114,6 +1128,8 @@ static void HandleGraphDay_Counter_Meter
+ 						bHaveFirstRealValue = true;
+ 						ulFirstRealValue = ulLastValue;
+ 					}
++					PrevDateTimeHour = actDateTimeHour;
++					PrevHourStart = actHourStart;
+ 				}
+ 
+ 				if (method == 1)
+--- a/plugins/EpexPredictor/plugin.py
++++ b/plugins/EpexPredictor/plugin.py
+@@ -103,6 +103,7 @@ import epex_ledger  # noqa: E402
+ import epex_logic  # noqa: E402
+ 
+ VERSION = "1.0.0"
++NO_PRICE_GRACE_SECONDS = 900  # without any price this long after a start, the cheap period switch goes Off
+ PAGE_NAME = "EpexPredictor.html"
+ DEVICE_ID = "EPEX"
+ 
+@@ -148,6 +149,7 @@ class BasePlugin:
+         self.error = ""
+         self.connected = False
+         self.last_key = None
++        self.started_at = time.time()
+         self.debug = False
+         self.hwid = "0"
+         self.snapshot_due = False
+@@ -204,6 +206,7 @@ class BasePlugin:
+                 Domoticz.Error("EPEX Predictor: cannot save %s: %r" % (self._ledger_path(), exc))
+         self.stopping = False
+         self.inflight = False
++        self.started_at = time.time()
+         self.next_fetch = 0
+         self.jobs = queue.Queue()
+         self.results = queue.Queue()
+@@ -478,6 +481,10 @@ class BasePlugin:
+ 
+     def _update_devices(self):
+         if not self.slots:
++            # right after a start the prices are still being fetched, keep the switch as it was; when they do not
++            # arrive for a while the switch must not stay On on old information
++            if time.time() - self.started_at > NO_PRICE_GRACE_SECONDS:
++                self._write_unit(U_CHEAP_ON, 0, "Off")
+             return
+         now = self._now()
+         st = self.state(now)
+@@ -488,6 +495,10 @@ class BasePlugin:
+         if self.last_key is not None:
+             self.snapshot_due = True  # a new slot started
+         self.last_key = key
++        cheap = st["cheap"]
++        # written before anything can return early: without a price or a window the switch must go Off
++        active = bool(cheap and cheap["active"])
++        self._write_unit(U_CHEAP_ON, 1 if active else 0, "On" if active else "Off")
+         if st["now"] is None:
+             self._write_unit(U_ALERT, 3, "No price for the current time, the server data is outdated")
+             return
+@@ -500,11 +511,9 @@ class BasePlugin:
+             self._write_unit(U_MAX, 0, self._fmt(st["today"]["max"]))
+         if st["tomorrow"] and st["tomorrow"]["complete"]:
+             self._write_unit(U_TOMORROW, 0, self._fmt(st["tomorrow"]["avg"]))
+-        cheap = st["cheap"]
+         if cheap:
+             self._write_unit(U_CHEAP, 0, "%s - %s (avg %s %s)" % (cheap["start"].strftime("%a %H:%M"), cheap["end"].strftime("%H:%M"),
+                                                                   self._fmt(cheap["avg"]), self.unit_label))
+-            self._write_unit(U_CHEAP_ON, 1 if cheap["active"] else 0, "On" if cheap["active"] else "Off")
+         if st["level"]:
+             label, _ = st["level"]
+             self._write_unit(U_LEVEL, epex_logic.LEVEL_ALERT[label], label)
+--- a/plugins/Joulo/plugin.py
++++ b/plugins/Joulo/plugin.py
+@@ -134,6 +134,7 @@ class BasePlugin:
+         self.import_running = False
+         self.import_progress = 0
+         self.import_wanted = False
++        self.import_retry_at = 0
+         self.snapshot_due = False
+         self.state_needs_history = False
+         self.connected_alert = False
+@@ -163,6 +164,8 @@ class BasePlugin:
+         for charger_id in list(self.state.get("chargers", {})):
+             self._ensure_charger_devices(self.state["chargers"][charger_id])
+         self.import_wanted = (not self.state.get("import_done")) and _bool("ImportHistory")
++        if self._history_ready() and not self.state.get("import_done"):
++            self.state_needs_history = True  # import switched off: fill the counters from the cached sessions
+         self.thread = threading.Thread(target=self._worker, name="JouloWorker", daemon=True)
+         self.thread.start()
+         self.log("Joulo %s started (hardware %s)" % (VERSION, self.hwid))
+@@ -176,9 +179,15 @@ class BasePlugin:
+         self._remove_page()
+         self.log("Joulo stopped")
+ 
++    def _history_ready(self):
++        # with ImportHistory off there is no import to wait for: the counters follow the sessions as they arrive
++        if self.state.get("import_done"):
++            return True
++        return not _bool("ImportHistory") and not self.import_wanted and not self.import_running
++
+     def onHeartbeat(self):
+         self._drain_results()
+-        if self.state_needs_history and self.state.get("import_done"):
++        if self.state_needs_history and self._history_ready():
+             self.state_needs_history = False
+             self._queue_history()
+         self._schedule()
+@@ -244,7 +253,7 @@ class BasePlugin:
+             due["chargers"] = now + _int("ChargerPoll", 60)
+ 
+         if now >= due.get("sessions", 0):
+-            full = self.import_wanted and not self.state.get("import_done")
++            full = self.import_wanted and not self.state.get("import_done") and now >= self.import_retry_at
+             if self._enqueue("sessions", full=full):
+                 if full:
+                     self.import_running = True
+@@ -279,6 +288,10 @@ class BasePlugin:
+                 getattr(self, "_on_" + name)(args, result)
+             except Exception as exc:  # noqa: BLE001
+                 Domoticz.Error("Joulo: failed to process %s: %r" % (name, exc))
++                if name == "sessions" and args.get("full"):
++                    self.import_running = False
++                    self.import_wanted = True
++                    self.import_retry_at = time.time() + 600
+ 
+     def _mark_ok(self):
+         self.last_ok = time.time()
+@@ -291,7 +304,8 @@ class BasePlugin:
+     def _handle_error(self, name, args, err):
+         if name == "sessions" and args.get("full"):
+             self.import_running = False
+-            self.import_wanted = False
++            self.import_wanted = True  # the counters wait for it; retried later, normal session polls run meanwhile
++            self.import_retry_at = time.time() + 600
+         text = str(err)
+         status = getattr(err, "status", 0)
+         self.connected_alert = False
+@@ -336,7 +350,7 @@ class BasePlugin:
+             self.import_running = False
+             self.log("Joulo: imported %d sessions" % len(sessions))
+             changed = {"all"}
+-        if self.state.get("import_done") and changed:
++        if self._history_ready() and changed:
+             self._queue_history()
+         self.dirty = True
+         self.snapshot_due = True
+@@ -642,7 +656,7 @@ class BasePlugin:
+             "estimate": self.state.get("estimate"), "ere": self.ere, "energy": self.energy,
+             "settings": {"allow_control": _bool("AllowControl"), "allow_restart": _bool("AllowControl") and _bool("AllowRestart")},
+             "setup": {"token_set": bool(Parameters.get("ApiToken")), "connected": bool(self.last_ok) and not self.api_error,
+-                      "import_done": bool(self.state.get("import_done")), "import_running": self.import_running,
++                      "import_done": self._history_ready(), "import_running": self.import_running,
+                       "import_sessions": self.import_progress, "writes_pending": len(self.pending)},
+             "error": self.api_error,
+         })
+@@ -663,9 +677,11 @@ class BasePlugin:
+         elif cmd == "refresh":
+             self.next_run = {}
+             self.backoff_until = 0
++            self.import_retry_at = 0
+             self.auth_failed = False
+             self._send({"type": "ack", "cmd": cmd})
+         elif cmd == "import":
++            self.import_retry_at = 0
+             self.state["import_done"] = False
+             self.state["written"] = {}  # an explicit import rewrites every day, whatever is in the database now
+             self.pending.clear()
