@@ -13,7 +13,7 @@ restore the automatic zone to the view.
 
 --- a/bin/named/server.c
 +++ b/bin/named/server.c
-@@ -13924,6 +13924,7 @@ do_addzone(named_server_t *server, ns_cf
+@@ -13888,6 +13888,7 @@ do_addzone(named_server_t *server, ns_cf
  	   bool redirect, isc_buffer_t **text) {
  	isc_result_t result, tresult;
  	dns_zone_t *zone = NULL;
@@ -21,7 +21,7 @@ restore the automatic zone to the view.
  	bool locked = false;
  #ifndef HAVE_LMDB
  	FILE *fp = NULL;
-@@ -13942,7 +13943,13 @@ do_addzone(named_server_t *server, ns_cf
+@@ -13906,7 +13907,13 @@ do_addzone(named_server_t *server, ns_cf
  	} else {
  		result = dns_view_findzone(view, name, DNS_ZTFIND_EXACT, &zone);
  		if (result == ISC_R_SUCCESS) {
@@ -36,7 +36,7 @@ restore the automatic zone to the view.
  		}
  	}
  	if (result != ISC_R_NOTFOUND) {
-@@ -13951,6 +13958,10 @@ do_addzone(named_server_t *server, ns_cf
+@@ -13915,6 +13922,10 @@ do_addzone(named_server_t *server, ns_cf
  
  	isc_loopmgr_pause(named_g_loopmgr);
  
@@ -47,7 +47,7 @@ restore the automatic zone to the view.
  #ifndef HAVE_LMDB
  	/*
  	 * Make sure we can open the configuration save file
-@@ -14055,6 +14066,11 @@ do_addzone(named_server_t *server, ns_cf
+@@ -14019,6 +14030,11 @@ do_addzone(named_server_t *server, ns_cf
  		/* Remove the zone from the zone table */
  		dns_view_delzone(view, zone);
  		goto cleanup;
@@ -59,7 +59,7 @@ restore the automatic zone to the view.
  	}
  
  	/* Flag the zone as having been added at runtime */
-@@ -14071,6 +14087,22 @@ do_addzone(named_server_t *server, ns_cf
+@@ -14035,6 +14051,22 @@ do_addzone(named_server_t *server, ns_cf
  
  cleanup:
  
@@ -84,7 +84,7 @@ restore the automatic zone to the view.
  		(void)isc_stdio_close(fp);
 --- a/lib/dns/view.c
 +++ b/lib/dns/view.c
-@@ -778,7 +778,9 @@ dns_view_delzone(dns_view_t *view, dns_z
+@@ -773,7 +773,9 @@ dns_view_delzone(dns_view_t *view, dns_z
  
  	REQUIRE(DNS_VIEW_VALID(view));
  
