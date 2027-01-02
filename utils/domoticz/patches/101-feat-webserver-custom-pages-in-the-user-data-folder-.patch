@@ -1,0 +1,95 @@
+From 3daefed7c6d54ed971625b082d48a91b2d6ce93c Mon Sep 17 00:00:00 2001
+From: David Woodhouse <dwmw2@infradead.org>
+Date: Fri, 1 Jan 2027 18:16:26 +0000
+Subject: [PATCH] feat(webserver): custom pages in the user data folder too
+
+A plugin or the user can put a custom page in <userdata>/templates, where
+the web root is read-only. The pages in www/templates still work.
+
+Upstream-Status: Submitted [https://github.com/domoticz/domoticz/pull/7242]
+---
+ main/WebAssets.h       | 11 +++++++++++
+ main/WebServer.cpp     |  1 +
+ main/WebServerCmds.cpp | 18 ++++++++++++------
+ 3 files changed, 24 insertions(+), 6 deletions(-)
+
+--- a/main/WebAssets.h
++++ b/main/WebAssets.h
+@@ -95,6 +95,17 @@ inline std::string WebAssetFolderOf(cons
+ 	return WebAssetFolder();
+ }
+ 
++// Custom pages, which the user or a plugin puts there: also looked for in the web root
++inline std::string CustomPageFolder()
++{
++	return szUserDataFolder + "templates";
++}
++
++inline std::string LegacyCustomPageFolder()
++{
++	return szWWWFolder + "/templates";
++}
++
+ inline std::string CustomImageFolder()
+ {
+ 	return szUserDataFolder + "customimages";
+--- a/main/WebServer.cpp
++++ b/main/WebServer.cpp
+@@ -290,6 +290,7 @@ namespace http
+ 			// What the user uploaded is in the user data folder, and what is not there is in the web root
+ 			m_pWebEm->AddDocumentOverlay("/images/", CustomImageFolder());
+ 			m_pWebEm->AddDocumentOverlay("/assets/", WebAssetFolder());
++			m_pWebEm->AddDocumentOverlay("/templates/", CustomPageFolder());
+ 
+ 			m_bIgnoreUsernamePassword = bIgnoreUsernamePassword;
+ 			ReloadSecuritySettings();
+--- a/main/WebServerCmds.cpp
++++ b/main/WebServerCmds.cpp
+@@ -3217,13 +3217,15 @@ namespace http
+ 
+ 				if (bEnableTabCustom)
+ 				{
+-					// Add custom templates
+-					DIR* lDir;
+-					struct dirent* ent;
+-					std::string templatesFolder = szWWWFolder + "/templates";
++					// Add custom templates: those in the user data folder, then those only in the web root
+ 					int iFile = 0;
+-					if ((lDir = opendir(templatesFolder.c_str())) != nullptr)
++					std::set<std::string> seen, seenUrls;
++					for (const std::string& templatesFolder : { CustomPageFolder(), LegacyCustomPageFolder() })
+ 					{
++						DIR* lDir = opendir(templatesFolder.c_str());
++						if (lDir == nullptr)
++							continue;
++						struct dirent* ent;
+ 						while ((ent = readdir(lDir)) != nullptr)
+ 						{
+ 							std::string filename = ent->d_name;
+@@ -3231,6 +3233,8 @@ namespace http
+ 							if (pos != std::string::npos)
+ 							{
+ 								std::string shortfile = filename.substr(0, pos);
++								if (!seen.insert(shortfile).second)
++									continue;
+ 								root["result"]["templates"][iFile]["file"] = shortfile;
+ 								stdreplace(shortfile, "_", " ");
+ 								root["result"]["templates"][iFile]["name"] = shortfile;
+@@ -3243,6 +3247,9 @@ namespace http
+ 							{
+ 								std::string url;
+ 								std::string shortfile = filename.substr(0, pos);
++								stdreplace(shortfile, "_", " ");
++								if (!seenUrls.insert(shortfile).second)
++									continue;
+ 								// First get the URL from the file
+ 								std::ifstream urlfile;
+ 								urlfile.open((templatesFolder + "/" + filename).c_str());
+@@ -3251,7 +3258,6 @@ namespace http
+ 									getline(urlfile, url);
+ 									urlfile.close();
+ 									// Pass URL in results
+-									stdreplace(shortfile, "_", " ");
+ 									root["result"]["urls"][shortfile] = url;
+ 								}
+ 							}
