@@ -1412,10 +1412,10 @@ prepare_env() {
 	config_foreach config_connection connection
 	config_connection_simple_secret_check
 	config_foreach config_shunt shunt
-	
+
 	swanctl_xappend0 "# Global config"
 	swanctl_xappend0 ""
-	
+
 	swanctl_xappend0 "pools {"
 	config_foreach config_pool pools
 	swanctl_xappend0 "}"
@@ -1990,7 +1990,7 @@ legacy_config_mschapv2_secret() {
 }
 
 legacy_prepare_env() {
-	mkdir -p /var/ipsec /var/swanctl
+	mkdir -p /var/ipsec /var/swanctl/conf.d
 
 	swan_reset
 	swanctl_reset
