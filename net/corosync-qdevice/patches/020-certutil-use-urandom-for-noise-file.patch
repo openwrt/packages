@@ -1,0 +1,38 @@
+From f188d827e543f05a01703afca0b1f7fccdeba952 Mon Sep 17 00:00:00 2001
+From: Christian Sandberg <chrsandb@gmail.com>
+Date: Fri, 13 Nov 2026 22:54:06 +0100
+Subject: [PATCH] qnetd-certutil: Use urandom for noise file
+
+Instead of relying on sha1sum, ps, ... use /dev/urandom to generate
+the NSS noise file.
+
+Upstream-Status: Backport [https://github.com/corosync/corosync-qdevice/commit/f188d827e543f05a01703afca0b1f7fccdeba952]
+Signed-off-by: Christian Sandberg <chrsandb@gmail.com>
+Reviewed-by: Jan Friesse <jfriesse@redhat.com>
+---
+ qdevices/corosync-qdevice-net-certutil.sh | 2 +-
+ qdevices/corosync-qnetd-certutil.sh       | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+--- a/qdevices/corosync-qdevice-net-certutil.sh
++++ b/qdevices/corosync-qdevice-net-certutil.sh
+@@ -121,7 +121,7 @@ create_new_noise_file() {
+     if [ ! -e "$noise_file" ];then
+         echo "Creating new noise file $noise_file"
+ 
+-        (ps -elf; date; w) | sha1sum | (read sha_sum rest; echo $sha_sum) > "$noise_file"
++        head -c 64 /dev/urandom > "$noise_file"
+ 
+         chown root:root "$noise_file"
+         chmod 0660 "$noise_file"
+--- a/qdevices/corosync-qnetd-certutil.sh
++++ b/qdevices/corosync-qnetd-certutil.sh
+@@ -97,7 +97,7 @@ create_new_noise_file() {
+     if [ ! -e "$noise_file" ];then
+         echo "Creating new noise file $noise_file"
+ 
+-        (ps -elf; date; w) | sha1sum | (read sha_sum rest; echo $sha_sum) > "$noise_file"
++        head -c 64 /dev/urandom > "$noise_file"
+ 
+         chown_ref_cfgdir "$noise_file"
+         chmod "$(get_perm)" "$noise_file"
