@@ -6,7 +6,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bind
-PKG_VERSION:=9.20.31
+PKG_VERSION:=9.20.32
 PKG_RELEASE:=1
 USERID:=bind=57:bind=57
 
@@ -19,7 +19,7 @@ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:= \
 	https://www.mirrorservice.org/sites/ftp.isc.org/isc/bind9/$(PKG_VERSION) \
 	https://ftp.isc.org/isc/bind9/$(PKG_VERSION)
-PKG_HASH:=9bfecd503ec79209d321053689c794da9f8dba993a24e9cd6bd7aa87cdf4122f
+PKG_HASH:=309b1acdd82cf7da0d43c2d4b6d995a41f8764dec9df7f214acdd741199bbf3c
 
 PKG_INSTALL:=1
 PKG_BUILD_FLAGS:=no-mips16
