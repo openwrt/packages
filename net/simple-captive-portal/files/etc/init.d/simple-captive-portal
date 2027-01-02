@@ -7,7 +7,10 @@ firewall() {
     local INTF PORT_REDIRECT PORT_PORTAL TIMEOUT
     config_load "simple-captive-portal"
     config_get INTF main interface
-    [ -z "${INTF}" ] && exit 0
+    if [ -z "${INTF}" ]; then
+        stop_service
+        return 0
+    fi
     config_get PORT_REDIRECT main port_redirect 8888
     config_get PORT_PORTAL main port_portal 8889
     config_get TIMEOUT main timeout 86400
@@ -32,6 +35,10 @@ table inet simple-captive-portal {
     }
 }
 EOF
+}
+
+stop_service() {
+    /usr/sbin/nft destroy table inet simple-captive-portal
 }
 
 boot() {
