@@ -1,7 +1,7 @@
 #!/usr/bin/ucode -S
 // mdns-gate, a directional mDNS reflector
 // Copyright (c) 2026-2027 Dirk Brenken (dev@brenken.org)
-// This is free software, licensed under the GNU General Public License v3.
+// SPDX-License-Identifier: GPL-3.0-only
 
 // Packets are forwarded without a cache and without re-encoding any records. They stay untouched,
 // unless a filter is set and a response mixes wanted and unwanted services.
@@ -17,8 +17,18 @@ const GROUP4 = '224.0.0.251', GROUP6 = 'ff02::fb', PORT = 5353;
 const MAXLEN = 9000;	// RFC 6762, section 17
 const EAGAIN = 11;
 const MAXLABELS = 1000;	// per packet if a filter is set, more than ever fit into a regular frame
-const TYPE_PTR = 12;
+const TYPE_A = 1, TYPE_PTR = 12, TYPE_AAAA = 28, TYPE_SRV = 33;
 const MAXRATE = 200;	// max. packets per second and link, limits floods and loops with other reflectors
+
+const SCANTIME = 6;	// seconds
+const MAXITEMS = 500;	// max. number of types, instances, hosts and addresses of a scan
+// asked for by every scan, as not every device lists its services
+const KNOWN = [
+	'_airplay._tcp', '_androidtvremote2._tcp', '_esphomelib._tcp', '_googlecast._tcp', '_hap._tcp',
+	'_heos-audio._tcp', '_homeconnect._tcp', '_hue._tcp', '_ipp._tcp', '_ipps._tcp', '_linkplay._tcp',
+	'_matter._tcp', '_matterc._udp', '_raop._tcp', '_shelly._tcp', '_sonos._tcp', '_spotify-connect._tcp',
+	'_uscan._tcp'
+];
 
 let services = {};	// the wanted service types, empty without a filter
 let links = [], own4 = {}, own6 = {}, own6_read = 0;
@@ -239,7 +249,6 @@ function forward(src, role, pkt) {
 	if (!pkt)
 		return;
 
-
 	for (let dst in links)
 		if (dst.dev != src.dev && dst.family == src.family && dst[role])
 			dst.sock.send(pkt, 0, dst.group);
@@ -292,12 +301,222 @@ function receive(src) {
 		forward(src, 'service', pkt);
 }
 
-let roles = {};
+// Returns the labels of a name in their original spelling, only for names accepted by read_name().
+function read_labels(pkt, pos) {
+	let labels = [];
 
-for (let arg in ARGV) {
+	for (let len = ord(pkt, pos); len; len = ord(pkt, pos)) {
+		if (len >= 0xc0) {
+			pos = uint16(pkt, pos) & 0x3fff;
+			continue;
+		}
+
+		push(labels, substr(pkt, pos + 1, len));
+		pos += len + 1;
+	}
+
+	return labels;
+}
+
+// Labels may contain any byte, but older ucode versions cut a key at the first zero byte.
+function get_key(dev, labels) {
+	return `${dev} ${join('.', map(labels, l => hexenc(lc(l))))}`;
+}
+
+function send_queries(questions) {
+	// small packets, the names are not compressed
+	for (let i = 0; i < length(questions); i += 4) {
+		let part = slice(questions, i, i + 4);
+		let pkt = chr(0, 0, 0, 0, 0, length(part), 0, 0, 0, 0, 0, 0);
+
+		for (let q in part)
+			pkt += join('', map(q.labels, l => chr(length(l)) + l)) + chr(0, 0, q.type, 0, 1);
+
+		for (let link in links)
+			link.sock.send(pkt, 0, link.group);
+	}
+}
+
+// Collects the records of a response: service types, their instances, hosts and addresses.
+function collect(found, dev, pkt) {
+	let names = {}, pos = 12, questions = uint16(pkt, 4);
+	let records = uint16(pkt, 6) + uint16(pkt, 8) + uint16(pkt, 10);
+
+	let item = (kind, labels, data) => {
+		let key = get_key(dev, labels);
+
+		if (!found[kind][key] && found.count++ < MAXITEMS)
+			found[kind][key] = { dev, labels, asked: 0, ...(data ?? {}) };
+
+		return found[kind][key];
+	};
+
+	for (let i = 0; i < questions; i++) {
+		let name = read_name(pkt, names, pos);
+
+		if (!name)
+			return;
+
+		pos = name.end + 4;
+	}
+
+	for (let i = 0; i < records; i++) {
+		let start = pos, name = read_name(pkt, names, pos);
+
+		if (!name || name.end + 10 > length(pkt))
+			return;
+
+		let type = uint16(pkt, name.end), size = uint16(pkt, name.end + 8), data = name.end + 10;
+		let removed = substr(pkt, name.end + 4, 4) == '\x00\x00\x00\x00';
+
+		pos = data + size;
+
+		if (pos > length(pkt))
+			return;
+
+		if (removed)
+			continue;
+
+		if (type == TYPE_PTR) {
+			let target = read_name(pkt, names, data);
+
+			if (!target)
+				return;
+
+			if (!target.service)
+				continue;
+
+			// the list of services points to types, everything else to instances
+			if (name.label == '_services')
+				item('types', read_labels(pkt, data));
+			else
+				item('instances', read_labels(pkt, data), { service: target.service });
+		}
+		else if (type == TYPE_SRV && name.service) {
+			if (!read_name(pkt, names, data + 6))
+				return;
+
+			let instance = item('instances', read_labels(pkt, start), { service: name.service });
+			let host = item('hosts', read_labels(pkt, data + 6), { addresses: {} });
+
+			if (instance && host) {
+				instance.host = host;
+				instance.port = uint16(pkt, data + 4);
+			}
+		}
+		else if ((type == TYPE_A && size == 4) || (type == TYPE_AAAA && size == 16)) {
+			let host = item('hosts', read_labels(pkt, start), { addresses: {} });
+			let address = arrtoip(map(split(substr(pkt, data, size), ''), c => ord(c)));
+
+			if (host && !host.addresses[address] && found.count++ < MAXITEMS)
+				host.addresses[address] = true;
+		}
+	}
+}
+
+// Asks for all types and everything that is still missing. Packets get lost in wireless networks, so ask
+// repeatedly. Devices may ignore a question within a second of their last answer (RFC 6762, section 6).
+function next_queries(found, now) {
+	let questions = [];
+
+	let ask = (entry, ...types) => {
+		if (entry.asked >= 4 || now < (entry.next ?? 0))
+			return;
+
+		entry.asked++;
+		entry.next = now + 1.4;
+		push(questions, ...map(types, type => ({ type, labels: entry.labels })));
+	};
+
+	for (let key, entry in found.types)
+		ask(entry, TYPE_PTR);
+
+	for (let key, entry in found.instances)
+		if (!entry.host)
+			ask(entry, TYPE_SRV);
+
+	for (let key, entry in found.hosts)
+		if (!length(entry.addresses))
+			ask(entry, TYPE_A, TYPE_AAAA);
+
+	return questions;
+}
+
+// Devices can use any bytes in their names, replace everything that is not valid UTF-8.
+function to_text(name) {
+	let text = '';
+
+	for (let i = 0, size; i < length(name); i += size) {
+		let code = ord(name, i), part;
+
+		size = code < 0xc0 ? 1 : code < 0xe0 ? 2 : code < 0xf0 ? 3 : 4;
+		part = substr(name, i, size);
+
+		if (size > 1) {
+			code &= 0x7f >> size;
+
+			for (let k = 1; k < size; k++)
+				code = (code << 6) | ((ord(part, k) ?? 0) & 0x3f);
+		}
+
+		// this also covers overlong and truncated sequences
+		if ((size == 1 && code > 0x7f) || (code >= 0xd800 && code < 0xe000) || code > 0x10ffff || uchr(code) != part) {
+			size = 1;
+			part = '?';
+		}
+
+		text += part;
+	}
+
+	return text;
+}
+
+// Looks for services for a few seconds and prints a list of all devices.
+function scan() {
+	let found = { count: 0, types: {}, instances: {}, hosts: {} }, devices = {};
+	let uptime = () => { let c = clock(true); return c[0] + c[1] / 1000000000.0; };
+	let end = uptime() + SCANTIME;
+
+	for (let type in [ '_services._dns-sd._udp', ...KNOWN, ...keys(services) ])
+		found.types[type] = { labels: [ ...split(type, '.'), 'local' ], asked: 0 };
+
+	for (let now = uptime(); now < end; now = uptime()) {
+		send_queries(next_queries(found, now));
+
+		for (let ev in socket.poll(200, ...map(links, l => [ l.sock, socket.POLLIN, l ]))) {
+			let from = {}, pkt = ev[1] ? ev[2].sock.recv(MAXLEN + 1, 0, from) : null;
+
+			if (length(pkt) >= 12 && length(pkt) <= MAXLEN && from.port == PORT && ord(pkt, 2) & 0x80 &&
+			    !is_own(ev[2].family, from.address))
+				collect(found, ev[2].dev, pkt);
+		}
+	}
+
+	for (let key, instance in found.instances) {
+		if (!instance.host)
+			continue;
+
+		let host = instance.host, id = get_key(host.dev, host.labels);
+
+		devices[id] ??= {
+			device: host.dev,
+			host: to_text(join('.', host.labels[-1] == 'local' ? slice(host.labels, 0, -1) : host.labels)),
+			addresses: sort(keys(host.addresses)),
+			services: []
+		};
+		// the name of an instance is a single label in front of its type
+		push(devices[id].services, { type: to_text(instance.service), name: to_text(instance.labels[0]), port: instance.port });
+	}
+
+	printf('%.J\n', values(devices));
+}
+
+let roles = {}, scanning = ARGV[0] == 'scan';
+
+for (let arg in (scanning ? slice(ARGV, 1) : ARGV)) {
 	let m = match(arg, /^(client|service|filter)=(.+)$/);
 
-	if (!m) {
+	if (!m || (m[1] == 'filter' && !match(m[2], /^_[A-Za-z0-9_-]{1,62}\._(tcp|udp)$/i))) {
 		roles = {};
 		break;
 	}
@@ -310,8 +529,9 @@ for (let arg in ARGV) {
 	roles[m[2]] = { ...(roles[m[2]] ?? {}), [m[1]]: true };
 }
 
-if (!length(filter(values(roles), r => r.client)) || !length(filter(values(roles), r => r.service))) {
-	warn('usage: mdns-gate client=<device> [...] service=<device> [...] [filter=<service type> ...]\n');
+if ((!scanning && !length(filter(values(roles), r => r.client))) || !length(filter(values(roles), r => r.service))) {
+	warn('usage: mdns-gate client=<device> [...] service=<device> [...] [filter=<service type> ...]\n' +
+	     '       mdns-gate scan service=<device> [...] [filter=<service type> ...]\n');
 	exit(1);
 }
 
@@ -323,6 +543,11 @@ for (let dev, role in roles)
 if (!length(links)) {
 	warn('neither IPv4 nor IPv6 is available\n');
 	exit(1);
+}
+
+if (scanning) {
+	scan();
+	exit(0);
 }
 
 let devices = role => join(', ', filter(keys(roles), dev => roles[dev][role]));

@@ -1,14 +1,13 @@
-#
 # Copyright (c) 2026-2027 Dirk Brenken (dev@brenken.org)
-# This is free software, licensed under the GNU General Public License v3.
 #
+# SPDX-License-Identifier: GPL-3.0-only
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mdns-gate
-PKG_VERSION:=0.5.0
+PKG_VERSION:=0.6.0
 PKG_RELEASE:=1
-PKG_LICENSE:=GPL-3.0-or-later
+PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=
 PKG_MAINTAINER:=Dirk Brenken <dev@brenken.org>
 

@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 # Copyright (c) 2026-2027 Dirk Brenken (dev@brenken.org)
-# This is free software, licensed under the GNU General Public License v3.
+# SPDX-License-Identifier: GPL-3.0-only
 
 # (s)hellcheck exceptions
 # shellcheck disable=all
@@ -10,6 +10,8 @@ USE_PROCD=1
 
 mdns_bin="/usr/sbin/mdns-gate"
 mdns_init="/etc/init.d/mdns-gate"
+
+extra_command "scan" "Look for devices in the service networks (JSON output)"
 
 # nothing to stop, avoids an error message of procd
 #
@@ -37,6 +39,9 @@ f_filter() {
 	local filter="${1%.}"
 
 	filter="${filter%.local}"
+	# a DNS label has at most 63 characters, plus "._tcp"
+	#
+	[ "${#filter}" -le 68 ] || filter=""
 	case "${filter}" in
 	*[!A-Za-z0-9_.-]* | *.*.*) ;;
 	_?*._tcp | _?*._udp)
@@ -140,6 +145,34 @@ start_service() {
 		reload_firewall="1"
 	fi
 	procd_close_instance
+}
+
+# one-time search without the jail, but with the same unprivileged user. The pidfile never exists,
+# otherwise a running service would prevent the start
+#
+scan() {
+	local args="" networks="" invalid=""
+
+	if ! user_exists mdns-gate || ! group_exists mdns-gate; then
+		echo "user or group 'mdns-gate' is missing" >&2
+		return 1
+	fi
+
+	. /lib/functions/network.sh
+	network_flush_cache
+	config_load mdns-gate
+	config_list_foreach global service f_append service
+	config_list_foreach global filter f_filter
+
+	case "${args}" in
+	*service=*)
+		start-stop-daemon -S -q -c mdns-gate:mdns-gate -p /var/run/mdns-gate-scan.pid -x "${mdns_bin}" -- scan ${args}
+		;;
+	*)
+		echo "no service network is available" >&2
+		return 1
+		;;
+	esac
 }
 
 service_started() {

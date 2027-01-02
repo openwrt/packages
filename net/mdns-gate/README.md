@@ -9,7 +9,9 @@
 * [Installation and Usage](#installation-and-usage)
 * [Config options](#config-options)
 * [Filter](#filter)
+* [Devices](#devices)
 * [Firewall](#firewall)
+* [Security](#security)
 * [Coming from Avahi or mdns-repeater](#coming-from-avahi-or-mdns-repeater)
 * [Limitations](#limitations)
 * [Troubleshooting](#troubleshooting)
@@ -39,6 +41,7 @@ IoT devices can therefore neither look for services in your LAN nor see what is 
 * IPv4 and IPv6, no option required. IPv6 is skipped on networks where it is disabled
 * Packets are forwarded verbatim. There is no cache and no record is re-encoded, so clients get exactly what the device has sent
 * Optional filter to forward certain services only, e.g. Spotify Connect and AirPlay
+* List of all devices and their services in the service networks, in LuCI and on the command line
 * Uses OpenWrt network names, the service follows interface changes automatically
 * Optional firewall rules for mDNS, active only while the service is running
 * Small ucode daemon, runs as dedicated user `mdns-gate` without any capabilities
@@ -98,7 +101,7 @@ By default, every service is forwarded. To forward certain services only, list t
 	list filter '_raop._tcp'
 ```
 
-A service type always has the form `_name._tcp` or `_name._udp`, a trailing `.local` is accepted. Upper and lower case don't matter. The service doesn't start with an invalid entry. To find the types in your network, run `avahi-browse -at` on a Linux client while no filter is set.
+A service type always has the form `_name._tcp` or `_name._udp`, a trailing `.local` is accepted. Upper and lower case don't matter. The service doesn't start with an invalid entry. The [device list](#devices) shows the types in your network.
 
 * **Queries** are forwarded unless they only ask for other services
 * **Responses** are forwarded if they announce at least one of the listed services, or if they don't announce any service at all, e.g. the address of a host
@@ -109,6 +112,27 @@ Many apps need more than one type, AirPlay speakers for example use `_airplay._t
 Clients keep known services in their cache. After changing the filter, unwanted services may still be listed for up to 75 minutes. Reconnecting the client to the network usually clears its cache.
 
 The filter keeps the device lists of your clients tidy, it's not a security feature. A malicious device can announce anything as one of the listed services, and the filter doesn't block the connection to a device.
+
+<a id="devices"></a>
+## Devices
+To see which devices and services exist in your service networks, use the "Device Scanner" in LuCI or run:
+
+```
+/etc/init.d/mdns-gate scan
+```
+
+The result is a JSON list with the addresses, service types, instance names and ports of every device. Use `jsonfilter` to get certain values only, e.g. the names of all devices or all service types:
+
+```sh
+/etc/init.d/mdns-gate scan | jsonfilter -e '@[*].host'
+/etc/init.d/mdns-gate scan | jsonfilter -e '@[*].services[*].type' | sort -u
+```
+
+The scan takes about six seconds and ignores the filter, so it also finds services which are not forwarded. It asks for the service types of every device, for the most common types and for the types of your filter. Sleeping devices may be missing, just try again.
+
+In LuCI, the button "+" adds a service type to the [filter](#filter). Save and apply the changes afterwards.
+
+The scan runs as the unprivileged user `mdns-gate` and needs the same [firewall rule](#firewall) for mDNS as the service itself. With `option firewall '1'` the service has to be running. All names are announced by the devices themselves and not verified.
 
 <a id="firewall"></a>
 ## Firewall
@@ -139,6 +163,17 @@ config forwarding
 
 Some apps additionally expect connections from the device back to the client, e.g. for status updates. If devices are found but controls don't respond properly, look for rejected connections from the service to the client network and allow them for these devices only.
 
+<a id="security"></a>
+## Security
+mdns-gate can't be used as a proxy from a service network into a client network:
+
+* Only mDNS responses are forwarded in this direction, no queries. This doesn't apply if a network has both roles
+* They are always sent to the fixed mDNS multicast address on port 5353, the sender can't choose a host or a port
+* mdns-gate never permits connections between the networks, this is up to your [firewall](#firewall)
+* The daemon runs as an unprivileged user and limits the packets per second. Install `procd-ujail` to run it in a jail as well
+
+What remains is the nature of mDNS, it has no authentication. mdns-gate doesn't verify the content of responses, so a malicious device in a service network can announce any name or service to the clients, e.g. pretend to be your printer. It also sees the forwarded queries of the clients. Only list networks as service whose devices you want to be visible.
+
 <a id="coming-from-avahi-or-mdns-repeater"></a>
 ## Coming from Avahi or mdns-repeater
 **Avahi:** Set `enable-reflector=no` in `/etc/avahi/avahi-daemon.conf` and restart Avahi. It can keep running next to mdns-gate to announce services of the router itself. As of version 0.9-rc5, the Avahi reflector has two problems that mdns-gate avoids by design:
@@ -154,7 +189,6 @@ Some apps additionally expect connections from the device back to the client, e.
 * Legacy unicast queries (source port other than 5353, see RFC 6762, section 6.7) are not supported
 * mDNS only, other discovery protocols like SSDP/UPnP are not forwarded
 * No filter for single devices
-* mDNS has no authentication and mdns-gate doesn't verify the content of responses. A device in a service network can announce any name or service to the clients, only list networks as service whose devices you want to be visible
 
 <a id="troubleshooting"></a>
 ## Troubleshooting
