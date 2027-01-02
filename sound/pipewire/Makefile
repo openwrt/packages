@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pipewire
 PKG_VERSION:=1.6.9
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
 PKG_SOURCE_URL:=https://gitlab.freedesktop.org/pipewire/$(PKG_NAME)/-/archive/$(PKG_VERSION)
@@ -52,6 +52,7 @@ define Package/libpipewire
 	+PIPEWIRE_ALSA:alsa-lib \
 	+PIPEWIRE_PULSE_TUNNEL:libpulse \
 	+PIPEWIRE_UDEV:libudev-zero \
+	+PIPEWIRE_UDEV:libudev-zero-hotplug \
 	+PIPEWIRE_DBUS:libdbus \
 	+PIPEWIRE_BLUETOOTH:glib2 \
 	+PIPEWIRE_BLUETOOTH:bluez-libs \
@@ -85,8 +86,9 @@ define Package/pipewire
   URL:=https://pipewire.org
   LICENSE:=MIT
   DEPENDS:=audio-support +libpipewire +PIPEWIRE_ALSA:alsa-lib
-  # supplementary groups for the ALSA playback, capture and MIDI devices
-  USERID:=pipewire:pipewire:audio=29,audio-capture=32,midi=55
+  # supplementary groups for the ALSA playback, capture and MIDI devices and
+  # the V4L2 capture devices
+  USERID:=pipewire:pipewire:audio=29,audio-capture=32,midi=55,video-capture=36
 endef
 
 define Package/pipewire/description
@@ -263,8 +265,6 @@ define Package/pipewire/install
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/pipewire.init $(1)/etc/init.d/pipewire
-
-	# files/pipewire-hotplug (not installed) outlines handling sound card hotplug
 
 	$(if $(CONFIG_PIPEWIRE_PULSE),$(CP) $(PKG_INSTALL_DIR)/usr/bin/pipewire-pulse $(1)/usr/bin/)
 	$(if $(CONFIG_PIPEWIRE_PULSE),$(INSTALL_DIR) $(1)/etc/pipewire/pipewire-pulse.conf.d)

@@ -1,0 +1,8 @@
+# procd hands the rebroadcast message back to this hook
+[ "$LIBUDEV_ZERO_REBROADCAST" = "1" ] && return 0
+export LIBUDEV_ZERO_REBROADCAST=1
+
+# libudev-zero drops events without SEQNUM
+[ -n "$SEQNUM" ] || export SEQNUM="$(cat /sys/kernel/uevent_seqnum 2>/dev/null || echo 1)"
+
+/usr/sbin/uevent-rebroadcast
