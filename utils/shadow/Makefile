@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=shadow
-PKG_VERSION:=4.20.5
+PKG_VERSION:=4.21.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://github.com/shadow-maint/shadow/releases/download/$(PKG_VERSION)
-PKG_HASH:=31bd734264278d49e6098282274a20f6bc2fe7224ccecd722a4d21cc45dc980b
+PKG_HASH:=152995040083fff50aab77be76e674efe1dab32958e03deb37f8cbd06efb0e5a
 
 PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
@@ -36,7 +36,6 @@ CONFIGURE_ARGS += \
 	--without-libpam \
 	--without-selinux \
 	--without-acl \
-	--without-attr \
 	--without-tcb \
 	--without-nscd \
 	--without-sssd \
