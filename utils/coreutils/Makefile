@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=coreutils
-PKG_VERSION:=9.12
+PKG_VERSION:=9.13
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=@GNU/coreutils
-PKG_HASH:=a480198559733e9b3da999e90543ac6f888a2caa544d8d664c5a1f17e528e210
+PKG_HASH:=10eecd69e248a3c78c8103acbedb28eaa40e8d411f0f2bc779ba1c016daa78f9
 
 PKG_MAINTAINER:=
 PKG_LICENSE:=GPL-3.0-or-later
@@ -120,15 +120,15 @@ CONFIGURE_ARGS += \
 	--enable-acl \
 	--disable-assert \
 	--disable-rpath \
-	--disable-libsmack \
 	--enable-install-program=kill,uptime \
 	--enable-libcap \
-	--without-linux-crypto \
 	--without-openssl \
 	--$(if $(CONFIG_USE_MUSL),with,without)-included-regex \
 	--without-selinux
 
 TARGET_CFLAGS += -std=gnu17
+
+TARGET_CPPFLAGS += -Drpl_setlocale=setlocale
 
 define Package/coreutils/install
 	true

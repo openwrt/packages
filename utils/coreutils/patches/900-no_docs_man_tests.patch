@@ -26,7 +26,7 @@ SVN-Revision: 13412
 -include $(top_srcdir)/tests/local.mk
 --- a/Makefile.in
 +++ b/Makefile.in
-@@ -4797,11 +4797,7 @@ RECURSIVE_TARGETS = all-recursive check-
+@@ -4824,11 +4824,7 @@ RECURSIVE_TARGETS = all-recursive check-
  	install-ps-recursive install-recursive installcheck-recursive \
  	installdirs-recursive pdf-recursive ps-recursive \
  	tags-recursive uninstall-recursive
@@ -39,7 +39,7 @@ SVN-Revision: 13412
  am__vpath_adj_setup = srcdirstrip=`echo "$(srcdir)" | sed 's|.|.|g'`;
  am__vpath_adj = case $$p in \
      $(srcdir)/*) f=`echo "$$p" | sed "s|^$$srcdirstrip/||"`;; \
-@@ -5053,11 +5049,10 @@ am__DIST_COMMON = $(doc_coreutils_TEXINF
+@@ -5080,11 +5076,10 @@ am__DIST_COMMON = $(doc_coreutils_TEXINF
  	$(top_srcdir)/build-aux/missing \
  	$(top_srcdir)/build-aux/test-driver \
  	$(top_srcdir)/build-aux/texinfo.tex \
@@ -54,7 +54,7 @@ SVN-Revision: 13412
  	$(top_srcdir)/tests/local.mk ABOUT-NLS AUTHORS COPYING \
  	ChangeLog INSTALL NEWS README THANKS TODO build-aux/compile \
  	build-aux/config.guess build-aux/config.rpath \
-@@ -5180,7 +5175,7 @@ ERRNO_H = @ERRNO_H@
+@@ -5207,7 +5202,7 @@ ERRNO_H = @ERRNO_H@
  ETAGS = @ETAGS@
  EUIDACCESS_LIBGEN = @EUIDACCESS_LIBGEN@
  EXEEXT = @EXEEXT@
@@ -63,7 +63,7 @@ SVN-Revision: 13412
  FDATASYNC_LIB = @FDATASYNC_LIB@
  FILE_HAS_ACL_LIB = @FILE_HAS_ACL_LIB@
  FLOAT_H = @FLOAT_H@
-@@ -7304,7 +7299,7 @@ localedir_c_make = @localedir_c_make@
+@@ -7338,7 +7333,7 @@ localedir_c_make = @localedir_c_make@
  localstatedir = @localstatedir@
  localstatedir_c = @localstatedir_c@
  localstatedir_c_make = @localstatedir_c_make@
@@ -72,7 +72,7 @@ SVN-Revision: 13412
  mandir = @mandir@
  mandir_c = @mandir_c@
  mandir_c_make = @mandir_c_make@
-@@ -7353,7 +7348,7 @@ top_build_prefix = @top_build_prefix@
+@@ -7387,7 +7382,7 @@ top_build_prefix = @top_build_prefix@
  top_builddir = @top_builddir@
  top_srcdir = @top_srcdir@
  ALL_RECURSIVE_TARGETS = distcheck-hook check-root
@@ -81,7 +81,7 @@ SVN-Revision: 13412
  EXTRA_DIST = .mailmap .prev-version .version .vg-suppressions \
  	DEPENDENCIES PACKAGING README-install THANKS.in \
  	THANKS-to-translators THANKStt.in bootstrap bootstrap.conf \
-@@ -9870,7 +9865,7 @@ all: $(BUILT_SOURCES)
+@@ -9968,7 +9963,7 @@ all: $(BUILT_SOURCES)
  .SUFFIXES: .1 .c .dvi .log .o .obj .pl .pl$(EXEEXT) .ps .sh .sh$(EXEEXT) .trs .x .y
  am--refresh: Makefile
  	@:
@@ -90,7 +90,7 @@ SVN-Revision: 13412
  	@for dep in $?; do \
  	  case '$(am__configure_deps)' in \
  	    *$$dep*) \
-@@ -9892,7 +9887,7 @@ Makefile: $(srcdir)/Makefile.in $(top_bu
+@@ -9990,7 +9985,7 @@ Makefile: $(srcdir)/Makefile.in $(top_bu
  	    echo ' cd $(top_builddir) && $(SHELL) ./config.status $@ $(am__maybe_remake_depfiles)'; \
  	    cd $(top_builddir) && $(SHELL) ./config.status $@ $(am__maybe_remake_depfiles);; \
  	esac;
