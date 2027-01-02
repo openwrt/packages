@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+if ! uci -q show firewall | grep -q "path='/usr/share/profiletime/firewall.include'"; then
+	uci add firewall include >/dev/null
+	uci set firewall.@include[-1].type='script'
+	uci set firewall.@include[-1].path='/usr/share/profiletime/firewall.include'
+	uci set firewall.@include[-1].fw4_compatible='1'
+	uci commit firewall
+fi
+
+exit 0
