@@ -6,8 +6,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=travelmate
 PKG_VERSION:=3.2.1
-PKG_RELEASE:=1
-PKG_LICENSE:=GPL-3.0-or-later
+PKG_RELEASE:=2
+PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=Dirk Brenken <dev@brenken.org>
 
 include $(INCLUDE_DIR)/package.mk
